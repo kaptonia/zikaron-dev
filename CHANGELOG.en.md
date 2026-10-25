@@ -2,11 +2,17 @@
 
 [中文](CHANGELOG.md) | English
 
-## Next release
+## 0.1.5
+
+This version fixes the passcode cells on first start that took no typing, and a set of problems in the window and on the command line; a new grant's end day can be picked on a calendar.
+
+### Upgrading from 0.1.4
+
+- **Install over it**: 0.1.4's and 0.1.3's machine folder and data folders are used as they are, with nothing else to do. This version does not change the form of any data, so 0.1.4 still reads what this one writes. Data from 0.1.2 or earlier comes across as the 0.1.3 section's "Upgrading from an earlier version" says.
 
 ### Interface
 
-- **A grant's end day**: with custom validity on a new grant, the end date block opens a calendar too; the day picked is the day the grant ends, and its length is worked out from it.
+- **A grant's end day**: with custom validity on a new grant, the end date block opens a calendar too; the day picked is the day the grant ends, at the start's hour and minute, and its length is worked out from it. Days up to the start's cannot be picked.
 - **Segments within a page**: switching segments on the Verify and Records pages slides the selection across without playing the whole page in again.
 
 ### Command line and AI apps
@@ -20,7 +26,7 @@
 - **Input methods**: letters a Chinese, Japanese or other input method is still composing no longer go into a field; only the chosen characters do, also when Return is pressed or the focus moves mid-composition.
 - **Whole-machine backup export**: the dialog shows "Collecting", "Encryption", "Writing" and "Reading back" in turn and closes only once the export has landed; Cancel and Esc wait meanwhile. Before, it closed at the start, looking done.
 - **A note's entry**: once a note is written its entry is cleared, so the next one is not hung on the same entry; the picker's first item, "No entry", takes the entry back.
-- **A command waiting as the desktop quits**: locking, closing the data folder or quitting answers a command waiting through the desktop with `CLOSED` before the connection ends; before, under load, it could read as a broken connection.
+- **A command waiting as the desktop quits**: locking, closing the data folder or quitting answers a command waiting through the desktop with `CLOSED` before the connection ends; before, under load, it could read as a broken connection. A command line that does not read its answer no longer holds the desktop: it waits five seconds at most.
 - **The last press of an identity switch stands**: pressing the identity you started from while a switch runs lands on it; before, it landed on the one pressed before.
 - **A way on when the key store cannot be read**: the lock screen has "Move this machine's data aside and start over": the whole machine folder is set aside beside it, not a byte deleted, and the first-run wizard opens, where a whole-machine backup restores it.
 - **After resetting an empty key store**: resetting an empty key store from the lock screen opens the first-run wizard again; before, the window was left empty.

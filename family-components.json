@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "product": "ZIKARON",
- "release": "0.1.4",
+ "release": "0.1.5",
  "components": [
   {
    "id": "transport",
@@ -6658,10 +6658,10 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/tests/checks.rs",
