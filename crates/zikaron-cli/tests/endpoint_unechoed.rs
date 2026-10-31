@@ -38,7 +38,7 @@ fn own_home() -> std::path::PathBuf {
 /// `anchor` with this one `--endpoint` value (argument #3).
 fn anchor(value: &str) -> Ran {
     let hash = format!("0x{}", "11".repeat(32));
-    run(&["anchor", "--endpoint", value, "--key", KEY, "--form", "bare", "--hash", &hash, "--wait-secs", "0"])
+    run(&["anchor", "--endpoint", value, "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &hash, "--wait-secs", "0"])
 }
 
 /// Misuse with exactly these two stderr lines, nothing on stdout, and the key on neither stream.
@@ -202,7 +202,7 @@ fn scan_names_the_place_and_asks_no_node_before_judging_every_value() {
 #[test]
 fn two_good_values_for_anchor_name_the_flag() {
     let hash = format!("0x{}", "11".repeat(32));
-    let r = run(&["anchor", "--endpoint", "1=http://127.0.0.1:1", "--endpoint", "2=http://127.0.0.1:2", "--key", KEY, "--form", "bare", "--hash", &hash]);
+    let r = run(&["anchor", "--endpoint", "1=http://127.0.0.1:1", "--endpoint", "2=http://127.0.0.1:2", "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &hash]);
     refused(&r, "E_ARGS --endpoint", "anchor sends to one chain and takes one --endpoint");
 }
 

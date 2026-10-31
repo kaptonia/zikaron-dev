@@ -201,7 +201,7 @@ fn one_payload_file_reads_the_same_at_both_mouths() {
         let g = app::entryx::seal(&secret, "grant", i + 1, Some(&genesis.id), app::grantx::grant_body(&d).expect("a body")).expect("a grant");
         gs.push((g.id, g.bytes));
     }
-    let code = zikaron_kit::badge::encode(&gs.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>()).expect("a payload");
+    let code = zikaron_kit::v2::doc::badge_encode(&gs.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>()).expect("a payload");
     let broken = format!("{}zz", zikaron_kit::tokens::BADGE_PREFIX);
     for (form, text) in [("trailingNewline", format!("{code}\n")), ("lineEndsAndIndent", format!("  {code}\r\n\r\n")), ("doesNotDecode", format!("{broken}\n"))] {
         let at = base.join(form);

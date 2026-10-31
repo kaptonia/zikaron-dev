@@ -149,3 +149,78 @@ fn read_one(chain: u64, registry: &[u8; 20], from: u64, url: &NodeAddr, author: 
         Err(r) => Read::Failed(format!("{chain} {} {} {}", url.said(), r.code(), r.detail())),
     }
 }
+
+/// Where the key a package is sealed to came from ([`key_for_root`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum From {
+    /// A ledger of this root that this machine holds: its key in office (`zikaron/2` §7.3).
+    Ledger,
+    /// The succession book on some chain of the networks on offer: the root's current key.
+    Book,
+    /// Neither says the root changed hands: the root itself.
+    Root,
+}
+
+/// The key in office of `root` as the succession book says it, read on every network on offer whose chain has a
+/// book row (`crate::book`): the first chain whose book names a current key other than the root. A chain with a
+/// row whose book is not read (no node answered, other code at the address) is named in the second list: there
+/// the root's current key is not known.
+pub fn book_current(root: &[u8; 20], nets: &[Net]) -> (Option<[u8; 20]>, Vec<String>) {
+    let mut unread = Vec::new();
+    for n in nets {
+        if zikaron_anchor::book::at(n.chain).is_none() {
+            continue;
+        }
+        let eps: Vec<node::Endpoint> = n.nodes.iter().map(|u| node::Endpoint::at(n.chain, u.clone())).collect();
+        match crate::book::state(&eps, n.chain) {
+            Ok(crate::book::State::At(at)) => match crate::book::address(&eps, n.chain, &at, zikaron_anchor::book::Call::Current, root) {
+                Ok(k) if k != [0u8; 20] && k != *root => return (Some(k), unread),
+                Ok(_) => {}
+                Err(t) => unread.push(format!("{} BOOK {:?}", n.chain, t.code)),
+            },
+            Ok(crate::book::State::Off) => {}
+            Ok(crate::book::State::Wrong) => unread.push(format!("{} BOOK_CODE", n.chain)),
+            Err(t) => unread.push(format!("{} BOOK {:?}", n.chain, t.code)),
+        }
+    }
+    (None, unread)
+}
+
+/// The key in office of the ledger whose root is `root`, where this machine holds that ledger, both ends' one reading:
+/// a seat of one of this machine's identities whose root it is (`seats`: each seat's root and key in office, as the
+/// identity register names them), else a ledger a grant package kept in the home carries (`kept`: each such ledger's
+/// byte strings), its key in office as the one reading reads it (`zikaron/2` §7.3). `None` when this machine holds
+/// no such ledger.
+pub fn held(root: &[u8; 20], seats: &[([u8; 20], [u8; 20])], kept: &[Vec<Vec<u8>>]) -> Option<[u8; 20]> {
+    if let Some((_, current)) = seats.iter().find(|(r, _)| r == root) {
+        return Some(*current);
+    }
+    let hex = zikaron::hexfmt::encode(root);
+    // Only a ledger of that root: a kept ledger of another root says nothing of this one's key.
+    kept.iter().filter(|ledger| zikaron_glue::book::root_of(ledger).is_ok_and(|r| r.eq_ignore_ascii_case(&hex))).find_map(|ledger| {
+        let read = zikaron_glue::book::read_under(&hex, ledger, &zikaron_glue::book::empty_fragment()).ok()?;
+        read.office.as_deref().and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok())
+    })
+}
+
+/// The key a package addressed to a ledger's root is sealed to, both ends' one judgement (`zikaron.kit/2` §7.4: a
+/// grantee is named by its root, and the key that opens is the one in office now): the key in office as a ledger
+/// of that root held here says it (`held`), else as the succession book says it on some network on offer, else the
+/// root itself where no book row is on offer; then that key looked for on chain as [`key_for`] looks. A chain whose
+/// book row is on offer and was not read leaves the current key unknown: refused as not read (`ChainUnread`), never
+/// sealed to a key that may have retired.
+pub fn key_for_root(root: &[u8; 20], held: Option<[u8; 20]>, nets: Vec<Net>, readonly: &[Net], unread: Vec<String>, pinned: &str) -> Result<([u8; 33], From), (zikaron_seal::addressed::Why, String)> {
+    let (current, from) = match held {
+        Some(k) => (k, From::Ledger),
+        None => {
+            let mut offer = nets.clone();
+            offer.extend(readonly.iter().cloned());
+            match book_current(root, &offer) {
+                (Some(k), _) => (k, From::Book),
+                (None, missed) if missed.is_empty() => (*root, From::Root),
+                (None, missed) => return Err((zikaron_seal::addressed::Why::ChainUnread, missed.join(" \u{b7} "))),
+            }
+        }
+    };
+    key_for(&current, nets, readonly, unread, pinned).map(|k| (k, from))
+}

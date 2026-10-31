@@ -82,20 +82,6 @@ fn wire_of(path: &str) -> (Vec<u8>, W) {
     }
 }
 
-fn adoptions_of(v: &W) -> Vec<(u64, [u8; 32])> {
-    let mut out_pairs = Vec::new();
-    for e in v.member("adoptions").and_then(|x| x.as_arr()).unwrap_or(&[]) {
-        let (Some(c), Some(t)) = (
-            e.member("chainId").and_then(|x| x.as_u64()),
-            e.member("tx").and_then(|x| x.as_str()),
-        ) else {
-            out::misuse(Reason::Args, out::Subject::flag("adoptions"), out::Said::AdoptionShape)
-        };
-        out_pairs.push((c, h32(t)));
-    }
-    out_pairs
-}
-
 pub fn h32(x: &str) -> [u8; 32] {
     let b = match zikaron::hexfmt::decode(x) {
         Some(b) => b,
@@ -130,7 +116,6 @@ pub fn replay_fragment(path: &str) -> Result<Value, Refused> {
         Some(b) => b.raw(&src).to_vec(),
         None => b"null".to_vec(),
     };
-    let adoptions = adoptions_of(&fx);
     let recorded = fx.member("rpc").cloned().unwrap_or(W::of(Body::Obj(Vec::new())));
     let Body::Obj(chains) = &recorded.body else {
         out::misuse(Reason::Args, out::typed(path), out::Said::RpcNotObject)
@@ -158,7 +143,7 @@ pub fn replay_fragment(path: &str) -> Result<Value, Refused> {
         .iter_mut()
         .map(|(c, r)| (*c, r as &mut dyn rpc::Endpoint))
         .collect();
-    finish(scan::run(&basis_bytes, &adoptions, &mut eps))
+    finish(scan::run(&basis_bytes, &mut eps))
 }
 
 /// A basis file's bytes, read whole (misuse when it is not JSON).
@@ -166,28 +151,13 @@ pub fn basis_bytes(path: &str) -> Vec<u8> {
     wire_of(path).0
 }
 
-/// The lowest head the endpoints of `chain` say (`send::read_head`, each asked once); `None` when none answers.
-pub fn least_head(specs: &[(u64, String)], chain: u64) -> Option<u64> {
-    crate::seam();
-    specs
-        .iter()
-        .filter(|(c, _)| *c == chain)
-        .filter_map(|(_, url)| rpc::Http::new(url).and_then(|mut h| zikaron_anchor::send::read_head(&mut h)))
-        .min()
-}
-
 /// Scan live endpoints once, under the basis given as its bytes.
 pub fn live_fragment(
     basis_src: &[u8],
-    adoptions_path: Option<&str>,
     specs: &[(u64, String)],
     round: usize,
 ) -> Result<(String, Value), Refused> {
     crate::seam();
-    let adoptions = match adoptions_path {
-        Some(p) => adoptions_of(&wire_of(p).1),
-        None => Vec::new(),
-    };
     let mut https: Vec<(u64, rpc::Http)> = Vec::new();
     for c in chains_of(specs) {
         let url = nth_for(specs, c, round);
@@ -208,7 +178,7 @@ pub fn live_fragment(
         .iter_mut()
         .map(|(c, h)| (*c, h as &mut dyn rpc::Endpoint))
         .collect();
-    finish(scan::run(basis_src, &adoptions, &mut eps)).map(|v| (names.join(","), v))
+    finish(scan::run(basis_src, &mut eps)).map(|v| (names.join(","), v))
 }
 
 /// The three scan outcomes in one place: a refusal means no answer; no label is the core's answer, passed on

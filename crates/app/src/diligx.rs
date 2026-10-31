@@ -1,19 +1,18 @@
-//! Diligence page: enter an author address and get four panels. A saved snapshot has no evidentiary weight.
+//! Diligence page: enter an author address and get three panels. A saved snapshot has no evidentiary weight.
 //!
 //! Each panel has its own owner; this module decides nothing itself:
 //!
 //! 1. Audit label: the anchor crate scans anchors (agreed across endpoints) and the core produces the report
 //!    and label, via the reader (`readerx::read_scanned`); there is no separate reading for someone else's
 //!    ledger.
-//! 2. Record quantities: the kit crate's `reading::depth` via `depthx::read`, the same code as the author's
-//!    own proof, so both sides' readings match byte for byte.
-//! 3. Grant history and double-sale check: the history comes from the reader's grant table. The double-sale
+//! 2. Grant history and double-sale check: the history comes from the reader's grant table. The double-sale
 //!    check lives here: an exclusive window the buyer wants that overlaps any live grant (not revoked) turns
 //!    red. Overlap is `grantx::overlaps`, the grant ledger's rule. Unlike the grant ledger's own double-sale
 //!    gate, the author's local exclusive flag cannot be read on someone else's ledger, so only "live" and
 //!    "overlapping" are checked.
-//! 4. Succession history: one row per succession in the ledger, with the new holder; the lineage comes from
-//!    `auditx::senders_of`, the same algorithm as self-audit and the reader.
+//! 3. Succession history: one row per succession in the ledger, both segments, with the new holder; the
+//!    successions and the lineage come from the one ledger reading (`zikaron_glue::book`), the same reading as
+//!    self-audit and the reader.
 //!
 //! No indexer: addresses are never discovered or enumerated. The address book (`settings.book`) is purely
 //! local and never becomes a directory.
@@ -58,26 +57,26 @@ fn int(v: &Value, k: &str) -> Option<u64> {
     }
 }
 
-/// Succession history: one row per succession, ascending by seq (ties by id). Only entries that pass the
-/// core's entry check are listed.
-pub fn successions(bytes: &[Vec<u8>]) -> Vec<Succession> {
-    let mut out: Vec<Succession> = Vec::new();
-    for b in bytes {
-        let Ok(e) = zikaron::entry::check(b) else { continue };
-        if e.kind != zikaron::tokens::EntryType::Succession {
-            continue;
-        }
-        out.push(Succession {
+/// Succession history: one row per succession of the ledger, both segments, in ledger order (the one reading,
+/// `zikaron_glue::book::Ledger::successions`).
+pub fn successions(ledger: &zikaron_glue::book::Ledger) -> Vec<Succession> {
+    ledger
+        .successions()
+        .map(|e| Succession {
             seq: e.seq,
             id: zikaron::hexfmt::encode(&e.id),
             from: e.author.clone(),
             to: text(&e.body, "to").unwrap_or("").to_string(),
             kind: text(&e.body, "kind").unwrap_or("").to_string(),
             effective: int(&e.body, "effective").unwrap_or(0),
-        });
-    }
-    out.sort_by(|a, b| (a.seq, &a.id).cmp(&(b.seq, &b.id)));
-    out
+        })
+        .collect()
+}
+
+/// [`successions`] of a pile read offline (the one reading, `zikaron_glue::book`); none when it names no single
+/// root.
+pub fn successions_in(bytes: &[Vec<u8>]) -> Vec<Succession> {
+    zikaron_glue::book::read(bytes, &zikaron_glue::book::empty_fragment()).map(|r| successions(&r)).unwrap_or_default()
 }
 
 /// Double-sale check: the live grants (same record, not revoked) whose window overlaps the exclusive window
@@ -117,16 +116,15 @@ pub struct Read {
     pub label: String,
     pub timeline: Vec<crate::ledgerx::Row>,
     pub grants: Vec<crate::grantx::Row>,
-    /// Target record hash (may be empty); empty means panel two has no reading.
+    /// Target record hash (may be empty); empty means the double-sale check has no reading.
     pub work: String,
-    /// The kit crate's depth reading, unchanged (`depthx::three` lays it out).
-    pub depth: Option<Value>,
     /// The window the buyer wants.
     pub window: Option<(u64, u64)>,
     /// What the double-sale check collided with.
     pub clash: Vec<crate::grantx::Row>,
     pub successions: Vec<Succession>,
-    /// This ledger's lineage (the genesis key, plus every key handed over by successions).
+    /// This ledger's lineage (law §7.4, both segments: the genesis key, plus every key handed over by
+    /// successions).
     pub lineage: Vec<String>,
     /// The chain's current time (the smallest across endpoints); none when unavailable, and the badge then
     /// has no reading.
@@ -156,9 +154,9 @@ impl Read {
     }
 }
 
-/// Assembles the four panels from a read ledger (panel one and the grant table), this pass's scan fragment,
-/// the ledger bytes, the target record and the wanted window. Quantities come from the kit crate (via
-/// `depthx`); succession history, lineage and the double-sale check are computed here.
+/// Assembles the three panels from a read ledger (panel one and the grant table), this pass's scan fragment,
+/// the ledger bytes, the target record and the wanted window. Succession history and lineage come from the one
+/// ledger reading; the double-sale check is computed here.
 pub fn assemble(
     book: crate::readerx::Book,
     fragment: &Value,
@@ -172,12 +170,7 @@ pub fn assemble(
     if !work.is_empty() && !zikaron::hexfmt::is_hex32(&work) {
         return Err(Fault::known(Known::ContentShape, work));
     }
-    // Quantities only with ledger bytes and a target record; computed by the kit crate, not here.
-    let depth = if bytes.is_empty() || work.is_empty() {
-        None
-    } else {
-        Some(crate::depthx::read(bytes, fragment, &work)?.value)
-    };
+    let read = zikaron_glue::book::read(bytes, fragment).ok();
     let clash = double_sale(&book.grants, &work, window);
     Ok(Read {
         missed: Vec::new(),
@@ -190,11 +183,10 @@ pub fn assemble(
         timeline: book.timeline,
         grants: book.grants,
         work,
-        depth,
         window,
         clash,
-        successions: successions(bytes),
-        lineage: crate::auditx::senders_of(bytes),
+        successions: read.as_ref().map(successions).unwrap_or_default(),
+        lineage: read.map(|r| r.lineage.into_iter().collect()).unwrap_or_default(),
         now: None,
         from: None,
         files: None,
@@ -208,7 +200,7 @@ pub const EVIDENCE_WEIGHT: &str = "evidenceWeight";
 /// The value of that member: no evidentiary weight.
 pub const EVIDENCE_WEIGHT_NONE: &str = "none";
 
-/// The four panels as a snapshot value (canonical JSON).
+/// The three panels as a snapshot value (canonical JSON).
 pub fn snapshot_value(r: &Read) -> Value {
     let s = |x: &str| Value::Str(x.to_string());
     let grants = r
@@ -250,7 +242,6 @@ pub fn snapshot_value(r: &Read) -> Value {
         ("anchors".into(), Value::Int(r.anchors as u64)),
         ("asked".into(), Value::Int(r.asked as u64)),
         ("clash".into(), Value::Arr(r.clash.iter().map(|c| s(&c.id)).collect())),
-        ("depth".into(), r.depth.clone().unwrap_or(Value::Null)),
         ("entriesSeen".into(), Value::Int(r.entries as u64)),
         (EVIDENCE_WEIGHT.into(), s(EVIDENCE_WEIGHT_NONE)),
         ("grants".into(), Value::Arr(grants)),

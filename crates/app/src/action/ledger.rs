@@ -22,27 +22,30 @@ pub(super) fn annotate(shell: &mut Shell, subject: &str, note_md: &str) -> Resul
     let subject = if subject.is_empty() {
         None
     } else {
-        // The annotated entry must be in this ledger: check the disk once and refuse by name if it is absent,
-        // so no dangling annotation reaches the chain.
+        // The annotated entry must be an entry of this ledger that may be named: the writing rule every road asks
+        // (`zikaron_glue::retraction::annotation::may_name`), so no dangling annotation reaches the chain. A subject of another
+        // shape is refused for its shape, never looked up leniently or reported absent.
         let home = shell.home.as_ref().ok_or_else(|| {
             crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())
         })?;
-        // Check the entry id's shape first (`0x` plus 64 lowercase hex digits): a subject written any other way
-        // is refused for its shape, never looked up leniently or reported absent.
-        if !zikaron::hexfmt::is_hex32(&subject) {
-            return Err(crate::fault::Fault::known(crate::fault::Known::ContentShape, subject));
-        }
-        crate::ledgerx::detail(home, &subject).map_err(|_| {
-            crate::fault::Fault::known(crate::fault::Known::SubjectMissing, subject.clone())
+        let queued: Vec<String> = shell.queue.items.iter().map(|q| q.id.clone()).collect();
+        let rows = crate::ledgerx::table(home, None, &queued)?.rows;
+        zikaron_glue::retraction::annotation::may_name(&crate::retractx::lines(&rows), &subject).map_err(|why| match why {
+            zikaron_glue::retraction::annotation::Invalid::Shape => crate::fault::Fault::known(crate::fault::Known::ContentShape, subject.clone()),
+            zikaron_glue::retraction::annotation::Invalid::NotInLedger => crate::fault::Fault::known(crate::fault::Known::SubjectMissing, subject.clone()),
+            zikaron_glue::retraction::annotation::Invalid::NotATarget => crate::fault::Fault::known(crate::fault::Known::NotATarget, subject.clone()),
         })?;
         Some(subject)
     };
     let body = crate::anchorx::annotation_body(subject.as_deref(), &note_md);
-    append_entry(shell, zikaron::tokens::EntryType::Annotation, body)
+    let id = append_entry(shell, zikaron_glue::book::Kind::Annotation, body)?;
+    // Queued as every other entry written here is, the same way (`queue_it`).
+    queue_it(shell, &id);
+    Ok(id)
 }
 
-/// Deletes a record (the app's retraction convention, `retractx`). The ledger is append-only: a new entry is
-/// written and the original record stays as it was.
+/// Deletes a record (a `retraction`, law §6.8; `retractx`). The ledger is append-only: a new entry is written and
+/// the original record stays as it was. The record may be of either segment of a continued ledger.
 ///
 /// Only the valid form is written: pointing at a `history` entry in this ledger that is not already deleted.
 /// Invalid forms (other tools might write them) are still read as they are, but cannot be produced here. If
@@ -68,36 +71,20 @@ pub(super) fn retract(shell: &mut Shell, subject: &str, note_md: &str) -> Result
             Invalid::Repeated => crate::fault::Fault::known(crate::fault::Known::EntryRefused, crate::lang::t(crate::lang::Key::Tail230).to_string()),
         }
     })?;
-    // Whether the retracted item was published. Submitted, included, recorded as anchored in the queue file,
-    // or anchored per the last report means published: the delete entry must be queued so chain readers know
-    // the item no longer counts. Queued, reverted, refused before broadcast, or out of the queue with neither
-    // source saying anchored means unpublished: the pair stays local, and any later anchored entry bounds
-    // their existence through `prev`, so nothing is lost. The rule lives only in `queue::Queue::published`
-    // (the ledger table's status lights use it too).
-    let report_ids: Vec<String> = shell
-        .audit
-        .as_ref()
-        .map(|a| crate::ledgerx::anchored_of(&a.report).into_iter().map(|(h, _)| h).collect())
-        .unwrap_or_default();
-    let published = shell.queue.published(&target, &report_ids);
-    // If publication cannot be determined, do not guess. Judging "unpublished" needs an authoritative source:
-    // the last audit report or the queue file knowing this entry. With neither (another machine, restored
-    // from backup, a fresh queue file), assuming unpublished could keep the delete local while the item is in
-    // fact on chain, and chain readers would never see the delete. So it is refused by name and the person
-    // syncs first. Only a home that can anchor is checked: a ledger without a chain never publishes, its
-    // deletes stay local anyway, and blocking would leave nothing to sync with.
-    let can_anchor = shell.settings.chain_id.is_some() && !shell.settings.endpoints.is_empty();
-    if can_anchor && !published && shell.audit.is_none() && !shell.queue.has(&target) {
-        return Err(crate::fault::Fault::known(crate::fault::Known::NotAudited, target.clone()));
-    }
-    let in_flight = shell.queue.step_of(&target).is_some_and(crate::queue::Step::in_flight);
+    // What the delete does to the queue is the one rule every road follows (`zikaron_seal::queue::Queue::retracting`):
+    // published or not by the queue and the last self-audit's anchored set this home keeps on disk, refused by name
+    // when that cannot be told (the person syncs first), the record out of the queue unless in flight.
+    let last: Option<Vec<String>> = shell.remembered.as_ref().map(|a| a.rows.iter().map(|(id, _)| id.clone()).collect());
+    let plan = shell
+        .queue
+        .retracting(&target, last.as_deref(), shell.settings.ground().can_anchor())
+        .ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NotAudited, target.clone()))?;
+    let published = plan.publish;
     let body = crate::retractx::body(&target, note_md);
     let id = append_typed(shell, crate::retractx::ENTRY_TYPE, body)?;
-    // Record first, then touch the queue, so a failed recording leaves the queue untouched. Once recorded, the
-    // deleted record is no longer anchored as a record (a transaction already submitted and awaiting its
-    // receipt is left to finish).
+    // Record first, then touch the queue, so a failed recording leaves the queue untouched.
     let dropped = match shell.home.as_ref() {
-        Some(h) if !in_flight => match crate::queue::amend(h, |q| q.drop_ids(std::slice::from_ref(&target))) {
+        Some(h) => match crate::queue::amend(h, |q| q.retracted(&target, &id, plan)) {
             Ok((n, q)) => {
                 shell.queue = q;
                 n > 0
@@ -107,7 +94,7 @@ pub(super) fn retract(shell: &mut Shell, subject: &str, note_md: &str) -> Result
                 false
             }
         },
-        _ => false,
+        None => false,
     };
     let n = if published { queue_it(shell, &id) } else { Enqueued { queued: shell.queue.len(), next: Next::Held } };
     Ok((id, dropped, n, !published))
@@ -119,7 +106,7 @@ pub(super) fn retract(shell: &mut Shell, subject: &str, note_md: &str) -> Result
 /// annotations and history entries share this code, so they never follow different heads.
 pub(super) fn append_entry(
     shell: &mut Shell,
-    kind: zikaron::tokens::EntryType,
+    kind: zikaron_glue::book::Kind,
     body: zikaron::json::Value,
 ) -> Result<String, crate::fault::Fault> {
     append_typed(shell, kind.as_str(), body)
@@ -168,6 +155,16 @@ pub(super) fn land_sealed(
         crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())
     })?;
     let ledger = home.ledger()?;
+    // Every writer's one gate (`zikaron_glue::book::new_findings`): a chain finding this entry would give the ledger
+    // that it did not have refuses it by name, not one byte written.
+    // A pile that does not read whole is left to the ledger's own refusals (the head asked before fails closed on it).
+    if let Ok(pile) = ledger.pile() {
+        match zikaron_glue::book::new_findings(&pile.items, &sealed.bytes, None) {
+            Ok(names) if names.is_empty() => {}
+            Ok(names) => return Err(crate::fault::Fault::known(crate::fault::Known::WouldBreak, names.join(" "))),
+            Err(_) => return Err(crate::fault::Fault::known(crate::fault::Known::ForkedRoot, home.root().display().to_string())),
+        }
+    }
     let bare = sealed.id.trim_start_matches("0x");
     let name = zikaron_store::EntryName::parse(bare).ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::Ledger, crate::lang::filln(crate::lang::Key::Tail012, &[&(bare).to_string()]))
@@ -234,7 +231,11 @@ pub(super) fn enqueue(shell: &mut Shell, id: &str) -> (bool, Enqueued) {
     // each other, and the just-queued entry could vanish from both disk and shell. The returned table is the
     // on-disk state after writing.
     let at = now_secs();
-    let landed = match crate::queue::amend(home, |q| q.push(id, at)) {
+    // A succession or a migration goes on every chain of the basis (law §5.7); every other entry on the anchoring
+    // chain alone. Placed by the ledger on disk, which holds the entry just written.
+    let alone = home.ledger().ok().and_then(|l| l.pile().ok()).map(|p| zikaron_seal::queue::places_of(&p.items)).and_then(|m| m.get(&id.to_ascii_lowercase()).copied()).is_some_and(|p| p.alone);
+    let others: Vec<u64> = shell.basis_chains().into_iter().skip(1).map(|(c, _, _)| c).collect();
+    let landed = match crate::queue::amend(home, |q| q.push_entry(id, alone, &others, at)) {
         Ok((said, q)) => {
             shell.queue = q;
             // Queued and already queued both complete this step. "Recorded as anchored" does not: queueing

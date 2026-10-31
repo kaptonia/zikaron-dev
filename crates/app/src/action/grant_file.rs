@@ -15,13 +15,35 @@ pub(super) fn grant_file_plan(shell: &Shell, id: &str, to: &str) -> Result<(Stri
     Ok((id, folder))
 }
 
-/// Exports a grant file to the chosen folder (empty means the home's kits folder); the publish address pointer
-/// comes from settings.
-pub(super) fn export_grant_file(shell: &mut Shell, id: &str, to: &str, pass: &crate::exitgate::Pass) -> Result<crate::grantfilex::Exported, crate::fault::Fault> {
+/// Exports a grant package to the chosen folder (empty means the home's kits folder); the publish address pointer
+/// comes from settings; `original` (a path, empty for none) is the grant's work delivered in it; `key` (hex, found by
+/// the gate's background pass) seals it to the grantee.
+pub(super) fn export_grant_file(shell: &mut Shell, id: &str, to: &str, original: &str, key: Option<&str>, pass: &crate::exitgate::Pass) -> Result<crate::grantfilex::Exported, crate::fault::Fault> {
     let (id, folder) = grant_file_plan(shell, id, to)?;
     let home = shell.home.as_ref().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
+    // `all`: the grant's work as this machine's index lists it, taken by the one rule every road takes it by; a place:
+    // that one, which must be the work; empty: none.
+    let original = original.trim();
+    let at = std::path::PathBuf::from(original);
+    let pick = match original {
+        "" | "none" => crate::grantfilex::Pick::No,
+        crate::door::ORIGINALS_ALL => crate::grantfilex::Pick::Listed,
+        _ => crate::grantfilex::Pick::At(&at),
+    };
+    let key: Option<[u8; 33]> = match key {
+        Some(k) => Some(zikaron::hexfmt::decode(k).and_then(|b| b.try_into().ok()).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::AddressedKeyShape, k.to_string()))?),
+        None => None,
+    };
     // The exit gate passed in the background just before this runs (`gate_first`).
-    crate::grantfilex::export(pass, home, &id, shell.settings.publish.as_deref(), &folder)
+    let x = crate::grantfilex::export(pass, home, &id, &folder, pick, key.as_ref())?;
+    // A package left in the clear is listed for the clean-up (`exports`); a listing that fails is said, the package
+    // stays written.
+    if !x.sealed {
+        if let Err(f) = crate::exports::record_plain(&x.path, crate::exports::Kind::GrantPackage) {
+            shell.faults.push(f);
+        }
+    }
+    Ok(x)
 }
 
 /// Sets the publish address. Only `https://` is accepted; anything else is `REMOTE_NOT_HTTPS` and the settings
@@ -70,7 +92,7 @@ pub(super) fn fetch_ledger(shell: &mut Shell, from: &str, password: crate::secre
         }
         let landed = crate::restorex::land(&home, &items)?;
         let pile = home.ledger()?.pile()?.items;
-        let tail = crate::exitgate::tail(&f.ask(&f.root))?;
+        let tail = crate::exitgate::tail(&f.ask(&f.root)?)?;
         Ok(Done::Fetched { root: f.root, landed, entries: pile.len(), tail, from: None })
     }))
 }
@@ -96,10 +118,11 @@ pub(super) fn check_tail(shell: &mut Shell) -> Result<Spawned, crate::fault::Fau
     for seat in row.seats() {
         let (Some(root), Some(addr)) = (row.home(seat), row.address(seat)) else { continue };
         let Ok(h) = crate::home::Home::open(&root) else { continue };
-        if matches!(crate::restorex::read(&h), Ok(None)) {
+        let is_open = open.as_deref().map(|o| crate::home::same_place(o, &root)).unwrap_or(false);
+        // The open home is checked too when its last self-audit read anchors this ledger lacks (`Shell::tail_wanted`).
+        if matches!(crate::restorex::read(&h), Ok(None)) && !(is_open && shell.tail_wanted) {
             continue;
         }
-        let is_open = open.as_deref().map(|o| crate::home::same_place(o, &root)).unwrap_or(false);
         // Another seat's home is checked on its own network if it has one (it may differ from the open home's):
         // a setting or node missing there keeps its mark and is reported by name, never read on the open
         // home's network instead. Only a home with no network of its own uses the open home's.
@@ -156,16 +179,18 @@ struct FetchFrom {
 }
 
 impl FetchFrom {
-    /// What the gate needs to judge the tail of the ledger landed at `root` (this seat's key, these settings).
-    fn ask(&self, root: &std::path::Path) -> crate::exitgate::Ask {
-        crate::exitgate::Ask {
-            root: root.to_path_buf(),
-            eps: self.eps.iter().filter(|e| e.chain == self.g.chain).cloned().collect(),
-            chain: self.g.chain,
-            registry: self.g.registry.0,
+    /// What the gate needs to judge the tail of the ledger landed at `root` (this seat's key, these settings): the
+    /// gate's one question (`zikaron_send::gate::ask`) over the chains of this basis.
+    fn ask(&self, root: &std::path::Path) -> Result<crate::exitgate::Ask, crate::fault::Fault> {
+        let ground = zikaron_seal::ground::Ground {
+            chain_id: Some(self.g.chain),
+            registry: Some(self.g.registry.0),
             from_block: self.g.from_block,
-            own: self.g.senders.first().cloned(),
-        }
+            endpoints: Vec::new(),
+            earlier: self.g.earlier.iter().map(|w| zikaron_seal::ground::Earlier { chain_id: w.chain, registry: w.registry.0, from_block: w.from_block }).collect(),
+            publish: None,
+        };
+        Ok(zikaron_send::gate::ask(root.to_path_buf(), &ground, &self.eps, self.g.senders.first().cloned())?)
     }
 }
 
@@ -179,14 +204,14 @@ fn at_odds(have: &[Vec<u8>], items: &[Vec<u8>]) -> Result<Option<usize>, crate::
         if all.is_empty() {
             return Ok(false);
         }
-        Ok(crate::auditx::offline_items(all)?.label == zikaron::tokens::Label::BrokenChain.as_str())
+        Ok(crate::auditx::offline_items(all)?.label == zikaron::v2::tokens::Label::BrokenChain.as_str())
     };
-    let refused = || Fault::known(Known::Broken, zikaron::tokens::Label::BrokenChain.as_str().to_string());
+    let refused = || Fault::known(Known::Broken, zikaron::v2::tokens::Label::BrokenChain.as_str().to_string());
     if broken(items)? {
         return Err(refused());
     }
-    let fetched: Vec<zikaron::entry::Entry> = items.iter().filter_map(|b| zikaron::entry::check(b).ok()).collect();
-    let here: Vec<zikaron::entry::Entry> = have.iter().filter_map(|b| zikaron::entry::check(b).ok()).collect();
+    let fetched: Vec<zikaron_glue::book::Entry> = items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).collect();
+    let here: Vec<zikaron_glue::book::Entry> = have.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).collect();
     let clash = here.iter().any(|h| fetched.iter().any(|f| f.seq == h.seq && f.id != h.id));
     if clash {
         return Ok(Some(here.iter().filter(|h| !fetched.iter().any(|f| f.id == h.id)).count()));
@@ -202,7 +227,7 @@ fn at_odds(have: &[Vec<u8>], items: &[Vec<u8>]) -> Result<Option<usize>, crate::
 /// This home's entries the fetched ledger lacks, as table rows with their queue time (entries recorded here
 /// offline, which would remain only in the old data if this home is set aside).
 fn offline_rows(home: &crate::home::Home, items: &[Vec<u8>]) -> Result<Vec<(crate::ledgerx::Row, Option<u64>)>, crate::fault::Fault> {
-    let fetched: Vec<String> = items.iter().filter_map(|b| zikaron::entry::check(b).ok()).map(|e| e.id_hex().to_ascii_lowercase()).collect();
+    let fetched: Vec<String> = items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).map(|e| e.id_hex().to_ascii_lowercase()).collect();
     let queue = crate::queue::Queue::read(home).unwrap_or_default();
     let table = crate::ledgerx::table_with(home, None, &queue)?;
     Ok(table
@@ -270,7 +295,7 @@ pub(super) fn fetch_aside(shell: &mut Shell, from: &str, password: crate::secret
         let done = (|| -> Result<(usize, usize, crate::restorex::Tail), crate::fault::Fault> {
             let landed = crate::restorex::land(&staged, &items)?;
             let pile = staged.ledger()?.pile()?.items;
-            Ok((landed, pile.len(), crate::exitgate::tail(&f.ask(staged.root()))?))
+            Ok((landed, pile.len(), crate::exitgate::tail(&f.ask(staged.root())?)?))
         })();
         let (landed, entries, tail) = match done {
             Ok(x) => x,

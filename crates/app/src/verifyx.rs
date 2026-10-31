@@ -1,16 +1,16 @@
-//! Record verifier. Drop in a disclosure kit or raw bytes for kit verification, anchor review and a depth
-//! reading; every mismatch is listed individually.
+//! Record verifier. Drop in a disclosure kit or raw bytes for kit verification and anchor review, and name a
+//! record to look for; every mismatch is listed individually.
 //!
-//! Each of the three has its own owner:
+//! Each has its own owner:
 //!
-//! 1. Kit verification belongs to the kit crate's `kitdir::verify_kit` (kit law §7.4: the manifest must
-//!    match the bytes one by one, or the kit is refused). This layer reads no manifest and compares no hash;
+//! 1. Kit verification belongs to the kit crate, under the law the manifest names (`zikaron_kit::v2::dispatch`:
+//!    `zikaron.kit/2` §4.4, or `zikaron.kit/1` for a package of 0.1.x; the manifest must match the bytes one by
+//!    one, or the kit is refused). This layer reads no manifest and compares no hash;
 //!    it shows the kit crate's verdict and subject unchanged.
-//! 2. Anchor review belongs to the anchoring crate (anchor scan, endpoint rule) and the core (thirteen steps
-//!    to accept entries, audit to produce the report). It takes the same assembly path as the self-audit
-//!    (`auditx::ask_from`), and the lineage is computed from the bytes themselves.
-//! 3. The depth reading belongs to the kit crate's `reading::depth`, via the depth page's `depthx::read`:
-//!    the same implementation as the author's own proof, so readings match byte for byte.
+//! 2. Anchor review belongs to the anchoring crate (anchor scan, endpoint rule) and the one ledger reading
+//!    (`zikaron_glue::book`, both segments). It takes the same path as the self-audit (`auditx::ask_from`), and
+//!    the lineage is computed from the bytes themselves.
+//! 3. Whether the named record is among the bytes: a `history` whose `content` is it ([`work_present`]).
 //!
 //! "Which file's hash does not match, which entry's signature fails" is one line each, with its subject; a
 //! failed kit verification carries the kit crate's verdict. The mismatch list is built only in
@@ -184,7 +184,7 @@ pub fn entries_of(p: &Path) -> Result<(Vec<Vec<u8>>, Vec<Rejected>), Fault> {
         } else {
             bytes
         };
-        match zikaron::entry::check(&bytes) {
+        match zikaron_glue::book::check(&bytes) {
             Ok(_) => good.push(bytes),
             Err(t) => bad.push(Rejected::token(f.display().to_string(), t)),
         }
@@ -225,7 +225,7 @@ pub fn kit_entries(dir: &Path) -> Result<(Vec<Vec<u8>>, Vec<Rejected>), Fault> {
     for id in ids {
         let f = dir.join(ENTRIES_DIR).join(format!("{}{ENTRY_SUFFIX}", id.trim_start_matches("0x")));
         match std::fs::read(&f) {
-            Ok(bytes) => match zikaron::entry::check(&bytes) {
+            Ok(bytes) => match zikaron_glue::book::check(&bytes) {
                 Ok(_) => good.push(bytes),
                 Err(t) => bad.push(Rejected::token(f.display().to_string(), t)),
             },
@@ -245,7 +245,7 @@ pub fn entries_of_pairs(pairs: &[(String, Vec<u8>)]) -> (Vec<Vec<u8>>, Vec<Rejec
     let mut good: Vec<Vec<u8>> = Vec::new();
     let mut bad: Vec<Rejected> = Vec::new();
     for (p, b) in pairs.iter().filter(|(p, _)| p.starts_with(&dir)) {
-        match zikaron::entry::check(b) {
+        match zikaron_glue::book::check(b) {
             Ok(_) => good.push(b.clone()),
             Err(t) => bad.push(Rejected::token(p.clone(), t)),
         }
@@ -256,7 +256,8 @@ pub fn entries_of_pairs(pairs: &[(String, Vec<u8>)]) -> (Vec<Vec<u8>>, Vec<Rejec
 /// Kit verification for a file list (single-file bundles and fetched kits); same verdict as
 /// [`verify_kit_at`].
 pub fn kit_facts_of(pairs: &[(String, Vec<u8>)]) -> KitFacts {
-    facts(zikaron_kit::kitdir::verify_enumeration(pairs))
+    let en: zikaron_kit::v2::kit::Enumeration = pairs.iter().cloned().collect();
+    facts(zikaron_kit::v2::dispatch::read_kit(&en))
 }
 
 /// Bytes at a path. An empty string means "not given" (`Ok` with no entries); given but unreadable is an
@@ -308,10 +309,40 @@ pub fn verify_kit_at(dir: &Path) -> KitFacts {
     // Public functions emit their trace mark, so direct calls that bypass `apply` (tests, CLI) are traced
     // too.
     crate::trace::mark(crate::feature::Feature::D2);
-    facts(zikaron_kit::kitdir::verify_kit(dir))
+    facts(zikaron_kit::v2::dispatch::read_kit_dir(dir))
 }
 
-fn facts(v: zikaron_kit::kitdir::KitVerdict) -> KitFacts {
+/// The kit crate's verdict under the law the manifest names (`zikaron_kit::v2::dispatch`: a `zikaron.kit/1`
+/// manifest by that law, read only; every other by `zikaron.kit/2`), unchanged.
+fn facts(v: zikaron_kit::v2::dispatch::KitReading) -> KitFacts {
+    use zikaron_kit::v2::dispatch::KitReading;
+    use zikaron_kit::v2::kit::KitVerdict as V2;
+    match v {
+        KitReading::Kit1(v) => facts_v1(v),
+        KitReading::Kit2(V2::Ok { kit_id, entries, files, invalid, .. }) => KitFacts {
+            ok: true,
+            entries,
+            files,
+            proofs: 0,
+            kit_id,
+            verdict: String::new(),
+            subject: String::new(),
+            invalid: invalid.into_iter().map(|(p, t)| (p, format!("{t:?}"))).collect(),
+        },
+        KitReading::Kit2(V2::Fail { token, subject }) => KitFacts {
+            ok: false,
+            entries: 0,
+            files: 0,
+            proofs: 0,
+            kit_id: String::new(),
+            verdict: token.as_str().to_string(),
+            subject: subject.unwrap_or_default(),
+            invalid: Vec::new(),
+        },
+    }
+}
+
+fn facts_v1(v: zikaron_kit::kitdir::KitVerdict) -> KitFacts {
     match v {
         zikaron_kit::kitdir::KitVerdict::Ok { entries, files, proofs, invalid, kit_id } => KitFacts {
             ok: true,
@@ -363,14 +394,14 @@ pub struct RecordRow {
     pub first: Option<crate::auditx::FirstAnchor>,
 }
 
-/// Verify a record package record by record (`zikaron_glue::recordcheck::records`, on the audit outcome of these
-/// entries with `fragment` when the chain was read), each row given the record's name.
+/// Verify a record package record by record (`zikaron_glue::recordcheck::records`, on the first anchors of the one
+/// reading of these entries under `fragment` when the chain was read), each row given the record's name.
 pub fn records(bytes: &[Vec<u8>], originals: &[(String, Option<Vec<u8>>)], fragment: Option<&Value>) -> Vec<RecordRow> {
     crate::trace::mark(crate::feature::Feature::D2);
-    let outcome = fragment.and_then(|f| crate::auditx::outcome_of(bytes, f).ok());
-    let read = outcome.as_ref().and_then(|o| fragment.map(|f| (o, f)));
+    let first = fragment.and_then(|f| crate::auditx::read(bytes, f).ok()).map(|r| r.first);
+    let read = first.as_ref();
     let names: Vec<(String, Option<String>)> =
-        bytes.iter().filter_map(|b| zikaron::entry::check(b).ok()).map(|e| (e.id_hex(), crate::ledgerx::facts_of(&e).note)).collect();
+        bytes.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).map(|e| (e.id_hex(), crate::ledgerx::facts_of(&e).note)).collect();
     zikaron_glue::recordcheck::records(bytes, originals, read)
         .into_iter()
         .map(|r| RecordRow {
@@ -414,6 +445,110 @@ pub fn unread_where_missed(missed: &[crate::widex::Missed], review: &mut Result<
     }
 }
 
+/// What a grant package verified on the verify page says (`zikaron.kit/2` §5, §7.5): the package's own verdict,
+/// the chain check of the grant it carries, and whether it delivers the original of the grant's work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantRead {
+    /// `Ok` on `GP_OK`; else the package's verdict token (a kit verdict, a badge token, an `E_GP_*` name) and subject.
+    pub package: Result<(), (String, Option<String>)>,
+    /// The chain check's verdict (`GREEN`, `PARTIAL`, `FAIL`), when the package opened.
+    pub verdict: Option<String>,
+    /// The tokens of the checks that failed, hop by hop, and the chain's own token when it names one.
+    pub failed: Vec<String>,
+    /// Whether the package delivers an original (`contents` not empty; §5.2 step 6 matched each to the grant's work).
+    pub delivers: bool,
+    /// Whether a hop's issuer ledger as carried is behind the succession book (`readerx::behind_book`), so it was not
+    /// judged from.
+    pub behind: bool,
+}
+
+/// The grant check of a grant package given as an enumeration (`None` for one that carries no grant code): the
+/// package opened by the one reading every end reads it with (`zikaron_glue::grantfile::open_pairs`), each hop read
+/// under its issuer's ledger as the package carries it with this pass's chain reading (`fragment`; `None` when no
+/// chain was read, so a check that needs the chain is unknown; a ledger copy behind the succession book as `book` reads
+/// it is not judged from), and the chain checked as the kit core checks it (§7.5) at `now`.
+pub fn grant_read(pairs: &[(String, Vec<u8>)], fragment: Option<&Value>, now: Option<u64>, book: &dyn Fn(&str) -> Option<String>) -> Option<GrantRead> {
+    use zikaron_glue::grantfile::Refused;
+    if !zikaron_glue::grantfile::is_package(pairs) {
+        return None;
+    }
+    let o = match zikaron_glue::grantfile::open_pairs(pairs) {
+        Ok(o) => o,
+        Err(r) => {
+            let (t, sub) = match r {
+                Refused::Kit(t, s) | Refused::Package(t, s) => (t, s),
+                Refused::NoCode(at) => ("E_GRANT_FILE_CODE".to_string(), Some(at)),
+                Refused::Uncarried(id) => ("E_GRANT_FILE_CHAIN".to_string(), Some(id)),
+                Refused::Code(d) => (d.token.as_str().to_string(), d.index.map(|i| i.to_string())),
+                Refused::Shape(b) => (b.code().to_string(), Some(b.subject())),
+            };
+            return Some(GrantRead { package: Err((t, sub)), verdict: None, failed: Vec::new(), delivers: false, behind: false });
+        }
+    };
+    let mut behind = false;
+    let hops: Vec<(Vec<u8>, Option<Value>)> = o
+        .hops
+        .iter()
+        .map(|h| {
+            // The issuer's ledger as the package carries it; a copy behind the succession book is no ground to judge
+            // from (`readerx::behind_book`).
+            let pile = zikaron_glue::book::check(h).ok().and_then(|e| crate::auditx::ledger_of(&o.ledger, &e.id_hex(), &e.author));
+            let late = pile.as_ref().is_some_and(|p| crate::auditx::root_of(p).ok().is_some_and(|r| crate::readerx::behind_book(p, book(&r).as_deref())));
+            behind |= late;
+            let pile = pile.filter(|_| !late);
+            let input = pile.and_then(|p| fragment.and_then(|f| crate::auditx::input_of(&p, f).ok()));
+            (h.clone(), input)
+        })
+        .collect();
+    let checked = zikaron_glue::book::chain_check(&hops, now);
+    let verdict = checked.member("verdict").and_then(Value::as_str).map(str::to_string);
+    let mut failed: Vec<String> = Vec::new();
+    if let Some(Value::Arr(hs)) = checked.member("hops") {
+        for h in hs {
+            if let Some(Value::Arr(f)) = h.member("failed") {
+                failed.extend(f.iter().filter_map(Value::as_str).map(str::to_string));
+            }
+        }
+    }
+    if let Some(t) = checked.member("token").and_then(Value::as_str) {
+        failed.push(t.to_string());
+    }
+    failed.dedup();
+    Some(GrantRead { package: Ok(()), verdict, failed, delivers: !o.contents.is_empty(), behind })
+}
+
+/// One chain a pass read: its id, registry, and the window read (`basis.chains` of the fragment).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BasisRead {
+    pub chain: u64,
+    pub registries: Vec<String>,
+    pub from_block: u64,
+    pub to_block: u64,
+}
+
+/// The chains a fragment's basis names, each with its registries and window, by ascending chain id.
+pub fn basis_read(fragment: &Value) -> Vec<BasisRead> {
+    let mut out: Vec<BasisRead> = match fragment.member("basis").and_then(|b| b.member("chains")) {
+        Some(Value::Arr(a)) => a
+            .iter()
+            .filter_map(|w| {
+                let int = |k: &str| match w.member(k) {
+                    Some(Value::Int(n)) => Some(*n),
+                    _ => None,
+                };
+                let registries = match w.member("registries") {
+                    Some(Value::Arr(r)) => r.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+                    _ => Vec::new(),
+                };
+                Some(BasisRead { chain: int("chainId")?, registries, from_block: int("fromBlock")?, to_block: int("toBlock")? })
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    out.sort_by_key(|b| b.chain);
+    out
+}
+
 /// One verification's result. Every field comes from the background pass.
 #[derive(Clone, Debug)]
 pub struct Verified {
@@ -426,8 +561,8 @@ pub struct Verified {
     /// Anchor review: the result on success, the error otherwise (chain unreachable, basis not configured).
     pub review: Result<AnchorReview, String>,
     pub work: String,
-    /// The kit crate's depth reading, unchanged; `None` when no record was given.
-    pub depth: Option<Value>,
+    /// Whether the named record is among the bytes ([`work_present`]); `None` when no record was named.
+    pub work_found: Option<bool>,
     /// The mismatch list.
     pub mismatches: Vec<String>,
     /// Per record: one row per record when a record bundle was dropped in (directory, grant file, publish
@@ -444,6 +579,10 @@ pub struct Verified {
     pub missed: Vec<crate::widex::Missed>,
     /// The chains this pass read (its basis), by ascending chain id; empty when no chain was read.
     pub read: Vec<u64>,
+    /// The basis this pass read, each chain with its registries and window; empty when no chain was read.
+    pub basis: Vec<BasisRead>,
+    /// A grant package's grant check (`None` for anything else).
+    pub grant: Option<GrantRead>,
     /// The result file: where it was written, or why not (`None`: not written because the network is not
     /// added or there is no kit).
     pub filed: Option<Result<String, String>>,
@@ -468,23 +607,31 @@ pub fn manifest_in(pairs: &[(String, Vec<u8>)]) -> Option<Vec<u8>> {
     pairs.iter().find(|(p, _)| p == zikaron_glue::names::MANIFEST).map(|(_, b)| b.clone())
 }
 
-/// Where a kit's manifest says it is anchored: the fixed last non-empty line of its `note_md` (`kitsindex::split_note`).
-/// The author's statement, a pointer only: no verdict reads it.
+/// Where a kit's manifest says it is anchored (`zikaron_glue::anchoredon::of_manifest`: a `zikaron.kit/2` manifest's
+/// `anchoredOn`, a `zikaron.kit/1` one's note line). The author's statement, a pointer only: no verdict reads it.
 pub fn stated_on(manifest: &[u8]) -> Option<crate::kitsindex::AnchoredOn> {
-    let v = zikaron::json::parse(manifest).ok()?;
-    let note = match v.member(zikaron_glue::names::Field::NoteMd.as_str()) {
-        Some(Value::Str(s)) => s.clone(),
-        _ => return None,
-    };
-    crate::kitsindex::split_note(&note).1
+    zikaron_glue::anchoredon::of_manifest(manifest).1
 }
 
-/// Depth reading, via the depth page (the same implementation).
-pub fn depth_of(bytes: &[Vec<u8>], fragment: &Value, work: &str) -> Result<Value, Fault> {
-    // Public functions emit their trace mark, so direct calls that bypass `apply` (tests, CLI) are traced
-    // too.
-    crate::trace::mark(crate::feature::Feature::D2);
-    Ok(crate::depthx::read(bytes, fragment, work)?.value)
+/// A record hash as typed: hex32; empty or anything else is refused by name.
+pub fn work_of(typed: &str) -> Result<String, Fault> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err(Fault::known(Known::ContentShape, crate::lang::t(crate::lang::Key::Tail107).to_string()));
+    }
+    if !zikaron::hexfmt::is_hex32(t) {
+        return Err(Fault::known(Known::ContentShape, t.to_string()));
+    }
+    Ok(t.to_string())
+}
+
+/// Whether a `history` among the bytes records `work` as its `content` (law §6.2).
+pub fn work_present(bytes: &[Vec<u8>], work: &str) -> bool {
+    bytes
+        .iter()
+        .filter_map(|b| zikaron_glue::book::check(b).ok())
+        .filter_map(|e| zikaron_glue::recordcheck::work_of(e.kind, &e.body))
+        .any(|c| c.eq_ignore_ascii_case(work))
 }
 
 /// Every mismatch: a failed kit verification (verdict and subject), manifest entries that fail the law, files
@@ -494,7 +641,7 @@ pub fn mismatches(
     kit: Option<&KitFacts>,
     rejected: &[Rejected],
     review: &Result<AnchorReview, String>,
-    depth: Option<&Value>,
+    work_found: Option<bool>,
 ) -> Vec<String> {
     // Public functions emit their trace mark, so direct calls that bypass `apply` (tests, CLI) are traced
     // too.
@@ -516,8 +663,8 @@ pub fn mismatches(
             // A record bundle carries only the chosen entries plus the ledger's spine, so gaps in sequence
             // numbers (GAPS) are normal for a bundle and are not a mismatch; other labels (broken chain,
             // empty) are still listed. The whole-ledger bytes path still requires COMPLETE.
-            let partial_kit = kit.is_some() && r.label == zikaron::tokens::Label::Gaps.as_str();
-            if r.label != zikaron::tokens::Label::Complete.as_str() && !partial_kit {
+            let partial_kit = kit.is_some() && r.label == zikaron::v2::tokens::Label::Gaps.as_str();
+            if r.label != zikaron::v2::tokens::Label::Complete.as_str() && !partial_kit {
                 out.push(format!("label {}", r.label));
             }
             for id in &r.unanchored {
@@ -529,13 +676,8 @@ pub fn mismatches(
         }
         Err(said) => out.push(format!("review {said}")),
     }
-    if let Some(d) = depth {
-        let t = crate::depthx::three(d.clone());
-        if !t.valid {
-            out.push("depth invalid".to_string());
-        } else if !t.found {
-            out.push("work absent".to_string());
-        }
+    if work_found == Some(false) {
+        out.push("work absent".to_string());
     }
     out
 }

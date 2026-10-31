@@ -6,13 +6,13 @@
 //! omission that flips a verdict; a missing lineage link instead gives SEQ_GAP, label GAPS and checks PARTIAL
 //! ("not known yet", not "fine").
 //!
-//! The ledger's spine also travels with the kit: a partial kit carries the genesis entry and every succession,
-//! so the verifier can tell whose ledger it is and which keys' anchors to look for on chain. The spine is not
+//! The ledger's spine also travels with the kit: a partial kit carries every genesis, every succession and every
+//! migration of the ledger (both segments), so the verifier can tell whose ledger it is, which keys held it and
+//! which keys' anchors to look for on chain (a record kit and a grant package alike, kit/2 §5.1). The spine is not
 //! listed among the recipient's records.
 
 use crate::names::Field;
-use zikaron::entry::{self, Entry};
-use zikaron::tokens::EntryType;
+use crate::book::{self as entry, Entry, Kind as EntryType};
 
 /// The selector. With neither field set, everything is chosen.
 #[derive(Clone, Debug, Default)]
@@ -33,7 +33,7 @@ pub struct Chosen {
     pub items: Vec<Vec<u8>>,
     /// Ids pulled in by the revocation closure (reported, never added silently).
     pub pulled: Vec<String>,
-    /// Ids of the spine pulled in (genesis and successions); not listed when already chosen.
+    /// Ids of the spine pulled in (geneses, successions and migrations); not listed when already chosen.
     pub spine: Vec<String>,
 }
 
@@ -122,8 +122,8 @@ pub fn choose(pile: &[Vec<u8>], sel: &Selection) -> Chosen {
     }
 }
 
-/// The spine rule: any non-empty choice brings the ledger's spine (genesis and every succession), named. An
-/// empty choice pulls nothing (an empty named choice is refused above).
+/// The spine rule: any non-empty choice brings the ledger's spine (every genesis, succession and migration),
+/// named. An empty choice pulls nothing (an empty named choice is refused above).
 pub fn pull_lineage(read: &[(usize, Entry)], take: &mut Vec<usize>) -> Vec<String> {
     crate::seam_v2();
     if take.is_empty() {
@@ -131,7 +131,7 @@ pub fn pull_lineage(read: &[(usize, Entry)], take: &mut Vec<usize>) -> Vec<Strin
     }
     let mut spine: Vec<String> = Vec::new();
     for (i, e) in read {
-        if take.contains(i) || !matches!(e.kind, EntryType::Genesis | EntryType::Succession) {
+        if take.contains(i) || !matches!(e.kind, EntryType::Genesis | EntryType::Succession | EntryType::Migration) {
             continue;
         }
         take.push(*i);

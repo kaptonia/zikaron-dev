@@ -105,13 +105,15 @@ fn package(w: &Path, out: &Path, form: zikaron_glue::pack::Form) -> (Vec<u8>, St
     std::fs::write(src.join("Day 2").join("notes.txt"), b"second day").expect("w");
     let dir = dir_content(&src);
     let mut b = zikaron_glue::pack::Bundle { entries: entries(&[hex(&file), dir.clone()]), note: String::new(), ..Default::default() };
-    let mut names = Vec::new();
-    for (name, bytes) in [("報告.pdf", file.clone()), ("Field Notes/day1.txt", b"first day".to_vec()), ("Field Notes/Day 2/notes.txt", b"second day".to_vec())] {
-        zikaron_glue::kitnames::put_original(name, bytes, &mut b, &mut names).expect("kit-legal");
-    }
-    b.files.push((zikaron_glue::kitnames::NAMES_FILE.to_string(), zikaron_glue::kitnames::names_table(&names)));
+    zikaron_glue::kitnames::put_original("報告.pdf", file.clone(), &mut b).expect("kit-legal");
+    zikaron_glue::kitnames::put_directory("Field Notes", vec![("day1.txt".to_string(), b"first day".to_vec()), ("Day 2/notes.txt".to_string(), b"second day".to_vec())], &mut b).expect("kit-legal");
     zikaron_glue::pack::export_as(out, b, form).expect("exports");
     (file, dir)
+}
+
+/// The name the directory original lands under: kit/2 carries no name for a directory beyond its kit path.
+fn top() -> String {
+    zikaron_glue::kitnames::kit_segment("Field Notes").expect("kit-legal")
 }
 
 fn listing(dir: &Path) -> Vec<String> {
@@ -132,12 +134,12 @@ fn both_forms_give_out_file_and_directory_originals() {
         std::fs::create_dir_all(&to).expect("a folder");
         let (code, out, _) = run(&w.0, &["kit-verify", "--kit", &kit.display().to_string(), "--originals-to", &to.display().to_string()]);
         assert_eq!(code, 3, "{tag}: {out}");
-        assert_eq!(texts(&member(&out, "taken")), vec!["Field Notes".to_string(), "報告.pdf".to_string()], "{tag}: {out}");
+        assert_eq!(texts(&member(&out, "taken")), vec![top(), "報告.pdf".to_string()], "{tag}: {out}");
         assert_eq!(member(&out, "path").as_str(), Some(to.display().to_string().as_str()));
         assert!(out.matches("\"original\":\"match\"").count() == 2, "both originals match: {out}");
         assert_eq!(std::fs::read(to.join("報告.pdf")).expect("there"), file);
-        assert_eq!(dir_content(&to.join("Field Notes")), dir, "{tag}");
-        assert_eq!(listing(&to), vec!["Field Notes".to_string(), "報告.pdf".to_string()], "{tag}: nothing else");
+        assert_eq!(dir_content(&to.join(top())), dir, "{tag}");
+        assert_eq!(listing(&to), vec![top(), "報告.pdf".to_string()], "{tag}: nothing else");
     }
 }
 
@@ -165,12 +167,12 @@ fn what_stands_in_the_way_refuses_the_whole_batch_and_writes_nothing() {
     std::fs::create_dir_all(&to).expect("a folder");
     std::fs::create_dir_all(&outside).expect("a folder");
     // The link is made by the system's own tool (the platform calls live in the platform crate only).
-    let linked = Command::new("ln").arg("-s").arg(outside.join("Field Notes")).arg(to.join("Field Notes")).status().map(|s| s.success()).unwrap_or(false);
+    let linked = Command::new("ln").arg("-s").arg(outside.join(top())).arg(to.join(top())).status().map(|s| s.success()).unwrap_or(false);
     if linked {
         let (code, out, _) = run(&w.0, &["kit-verify", "--kit", &k, "--originals-to", &to.display().to_string()]);
         assert_eq!((code, member(&out, "token").as_str()), (1, Some("LINK")), "{out}");
         assert!(listing(&outside).is_empty(), "nothing outside the folder");
-        assert_eq!(listing(&to), vec!["Field Notes".to_string()], "the link alone");
+        assert_eq!(listing(&to), vec![top()], "the link alone");
     }
     // A folder that cannot be written: the first write fails and nothing stays (a read-only folder keeps writes out on
     // unix systems; on Windows the attribute does not).

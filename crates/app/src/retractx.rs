@@ -23,7 +23,7 @@
 //! as usual; grants already issued are not affected.
 
 use crate::ledgerx::Row;
-use zikaron::tokens::EntryType;
+use zikaron_glue::book::Kind as EntryType;
 use zikaron_glue::retraction as convention;
 
 pub use convention::{body, shape_ok, Invalid, Reading, ENTRY_TYPE, SUBJECT};
@@ -32,7 +32,7 @@ pub use convention::{body, shape_ok, Invalid, Reading, ENTRY_TYPE, SUBJECT};
 pub fn line(r: &Row) -> convention::Line {
     convention::Line {
         id: r.id.clone(),
-        seq: r.seq,
+        pos: r.pos(),
         kind: r.kind,
         raw_type: r.facts.raw_type.clone(),
         subject: r.facts.subject.clone(),
@@ -40,13 +40,21 @@ pub fn line(r: &Row) -> convention::Line {
     }
 }
 
-fn lines(rows: &[Row]) -> Vec<convention::Line> {
+/// The rows as the convention's lines: what every writing rule over this ledger reads (`zikaron_glue::retraction`,
+/// `revocation`, `annotation`).
+pub fn lines(rows: &[Row]) -> Vec<convention::Line> {
     rows.iter().map(line).collect()
 }
 
 /// Whether this row is a delete-convention entry.
 pub fn is_retraction(row: &Row) -> bool {
     convention::is_retraction(row.kind, &row.facts.raw_type)
+}
+
+/// How many retractions of the old segment the ledger holds: `zikaron/1` named no such type, so its report lists
+/// them among unknown types, and this desk recognizes them as its own.
+pub fn old_retractions(rows: &[Row]) -> usize {
+    rows.iter().filter(|r| r.law == zikaron_glue::book::Law::One && is_retraction(r)).count()
 }
 
 /// Read a ledger with the convention table.
@@ -68,12 +76,8 @@ pub fn may_retract(rows: &[Row], subject: &str) -> Result<String, Invalid> {
 /// Whether this record (content hash) is deleted in this ledger: it has records, and every one is deleted.
 /// Having no record at all (someone else's record, a relicense's upstream) does not count as deleted.
 pub fn work_deleted(rows: &[Row], work: &str) -> bool {
-    let reading = read(rows);
-    let mine: Vec<&Row> = rows
-        .iter()
-        .filter(|r| r.kind == EntryType::History && r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work.trim())).unwrap_or(false))
-        .collect();
-    !mine.is_empty() && mine.iter().all(|r| reading.is_deleted(&r.id))
+    let histories: Vec<String> = rows.iter().filter(|r| r.kind == EntryType::History && r.work.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(work.trim()))).map(|r| r.id.clone()).collect();
+    convention::work_deleted(&lines(rows), &histories)
 }
 
 #[cfg(test)]
@@ -83,6 +87,7 @@ mod tests {
 
     fn row(seq: u64, kind: EntryType, raw: &str, id: &str, subject: Option<&str>, shape_ok: bool) -> Row {
         Row {
+            law: zikaron_glue::book::Law::Two,
             seq,
             kind,
             id: id.to_string(),
@@ -110,11 +115,11 @@ mod tests {
             row(0, EntryType::Genesis, EntryType::Genesis.as_str(), &h(1), None, false),
             row(1, EntryType::History, EntryType::History.as_str(), &h(2), None, false),
             row(2, EntryType::History, EntryType::History.as_str(), &h(3), None, false),
-            row(3, EntryType::Other, ENTRY_TYPE, &h(4), Some(&h(2)), true),
-            row(4, EntryType::Other, ENTRY_TYPE, &h(5), Some(&h(2)), true),
-            row(5, EntryType::Other, ENTRY_TYPE, &h(6), Some(&h(1)), true),
-            row(6, EntryType::Other, ENTRY_TYPE, &h(7), Some(&h(9)), true),
-            row(7, EntryType::Other, ENTRY_TYPE, &h(8), None, false),
+            row(3, EntryType::Retraction, ENTRY_TYPE, &h(4), Some(&h(2)), true),
+            row(4, EntryType::Retraction, ENTRY_TYPE, &h(5), Some(&h(2)), true),
+            row(5, EntryType::Retraction, ENTRY_TYPE, &h(6), Some(&h(1)), true),
+            row(6, EntryType::Retraction, ENTRY_TYPE, &h(7), Some(&h(9)), true),
+            row(7, EntryType::Retraction, ENTRY_TYPE, &h(8), None, false),
             row(8, EntryType::Other, "someone-elses-type", &h(10), Some(&h(3)), true),
         ];
         let r = read(&rows);
@@ -140,6 +145,6 @@ mod tests {
         assert!(shape_ok(&body(&h(2), "")));
         assert!(shape_ok(&body(&h(2), "写错了")));
         assert!(!shape_ok(&zikaron::json::Value::Obj(vec![(SUBJECT.into(), zikaron::json::Value::Str("0x12".into()))])));
-        assert!(!shape_ok(&zikaron::json::Value::Obj(vec![(SUBJECT.into(), zikaron::json::Value::Str(h(2))), ("extra".into(), zikaron::json::Value::Int(1))])));
+        assert!(shape_ok(&zikaron::json::Value::Obj(vec![(SUBJECT.into(), zikaron::json::Value::Str(h(2))), ("extra".into(), zikaron::json::Value::Int(1))])), "a member the law does not name passes (law §6.10)");
     }
 }

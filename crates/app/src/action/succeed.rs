@@ -7,8 +7,21 @@ pub(super) fn look_at_key(shell: &mut Shell, to: &str) -> Result<Spawned, crate:
     let g = ground(shell)?;
     let eps = shell.endpoints.clone();
     shell.sighting = None;
+    // One key, one ledger (law §7.5): first what this ledger alone tells, as every road asks it (`to` is not its root
+    // nor a key of its lineage, `zikaron_glue::book::Ledger::may_succeed`); then a key that holds a seat of a ledger
+    // this machine keeps is no `to`.
+    if let Some(home) = shell.home.as_ref() {
+        if let Ok(read) = zikaron_glue::book::read(&home.ledger()?.pile()?.items, &zikaron_glue::book::empty_fragment()) {
+            if !read.may_succeed(&who.hex()) {
+                return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyRooted, who.hex()));
+            }
+        }
+    }
+    crate::succeedx::seated_here(&crate::register::view()?, &who)?;
     Ok(shell.tasks.spawn(Kind::Sighting, move || {
         let s = crate::succeedx::look_at(&eps, &g, &who)?;
+        // Nor one the family's succession book has seated (its own root is another key, or it has entered the book).
+        crate::succeedx::seated_in_book(&eps, g.chain, &who)?;
         Ok(Done::Sighting { to: who.hex(), anchors: s.anchors, asked: s.asked })
     }))
 }
@@ -47,7 +60,7 @@ pub(super) fn succeed(
     let (head, secret) = ready_to_append(shell)?;
     let sealed = match crate::entryx::seal(
         &secret,
-        zikaron::tokens::EntryType::Succession.as_str(),
+        zikaron_glue::book::Kind::Succession.as_str(),
         head.0 + 1,
         Some(&head.1),
         body,

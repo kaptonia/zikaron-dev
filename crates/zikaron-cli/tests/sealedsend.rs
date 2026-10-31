@@ -90,7 +90,7 @@ fn a_batch_no_node_holds_is_signed_again_only_unused_and_only_on_send() {
     use zikaron_send::batch::{Offer, Receipt};
     let fees = Fees { max_fee: 9, priority: 1, gas_limit: 50_000, from_chain: true };
     let unheld = || Some(Offer::Unheld { fees, base_now: 4 });
-    let at = zikaron_cli::sealedsend::again_at;
+    let at = zikaron_send::batch::again_at;
     let got = at(&landed(Receipt::Unused, unheld(), false), CliAnchor::Send).expect("signed again");
     assert_eq!((got.0.nonce, got.1), (4, fees), "at its own nonce, at the fees offered");
     assert!(at(&landed(Receipt::Unused, unheld(), false), CliAnchor::Queue).is_none(), "queue only sends nothing");
@@ -109,18 +109,20 @@ fn entries_an_agreed_reading_holds_leave_unless_a_transaction_of_theirs_is_out()
     let id = |n: u8| format!("0x{}", format!("{n:02x}").repeat(32));
     let q = Queue {
         items: vec![
-            Queued { id: id(0xa1), at: 1, step: Step::Queued },
-            Queued { id: id(0xb2), at: 2, step: Step::Refused { said: "ON_CHAIN".into() } },
-            Queued { id: id(0xc3), at: 3, step: Step::Submitted { tx: "0xdd".into(), chain: 31337, nonce: Some(0) } },
-            Queued { id: id(0xe4), at: 4, step: Step::Queued },
+            Queued { id: id(0xa1), at: 1, step: Step::Queued, chain: 31337 },
+            Queued { id: id(0xb2), at: 2, step: Step::Refused { said: "ON_CHAIN".into() }, chain: 31337 },
+            Queued { id: id(0xc3), at: 3, step: Step::Submitted { tx: "0xdd".into(), chain: 31337, nonce: Some(0) }, chain: 31337 },
+            Queued { id: id(0xe4), at: 4, step: Step::Queued, chain: 31337 },
+            Queued { id: id(0xa1), at: 5, step: Step::Queued, chain: 1 },
         ],
+        chain: 31337,
         anchored: Vec::new(),
         blocks: Vec::new(),
     };
     let bare = |n: u8| format!("{n:02x}").repeat(32);
     let reading = vec![bare(0xa1), bare(0xb2), bare(0xc3)];
-    assert_eq!(zikaron_cli::sealedsend::leaving(&q, &reading), vec![id(0xa1), id(0xb2)]);
-    assert_eq!(zikaron_cli::sealedsend::leaving(&q, &[]), Vec::<String>::new(), "a reading that holds none takes none");
+    assert_eq!(zikaron_cli::sealedsend::leaving(&q, &reading, 31337), vec![(id(0xa1), 31337), (id(0xb2), 31337)], "the chain read, and no other chain's row");
+    assert_eq!(zikaron_cli::sealedsend::leaving(&q, &[], 31337), Vec::<(String, u64)>::new(), "a reading that holds none takes none");
 }
 
 /// A window too wide for the node's span is said in the command line's own words, in both languages, and the

@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enqueued), crate::fault::Fault> {
-    shell.may_write_entries()?;
+    // This instance writes the ledger before anything of it is read; its write gates on disk once it is known empty.
+    shell.may_hold_entries()?;
     // One ledger, one root: genesis must be the first entry, so it is written only when both the pile (the
     // store's lenient read) and the skipped list are empty. The CLI's `init` applies the same rule.
     //
@@ -19,8 +20,8 @@ pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enq
         .ledger()?
         .survey()?;
     if !survey.items.is_empty() || !survey.skipped.is_empty() {
-        let checked: Vec<Option<zikaron::entry::Entry>> =
-            survey.items.iter().map(|b| zikaron::entry::check(b).ok()).collect();
+        let checked: Vec<Option<zikaron_glue::book::Entry>> =
+            survey.items.iter().map(|b| zikaron_glue::book::check(b).ok()).collect();
         // seq-0 entries the core recognizes, deduplicated by id (one entry stored under two names is one root;
         // two entries from the same key are two roots).
         let mut roots: Vec<String> = checked
@@ -44,6 +45,8 @@ pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enq
             crate::lang::filln(crate::lang::Key::Tail010, &[&(checked.len() + survey.skipped.len()).to_string(), &(entries).to_string(), &(refused).to_string(), &(survey.skipped.len()).to_string()]),
         ));
     }
+    // An empty ledger: the write gates, read from disk, as for every entry.
+    shell.may_write_entries()?;
     let secret = signing_key(shell, crate::sign::Use::Sign(crate::sign::Face::Entry))?;
     let sealed = crate::entryx::genesis(&secret, statement)?;
     let home = shell.home.as_ref().ok_or_else(|| {
@@ -133,16 +136,23 @@ pub(super) fn adopt(shell: &mut Shell, dir: &str) -> Result<crate::firstrun::Ado
     Ok(got)
 }
 
-/// Re-measures the home in the background after the ledger changed. A measurement already in flight is not
-/// restarted, since its result already reflects the change.
-pub(super) fn remeasure(shell: &mut Shell) {
-    if let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) {
-        shell.tasks.spawn(Kind::Archive, move || measure(&root));
+/// Measures the home in the background: the one way a home is measured. The reading carries the ledger's mark it
+/// was asked at (`Shell::archive_now` shows it only while the ledger still has that mark), and the mark asked is
+/// recorded (`Shell::take_measure_due`). One already in flight is not started again: it lands with its own mark,
+/// and where the reading is shown it is asked again. `None` with no home open.
+pub(super) fn remeasure(shell: &mut Shell) -> Option<crate::task::Spawned> {
+    let root = shell.home.as_ref().map(|h| h.root().to_path_buf())?;
+    let mark = shell.book_mark;
+    let spawned = shell.tasks.spawn(Kind::Archive, move || measure(&root, mark));
+    if matches!(spawned, crate::task::Spawned::Started) {
+        shell.archive_mark = Some(mark);
     }
+    Some(spawned)
 }
 
-/// Walks the disk to measure a home. Runs on a background thread, so it never touches egui.
-pub(super) fn measure(root: &std::path::Path) -> Result<Done, crate::fault::Fault> {
+/// Walks the disk to measure a home, for the ledger's mark `mark`. Runs on a background thread, so it never touches
+/// egui.
+pub(super) fn measure(root: &std::path::Path, mark: u64) -> Result<Done, crate::fault::Fault> {
     crate::task::stage_at(crate::task::Kind::Archive, 0);
     let home = crate::home::Home::open(root)?;
     let bytes = home.usage()?;
@@ -150,7 +160,7 @@ pub(super) fn measure(root: &std::path::Path) -> Result<Done, crate::fault::Faul
         l.survey()
     }) {
         Ok(s) => {
-            let records = s.items.iter().filter(|b| zikaron::entry::check(b).map(|e| e.kind == zikaron::tokens::EntryType::History).unwrap_or(false)).count();
+            let records = s.items.iter().filter(|b| zikaron_glue::book::check(b).map(|e| e.kind == zikaron_glue::book::Kind::History).unwrap_or(false)).count();
             (s.items.len(), s.skipped.len(), records)
         }
         Err(_) => (0, 0, 0),
@@ -161,5 +171,7 @@ pub(super) fn measure(root: &std::path::Path) -> Result<Done, crate::fault::Faul
     // it is done in this background pass rather than on the UI thread.
     let rec = crate::settings::Settings::read(&home)?.mirror;
     let mirror = crate::mirror::status(rec.as_ref());
-    Ok(Done::Archive { bytes, items, skipped, mirror, records, machine_items })
+    // What a backup would carry, counted from the same files it collects (`backup::content_now`).
+    let backed = crate::backup::content_now().ok();
+    Ok(Done::Archive { bytes, items, skipped, mirror, records, machine_items, backed, mark })
 }

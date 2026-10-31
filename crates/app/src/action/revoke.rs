@@ -2,27 +2,22 @@ use super::*;
 
 pub(super) fn revoke(shell: &mut Shell, grant: &str, case: &str) -> Result<(String, Enqueued), crate::fault::Fault> {
     let body = crate::grantx::revocation_body(grant, case)?;
-    // The revoked grant must be in this ledger. In zikaron/1 a revocation pointing elsewhere is still a valid
-    // entry with a dangling reference, but it is never what the person wants, so it is refused by name before
-    // anything reaches the chain.
+    // The revoked grant must be a grant of this ledger: the writing rule every road asks
+    // (`zikaron_glue::retraction::revocation::may_revoke`). The law reads a revocation pointing elsewhere as a valid entry with a
+    // dangling reference, never what the person wants, so it is refused by name before anything reaches the chain.
     let home = shell.home.as_ref().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())
     })?;
-    // Read the entry directly rather than through the register table: this only needs to know whether it is a
-    // grant in this ledger.
-    let d = crate::ledgerx::detail(home, grant).map_err(|_| {
-        crate::fault::Fault::known(crate::fault::Known::SubjectMissing, grant.trim().to_string())
+    let queued: Vec<String> = shell.queue.items.iter().map(|q| q.id.clone()).collect();
+    let rows = crate::ledgerx::table(home, None, &queued)?.rows;
+    zikaron_glue::retraction::revocation::may_revoke(&crate::retractx::lines(&rows), grant).map_err(|why| match why {
+        zikaron_glue::retraction::revocation::Invalid::NotInLedger => crate::fault::Fault::known(crate::fault::Known::SubjectMissing, grant.trim().to_string()),
+        zikaron_glue::retraction::revocation::Invalid::NotAGrant => crate::fault::Fault::known(crate::fault::Known::SubjectMissing, crate::lang::filln(crate::lang::Key::Tail048, &[&(grant.trim()).to_string()])),
     })?;
-    if d.kind != zikaron::tokens::EntryType::Grant {
-        return Err(crate::fault::Fault::known(
-            crate::fault::Known::SubjectMissing,
-            crate::lang::filln(crate::lang::Key::Tail048, &[&(grant.trim()).to_string()]),
-        ));
-    }
     let (head, secret) = ready_to_append(shell)?;
     let sealed = match crate::entryx::seal(
         &secret,
-        zikaron::tokens::EntryType::Revocation.as_str(),
+        zikaron_glue::book::Kind::Revocation.as_str(),
         head.0 + 1,
         Some(&head.1),
         body,

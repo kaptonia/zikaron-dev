@@ -32,8 +32,6 @@ pub enum Feature {
     W4,
     /// Disclosure kit maker.
     W5,
-    /// Depth page.
-    W6,
     /// Grant drafter.
     W7,
     /// Grant register and double-sale gate.
@@ -42,8 +40,6 @@ pub enum Feature {
     W13,
     /// Revocation flow.
     W9,
-    /// Adoption desk.
-    W10,
     /// Succession desk.
     W11,
     /// Others' ledger reader.
@@ -71,7 +67,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 31] = [
+    pub const ALL: [Feature; 29] = [
         Feature::H0,
         Feature::H1,
         Feature::H2,
@@ -85,12 +81,10 @@ impl Feature {
         Feature::W3,
         Feature::W4,
         Feature::W5,
-        Feature::W6,
         Feature::W7,
         Feature::W8,
         Feature::W13,
         Feature::W9,
-        Feature::W10,
         Feature::W11,
         Feature::W14,
         Feature::D1,
@@ -121,12 +115,10 @@ impl Feature {
             Feature::W3 => "W3",
             Feature::W4 => "W4",
             Feature::W5 => "W5",
-            Feature::W6 => "W6",
             Feature::W7 => "W7",
             Feature::W8 => "W8",
             Feature::W13 => "W13",
             Feature::W9 => "W9",
-            Feature::W10 => "W10",
             Feature::W11 => "W11",
             Feature::W14 => "W14",
             Feature::D1 => "D1",

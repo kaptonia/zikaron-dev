@@ -16,7 +16,7 @@ impl Win {
         let reading = crate::retractx::read(rows);
         let mut out: Vec<WorkLine> = rows
             .iter()
-            .filter(|r| r.kind == zikaron::tokens::EntryType::History)
+            .filter(|r| r.kind == zikaron_glue::book::Kind::History)
             .filter_map(|r| {
                 let work = r.work.clone()?;
                 let deleted = reading.deleted.iter().find(|(k, _)| k.eq_ignore_ascii_case(&r.id)).map(|(_, (seq, _))| *seq);

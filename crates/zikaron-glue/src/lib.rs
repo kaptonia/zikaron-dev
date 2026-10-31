@@ -22,6 +22,7 @@ pub fn seam_v2() {
 pub mod addressed;
 pub mod anchoredon;
 pub mod basis;
+pub mod book;
 pub mod container;
 pub mod door;
 pub mod extract;

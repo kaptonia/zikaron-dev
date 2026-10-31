@@ -117,7 +117,7 @@ pub fn find_book(shelf: &Shelf, author: &str) -> Found {
 pub fn find(shelf: &Shelf, want: Want, index: usize) -> Found {
     let (want, author) = match want {
         Want::Hop(hop) => {
-            let Ok(e) = zikaron::entry::check(hop) else { return Found::default() };
+            let Ok(e) = zikaron_glue::book::check(hop) else { return Found::default() };
             (e.id_hex(), e.author.clone())
         }
         // No hop: the id is empty, and `auditx::ledger_of` matches by issuer only.
@@ -163,6 +163,9 @@ pub fn find(shelf: &Shelf, want: Want, index: usize) -> Found {
             }
         };
         paths.sort();
+        // Of the kept packages carrying this ledger, the longest copy: a ledger only grows, so the copy with the most
+        // entries is the latest one held (a package received after a revocation holds it; an earlier one does not).
+        let mut best: Option<Supply> = None;
         for p in paths {
             // Same rule as the vault's own list (`grantfilex::kept`): a kept file that cannot be opened is
             // reported; one that opens but is not a grant file of this vault is left out.
@@ -170,16 +173,20 @@ pub fn find(shelf: &Shelf, want: Want, index: usize) -> Found {
                 Ok(Some(bytes)) => {
                     if let Ok(o) = crate::grantfilex::open_bytes(&bytes) {
                         if o.carries_ledger() {
-                            if let Some(s) = take(Level::Vault, p.display().to_string(), o.ledger, Vec::new()) {
-                                return Found { supply: Some(s), misses: found.misses };
+                            match take(Level::Vault, p.display().to_string(), o.ledger, Vec::new()) {
+                                Some(s) if best.as_ref().is_none_or(|b| s.items.len() > b.items.len()) => best = Some(s),
+                                Some(_) => {}
+                                None => found.misses.push(not_this(Level::Vault, &p.display().to_string())),
                             }
-                            found.misses.push(not_this(Level::Vault, &p.display().to_string()));
                         }
                     }
                 }
                 Ok(None) => {}
                 Err(f) => found.misses.push((Level::Vault, f)),
             }
+        }
+        if let Some(s) = best {
+            return Found { supply: Some(s), misses: found.misses };
         }
     }
     if let Some((_, at)) = shelf.upstreams.iter().find(|(g, _)| g.eq_ignore_ascii_case(&want)) {

@@ -1,4 +1,5 @@
-//! Where a record package says it is anchored: the fixed last line of its note (`note_md`), written by the
+//! Where a record package says it is anchored: a `zikaron.kit/2` manifest's `anchoredOn` member, or, in a `zikaron.kit/1`
+//! package of 0.1.x, the fixed last line of its note (`note_md`), written by the
 //! desktop's export and the command line's from a home alike, read back by verification to know which network to
 //! ask.
 
@@ -79,3 +80,32 @@ pub fn note_with(note: &str, at: Option<&AnchoredOn>) -> String {
     }
 }
 
+
+/// Where a package's manifest says it is anchored, and the author's note, read by the law the manifest names:
+/// a `zikaron.kit/2` manifest's `anchoredOn` member and its `note_md` as written (§4.3); a `zikaron.kit/1`
+/// manifest of 0.1.x carried the point as its note's fixed last line ([`split_note`]). A manifest that does not
+/// read gives nothing and an empty note.
+pub fn of_manifest(manifest: &[u8]) -> (String, Option<AnchoredOn>) {
+    use zikaron::json::Value;
+    let Ok(v) = zikaron::json::parse(manifest) else { return (String::new(), None) };
+    let note = match v.member(crate::names::Field::NoteMd.as_str()) {
+        Some(Value::Str(s)) => s.clone(),
+        _ => String::new(),
+    };
+    let old = matches!(v.member(crate::names::Field::Spec.as_str()), Some(Value::Str(s)) if s == zikaron_kit::tokens::SPEC_KIT);
+    if old {
+        return split_note(&note);
+    }
+    let at = v.member(crate::names::Field::AnchoredOn.as_str()).and_then(|a| {
+        let int = |k: crate::names::Field| match a.member(k.as_str()) {
+            Some(Value::Int(n)) => Some(*n),
+            _ => None,
+        };
+        let registry = match a.member(crate::names::Field::Registry.as_str()) {
+            Some(Value::Str(r)) if zikaron::hexfmt::is_hex20(r) => r.to_ascii_lowercase(),
+            _ => return None,
+        };
+        Some(AnchoredOn { chain_id: int(crate::names::Field::ChainId)?, from_block: int(crate::names::Field::FromBlock)?, registry })
+    });
+    (note, at)
+}

@@ -74,7 +74,7 @@ pub enum Tail {
 /// Tail check: compare a scan fragment (`anchors[].hash`) with this ledger's entry ids. Pure; no disk access.
 /// The caller chooses which anchors to ask for; only the exit gate (`exitgate::tail`) moves a home's mark.
 pub fn tail_check(pile: &[Vec<u8>], fragment: &Value) -> Tail {
-    let ids: Vec<String> = pile.iter().filter_map(|b| zikaron::entry::check(b).ok()).map(|e| e.id_hex().trim_start_matches("0x").to_ascii_lowercase()).collect();
+    let ids: Vec<String> = pile.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).map(|e| e.id_hex().trim_start_matches("0x").to_ascii_lowercase()).collect();
     let hashes: Vec<String> = match fragment {
         Value::Obj(m) => match m.iter().find(|(k, _)| k == "anchors").map(|(_, v)| v) {
             Some(Value::Arr(a)) => a
@@ -102,12 +102,12 @@ pub fn land(home: &Home, items: &[Vec<u8>]) -> Result<usize, Fault> {
     let ledger = home.ledger()?;
     // What the ledger already holds. An unreadable ledger is an error, never taken as empty (that would land
     // fetched entries over ones it could not see).
-    let mut have: Vec<[u8; 32]> = ledger.pile()?.items.iter().filter_map(|b| zikaron::entry::check(b).ok()).map(|e| e.id).collect();
+    let mut have: Vec<[u8; 32]> = ledger.pile()?.items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).map(|e| e.id).collect();
     // Seal every entry first (sealing needs the vault open, so this fails before anything is staged).
     let nk = crate::names::key()?;
     let mut sealed: Vec<(zikaron_store::EntryName, Vec<u8>)> = Vec::new();
     for b in items {
-        let e = zikaron::entry::check(b).map_err(|t| Fault::known(Known::EntryRefused, format!("{t:?}")))?;
+        let e = zikaron_glue::book::check(b).map_err(|t| Fault::known(Known::EntryRefused, format!("{t:?}")))?;
         if have.contains(&e.id) {
             continue;
         }

@@ -458,7 +458,7 @@ fn the_verification_note_says_the_same_in_both_languages_and_its_row_is_its_dige
         let line = x.lines().find(|l| l.starts_with(head)).unwrap_or_else(|| panic!("no counts line {head}"));
         line.split(|c: char| !c.is_ascii_digit()).filter(|w| !w.is_empty()).map(|w| w.parse().expect("a count")).collect()
     };
-    assert_eq!(counts(zh, "本束"), vec![0, 3, 0], "entries, files (the note too), proofs");
+    assert_eq!(counts(zh, "本束"), vec![0, 3], "entries, files (the note too)");
     assert_eq!(counts(en, "This kit"), counts(zh, "本束"), "the same counts in both");
     let (pairs, _) = enumerate(bundle()).expect("a kit");
     let note = pairs.iter().find(|(p, _)| p.ends_with("verify.md")).map(|(_, b)| b.clone()).expect("the note is in the kit");

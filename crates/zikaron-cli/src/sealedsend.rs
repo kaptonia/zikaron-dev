@@ -26,8 +26,7 @@ use crate::codes::{Key, Reason};
 use crate::out::{self, s, Answer, Said};
 use crate::sealed::Opened;
 use crate::verbs;
-use zikaron_seal::machine::CliAnchor;
-use zikaron_send::batch::{self, Batch, GasAsk, Heard, Landed, Offer, Receipt, Sender, Stuck};
+use zikaron_send::batch::{self, Batch, GasAsk, Heard, Landed, Receipt, Sender, Stuck};
 use zikaron_send::node::{Endpoint, NodeAddr};
 use zikaron_send::{Code, Trouble, Why};
 
@@ -107,6 +106,79 @@ impl zikaron_send::Facts for Home<'_> {
     }
 }
 
+/// A home read with the credential for an export, as the exit gate reads it: its ledger, the mark the gate places,
+/// and no record of checked chain facts (every fact asked about, as a send asks).
+struct Looked<'a>(&'a crate::sealed::Reading);
+
+impl zikaron_send::gate::Held for Looked<'_> {
+    type Fail = Fail;
+
+    fn pile(&self) -> Result<Vec<Vec<u8>>, Fail> {
+        Ok(self.0.items.clone())
+    }
+
+    fn behind(&self, missing: usize) -> Fail {
+        match self.0.place_mark(zikaron_seal::unfetched::State::NewerElsewhere { missing }) {
+            Ok(()) => Trouble::text(Code::NewerElsewhere, missing.to_string()).into(),
+            Err(t) => t.into(),
+        }
+    }
+
+    fn unread(&self, f: Fail) -> Fail {
+        f
+    }
+}
+
+impl zikaron_send::Facts for Looked<'_> {
+    fn known(&self) -> zikaron_anchor::scan::Known {
+        zikaron_send::Facts::known(&zikaron_send::Bare)
+    }
+
+    fn add(&self, runs: &[(Vec<u64>, zikaron_anchor::scan::Sightings)], thin: &[u64]) {
+        zikaron_send::Facts::add(&zikaron_send::Bare, runs, thin)
+    }
+}
+
+/// The exit gate for an export from a home the desktop keeps (`kit-export`, `grant-package --out` with the
+/// credential), the one gate the desktop's exports and every send pass (`zikaron_send::gate::pass`), asked as a send
+/// asks it ([`gate_ask`]): the chain read now, an anchor of this ledger's lineage missing here refusing the export and
+/// placing the home's read-only mark. This machine's proxy for the command line is taken as a send takes it. The
+/// refusal is answered as the home's write gates are (`E_READ_ONLY` with the mark's code), a chain not read as `scan
+/// --ledger` answers one (`E_SCAN E_NO_BASIS`, `E_UNREACHABLE`, `E_ENDPOINTS_DISAGREE`).
+pub fn export_gate(r: &crate::sealed::Reading) -> Result<zikaron_send::gate::Pass, Answer> {
+    let at = r.home().display().to_string();
+    let fail = |f: Fail| -> Answer {
+        match f {
+            Fail::Seal(t) => crate::sealed::refused(&t),
+            Fail::Send(t) if matches!(t.code, Code::NotFetched | Code::NewerElsewhere | Code::Broken) => read_only(&t),
+            Fail::Send(t) => chain_refused(&t, &at),
+        }
+    };
+    let cli = r.machine_settings().map_err(|t| crate::sealed::refused(&t))?;
+    zikaron_send::node::take_machine_route(cli.proxy.as_deref());
+    let ground = r.ground().map_err(|t| crate::sealed::refused(&t))?;
+    let ask = gate_ask(r.home(), &ground, r.own.clone()).map_err(fail)?;
+    zikaron_send::gate::pass(&ask, &Looked(r)).map_err(fail)
+}
+
+/// A home's chain not read, as `scan --ledger` answers it and an export's gate too: no chain or registry set is
+/// `E_SCAN E_NO_BASIS` (`detail` the place); nodes that disagree `E_ENDPOINTS_DISAGREE`; any other network refusal
+/// `E_UNREACHABLE` (`token` its code, `detail` its evidence); anything else as the sender's refusal.
+pub(crate) fn chain_refused(t: &Trouble, at: &str) -> Answer {
+    let members = || vec![(Key::Token, s(t.code.as_str())), (Key::Detail, s(&said(&t.why)))];
+    match t.code {
+        Code::NoChainId | Code::NoRegistry => out::unanswered(Reason::Scan, vec![(Key::Token, s("E_NO_BASIS")), (Key::Detail, s(at))]),
+        Code::Disagree => out::unanswered(Reason::EndpointsDisagree, members()),
+        _ if t.network() => out::unanswered(Reason::Unreachable, members()),
+        _ => refused(Fail::Send(t.clone())),
+    }
+}
+
+/// A home's write gate refusal: read-only, with the mark's or the ledger's code.
+fn read_only(t: &Trouble) -> Answer {
+    out::denied(Reason::ReadOnly, vec![(Key::Token, s(t.code.as_str())), (Key::Detail, s(&said(&t.why)))]).telling(Said::ReadOnly.text().to_string())
+}
+
 /// The home's key, lent to the sender for one signature at a time.
 struct Key32([u8; 32]);
 
@@ -144,19 +216,25 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
     zikaron_send::node::take_machine_route(cli.proxy.as_deref());
     let ground = home.ground()?;
     let queue = home.read_queue()?;
+    // The next batch is taken in ledger order and never crosses a succession or a migration (`Queue::take_ids`);
+    // while the batch before is still out, nothing more goes and its receipt is awaited.
+    let places = zikaron_seal::queue::Place::of_pile(&home.items);
+    let place = |id: &str| places.get(&id.to_ascii_lowercase()).copied();
+    let lane = queue.next_batch(usize::MAX, place);
+    let next = lane.as_ref().map(|(_, ids)| ids.clone()).unwrap_or_default();
     let count = queue.sendable();
-    match zikaron_seal::machine::turn(cli.cli_anchor, count) {
+    match zikaron_seal::machine::turn(cli.cli_anchor, next.len()) {
         zikaron_seal::machine::Turn::Leave => Ok(verbs::queued(count as u64)),
-        zikaron_seal::machine::Turn::Nothing => match queue.submitted().into_iter().next() {
+        zikaron_seal::machine::Turn::Nothing => match batch::out_first(&queue) {
             Some((txs, chain, ids)) => {
-                let nonce = ids.first().and_then(|id| queue.step_of(id)).and_then(zikaron_seal::queue::Step::nonce);
+                let nonce = ids.first().and_then(|id| queue.step_on(id, chain)).and_then(zikaron_seal::queue::Step::nonce);
                 let at = Place::of(&ground, chain)?;
                 let sender = Sender { from: who(home)?, registry: at.registry };
                 let l = match landed(home, at.urls(None), chain, txs, ids.clone(), None, wait, Some(sender), nonce)? {
                     Ok(l) => l,
                     Err(out) => return Ok(out),
                 };
-                match again_at(&l, cli.cli_anchor) {
+                match batch::again_at(&l, cli.cli_anchor) {
                     Some((stuck, fees)) => again(home, &ground, &at, ids, stuck, fees, wait, &l),
                     None => Ok(answer_of(&l)),
                 }
@@ -164,35 +242,37 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
             None => Err(Trouble::text(Code::QueueEmpty, "").into()),
         },
         zikaron_seal::machine::Turn::Send => {
-            let chain = ground.chain_id.ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
+            ground.chain_id.ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
+            // The anchoring chain, or another chain of the basis a succession goes on too.
+            let chain = lane.as_ref().map(|(c, _)| *c).unwrap_or_default();
             let at = Place::of(&ground, chain)?;
-            let ids = queue.take_ids(count);
+            let ids = next;
             let hashes = zikaron_seal::queue::Queue::hashes(&ids).map_err(|t| Trouble::text(Code::ContentShape, t.tail))?;
             let signer = Key32(home.key);
             let from = who(home)?;
             let data = zikaron_anchor::send::registry_calldata(&hashes);
             let call = zikaron_anchor::send::estimate_call(&from, &at.registry, &data);
             let est = batch::estimate(&GasAsk { chain, call, data, eps: at.eps.clone() })?;
-            let ask = gate_ask(home, &ground, &at, chain)?;
-            let b = Batch { ids: ids.clone(), hashes, chain, registry: at.registry, urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec() };
-            let sent = match batch::anchor(&Home(home), b, &signer, Some(est.gas), est.fees, ask.clone(), ground.from_block) {
+            let ask = gate_ask(home.home(), &ground, Some(home.author.clone()))?;
+            let b = Batch { ids: ids.clone(), hashes, chain, registry: at.registry, urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec(), basis: lanes_of(&ground) };
+            let sent = match batch::anchor(&Home(home), b, &signer, Some(est.gas), est.fees, ask.clone()) {
                 Ok(s) => s,
                 // Failed after the batch was landed in flight (no node answered the broadcast; its bytes may be in a
                 // pool): it is out, not refused, answered as a receipt no node gave for its transaction; the next run
                 // asks about it by hash.
-                Err(f) => match batch::out_for(&home.read_queue()?, &ids) {
+                Err(f) => match batch::out_on(&home.read_queue()?, &ids, chain) {
                     Some((txs, _, _)) => return Ok(verbs::tx_unheard(txs.last().map(String::as_str).unwrap_or_default(), &fail_said(&f))),
                     None => {
                         // Nothing sent this time; what the chain holds already leaves the queue by the agreed
                         // reading, so the next run sends the rest.
                         if matches!(&f, Fail::Send(t) if t.code == Code::OnChain) {
-                            seen_on_chain(home, &ask);
+                            seen_on_chain(home, &ask, chain);
                         }
                         return Err(f);
                     }
                 },
             };
-            let txs = sent.ids.first().and_then(|id| sent.queue.step_of(id)).and_then(zikaron_seal::queue::Step::awaited).map(|(t, _)| t).unwrap_or_else(|| vec![sent.tx.clone()]);
+            let txs = sent.ids.first().and_then(|id| sent.queue.step_on(id, chain)).and_then(zikaron_seal::queue::Step::awaited).map(|(t, _)| t).unwrap_or_else(|| vec![sent.tx.clone()]);
             let nonce = sent.ids.first().and_then(|id| sent.queue.step_of(id)).and_then(zikaron_seal::queue::Step::nonce);
             let sender = Sender { from, registry: at.registry };
             settled(home, at.urls(Some(&sent.url)), sent.chain, txs, sent.ids, sent.gas, wait, Some(sender), nonce)
@@ -200,19 +280,11 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
     }
 }
 
-/// What the exit gate asks for this home's chain: its registry, its nodes, the scan window, the identity's own key.
-fn gate_ask(home: &Opened, ground: &zikaron_seal::ground::Ground, at: &Place, chain: u64) -> Result<zikaron_send::gate::Ask, Fail> {
-    Ok(zikaron_send::gate::ask(home.home().to_path_buf(), Some(chain), Some(at.registry), ground.from_block, &at.eps, Some(home.author.clone()))?)
-}
-
-/// Whether a settled wait leaves its batch to be signed again on this road, and at what fees: held by no node with
-/// its nonce unused (offered again as recorded, `Offer::Unheld`), and the switch says send. Under "queue only"
-/// nothing is sent; once resent the most times (`Offer::Spent`), or with the price unread, nothing is offered.
-pub fn again_at(l: &Landed, switch: CliAnchor) -> Option<(Stuck, zikaron_anchor::send::Fees)> {
-    match (&l.stuck, switch) {
-        (Some(stuck @ Stuck { offer: Offer::Unheld { fees, .. }, .. }), CliAnchor::Send) if l.receipt == Receipt::Unused && !l.voided => Some((stuck.clone(), *fees)),
-        _ => None,
-    }
+/// What the exit gate asks for this home: the gate's one question over every chain of its basis, each on its own
+/// nodes (`zikaron_send::gate::ask`, the desktop's too), and the identity's own key.
+fn gate_ask(home: &std::path::Path, ground: &zikaron_seal::ground::Ground, own: Option<String>) -> Result<zikaron_send::gate::Ask, Fail> {
+    let eps: Vec<Endpoint> = ground.endpoints.iter().filter_map(|spec| Endpoint::parse(spec)).collect();
+    Ok(zikaron_send::gate::ask(home.to_path_buf(), ground, &eps, own)?)
 }
 
 /// A batch no node holds whose nonce is unused, signed again as recorded (its entries, at that nonce, at the price
@@ -223,24 +295,25 @@ pub fn again_at(l: &Landed, switch: CliAnchor) -> Option<(Stuck, zikaron_anchor:
 #[allow(clippy::too_many_arguments)]
 fn again(home: &mut Opened, ground: &zikaron_seal::ground::Ground, at: &Place, ids: Vec<String>, stuck: Stuck, fees: zikaron_anchor::send::Fees, wait: std::time::Duration, l: &Landed) -> Result<Answer, Fail> {
     let before = stuck.txs.clone();
+    let stuck_chain = stuck.chain;
     if batch::out_for(&home.read_queue()?, &ids).map(|(t, _, _)| t).as_ref() != Some(&before) {
         return Ok(answer_of(l));
     }
     let hashes = zikaron_seal::queue::Queue::hashes(&ids).map_err(|t| Trouble::text(Code::ContentShape, t.tail))?;
-    let ask = gate_ask(home, ground, at, stuck.chain)?;
-    let b = Batch { ids: ids.clone(), hashes, chain: stuck.chain, registry: at.registry, urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec() };
+    let ask = gate_ask(home.home(), ground, Some(home.author.clone()))?;
+    let b = Batch { ids: ids.clone(), hashes, chain: stuck.chain, registry: at.registry, urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec(), basis: lanes_of(ground) };
     let signer = Key32(home.key);
     let sender = Sender { from: stuck.from, registry: at.registry };
     let nonce = stuck.nonce;
-    let sent = match batch::resend(&Home(home), b, stuck, fees, &signer, ask, ground.from_block) {
+    let sent = match batch::resend(&Home(home), b, stuck, fees, &signer, ask) {
         Ok(s) => s,
         // A new transaction kept as awaited (no node answered its broadcast): out, answered with it.
-        Err(f) => match batch::out_for(&home.read_queue()?, &ids).map(|(txs, _, _)| txs) {
+        Err(f) => match batch::out_on(&home.read_queue()?, &ids, stuck_chain).map(|(txs, _, _)| txs) {
             Some(txs) if txs != before => return Ok(verbs::tx_unheard(txs.last().map(String::as_str).unwrap_or_default(), &fail_said(&f))),
             _ => return Err(f),
         },
     };
-    let txs = sent.ids.first().and_then(|id| sent.queue.step_of(id)).and_then(zikaron_seal::queue::Step::awaited).map(|(t, _)| t).unwrap_or_else(|| vec![sent.tx.clone()]);
+    let txs = sent.ids.first().and_then(|id| sent.queue.step_on(id, sent.chain)).and_then(zikaron_seal::queue::Step::awaited).map(|(t, _)| t).unwrap_or_else(|| vec![sent.tx.clone()]);
     settled(home, at.urls(Some(&sent.url)), sent.chain, txs, sent.ids, None, wait, Some(sender), Some(nonce))
 }
 
@@ -248,20 +321,21 @@ fn again(home: &mut Opened, ground: &zikaron_seal::ground::Ground, at: &Place, i
 /// out (`keep::follow`): by the reading every node of the chain agrees on (the exit gate's, `gate::read`), only
 /// entries none of whose transactions is out. A reading that does not agree, or does not come, moves nothing; the
 /// next run asks again.
-fn seen_on_chain(home: &Opened, ask: &zikaron_send::gate::Ask) {
+fn seen_on_chain(home: &Opened, ask: &zikaron_send::gate::Ask, chain: u64) {
     let Ok(r) = zikaron_send::gate::read(ask, &Home(home)) else { return };
     let Ok(q) = home.read_queue() else { return };
-    let on_chain = leaving(&q, &r.anchored);
+    let here: Vec<String> = r.on_chain.iter().filter(|(c, _)| *c == chain).map(|(_, h)| h.clone()).collect();
+    let on_chain = leaving(&q, &here, chain);
     if !on_chain.is_empty() {
-        let _ = zikaron_send::keep::follow(&Home(home), &on_chain, &[], now_secs());
+        let _ = zikaron_send::keep::follow(&Home(home), &on_chain, &[], &[], now_secs());
     }
 }
 
 /// The queued entries an agreed reading finds on chain (`anchored`, ids as the gate reads them: bare lower hex):
-/// those none of whose transactions is out, as the queue spells them.
-pub fn leaving(q: &zikaron_seal::queue::Queue, anchored: &[String]) -> Vec<String> {
+/// those none of whose transactions is out, as the queue spells them, on the chain read (`chain`).
+pub fn leaving(q: &zikaron_seal::queue::Queue, anchored: &[String], chain: u64) -> Vec<(String, u64)> {
     let bare = |s: &str| s.trim().trim_start_matches("0x").to_ascii_lowercase();
-    q.items.iter().filter(|x| !x.step.in_flight() && anchored.contains(&bare(&x.id))).map(|x| x.id.clone()).collect()
+    q.items.iter().filter(|x| x.chain == chain && !x.step.in_flight() && anchored.contains(&bare(&x.id))).map(|x| (x.id.clone(), chain)).collect()
 }
 
 /// A refusal's evidence in this command line's words.
@@ -320,7 +394,7 @@ struct Place {
 
 impl Place {
     fn of(g: &zikaron_seal::ground::Ground, chain: u64) -> Result<Place, Fail> {
-        let registry = g.registry.ok_or_else(|| Trouble::text(Code::NoRegistry, ""))?;
+        let (registry, _) = g.window_of(chain).ok_or_else(|| Trouble::text(Code::NoRegistry, ""))?;
         let eps = nodes_of(g, chain);
         if eps.is_empty() {
             return Err(Trouble::text(Code::NoEndpoint, chain.to_string()).into());
@@ -338,6 +412,18 @@ impl Place {
         }
         out
     }
+}
+
+/// Every chain of the home's basis as a batch's fence reads it: chain, registry, nodes, start block.
+fn lanes_of(g: &zikaron_seal::ground::Ground) -> Vec<zikaron_send::batch::Lane> {
+    g.chain_id
+        .into_iter()
+        .chain(g.other_chains())
+        .filter_map(|c| {
+            let (registry, from_block) = g.window_of(c)?;
+            Some(zikaron_send::batch::Lane { chain: c, registry, urls: nodes_of(g, c).into_iter().map(|e| e.url).collect(), from_block })
+        })
+        .collect()
 }
 
 /// The address the home's key sends from.
@@ -372,9 +458,7 @@ fn gate_answer(judged: Result<(), Fail>) -> Option<Answer> {
         Ok(()) => None,
         Err(Fail::Seal(t)) => Some(crate::sealed::refused(&t)),
         Err(Fail::Send(t)) if t.code == Code::HandedOff => Some(crate::sealed::refused(&zikaron_seal::Trouble::new(zikaron_seal::Code::HandedOff, said(&t.why)))),
-        Err(Fail::Send(t)) if matches!(t.code, Code::NotFetched | Code::NewerElsewhere | Code::Broken) => {
-            Some(out::denied(Reason::ReadOnly, vec![(Key::Token, s(t.code.as_str())), (Key::Detail, s(&said(&t.why)))]).telling(Said::ReadOnly.text().to_string()))
-        }
+        Err(Fail::Send(t)) if matches!(t.code, Code::NotFetched | Code::NewerElsewhere | Code::Broken) => Some(read_only(&t)),
         Err(f) => Some(refused(f)),
     }
 }
@@ -386,6 +470,7 @@ fn refused(f: Fail) -> Answer {
     match f {
         Fail::Seal(t) => crate::sealed::refused(&t),
         Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { names, tx, block }, .. }) => verbs::on_chain(&names, &tx, block),
+        Fail::Send(Trouble { code: Code::TooEarly, why: Why::TooEarly { chain, head_time, after }, .. }) => verbs::too_early(&verbs::fence_detail(chain, head_time, after)),
         Fail::Send(t) => send_refused(t.code.as_str(), &said(&t.why), t.network(), Said::SendRefused.text().to_string()),
     }
 }
@@ -393,6 +478,10 @@ fn refused(f: Fail) -> Answer {
 /// `E_SEND_REFUSED`: nothing went out; `token` the code, `detail` its evidence; `network`, no answer (exit 4)
 /// rather than a negative one (exit 1); `line` the line for people. The door's anchor refusals answer by it too.
 pub fn send_refused(code: &str, detail: &str, network: bool, line: String) -> Answer {
+    // The fence is answered by its own reason on every road; through the desktop its evidence comes as its words.
+    if code == Code::TooEarly.as_str() {
+        return verbs::too_early(detail);
+    }
     let members = vec![(Key::Token, s(code)), (Key::Detail, s(detail))];
     let a = if network { out::unanswered(Reason::SendRefused, members) } else { out::denied(Reason::SendRefused, members) };
     a.telling(line)
@@ -425,6 +514,7 @@ pub fn said(w: &Why) -> String {
         Why::NoAddress => "no address".to_string(),
         Why::Funds { need, have } => format!("need {need} wei, have {have} wei"),
         Why::OnChain { names, tx, block } => format!("{} {tx} {block}", names.join(" ")),
+        Why::TooEarly { chain, head_time, after } => verbs::fence_detail(*chain, *head_time, *after),
         Why::NoNodes => "no nodes".to_string(),
         Why::NonceUnread { node } => format!("{node}: nonce unreadable"),
         Why::Scan { unanswered, refused } => {

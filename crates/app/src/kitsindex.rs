@@ -28,9 +28,9 @@
 //! ─── `anchoredOn` ───
 //!
 //! Where the kit says it is anchored: the chain id, registry and start block of the home it was exported
-//! from, written at export as the fixed last line of the manifest's `note_md` ([`AnchoredOn::line`]). The row
-//! keeps it in a separate optional field, and the row's `note_md` is the author's text with that line removed
-//! ([`split_note`]). Informational only; no check depends on it.
+//! from, written at export as the manifest's `anchoredOn` member (`zikaron.kit/2` §4.3; a `zikaron.kit/1` package
+//! of 0.1.x carries it as the last line of its `note_md`, [`split_note`]). The row keeps it in a separate optional
+//! field, and the row's `note_md` is the author's text. Informational only; no check depends on it.
 
 use crate::fault::{classify, Fault, Known};
 use std::path::{Path, PathBuf};
@@ -48,9 +48,9 @@ fn note_key() -> &'static str {
 /// The index's form literal.
 pub const FORM: &str = "zikaron.kits-index/1";
 /// The directory in the machine directory that holds the index.
-pub const DIR: &str = "kits";
+pub const DIR: &str = zikaron_seal::exports::DIR;
 /// Index file name.
-pub const FILE: &str = "index.json";
+pub const FILE: &str = zikaron_seal::exports::INDEX;
 /// Hand-filled `link`s are recorded here (read only by this app, not by other index readers).
 pub const OVERRIDES: &str = "links.json";
 
@@ -323,7 +323,7 @@ pub fn manifest_row_facts(kit: &Path) -> Result<(Vec<String>, String, Option<Anc
         Some(Value::Arr(a)) => a.iter().filter_map(|r| str_of(r, Field::Content.as_str())).collect(),
         _ => Vec::new(),
     };
-    let (note, at) = split_note(&str_of(&v, note_key()).unwrap_or_default());
+    let (note, at) = zikaron_glue::anchoredon::of_manifest(&bytes);
     Ok((contents, note, at))
 }
 

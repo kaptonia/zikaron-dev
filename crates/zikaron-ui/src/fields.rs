@@ -153,12 +153,21 @@ pub fn name_gap() -> f32 {
     (tokens::KEY_H - Type::Note.line()) / 2.0 + tokens::S2
 }
 
-/// A field's name: 14 medium, and the quiet word after it.
+/// A field's name: 14 medium, and the quiet word after it. It stands where the column it is in sets its rows: at the
+/// left edge, or, in a centered column (the passcode's cells, say), on the column's middle line with what it names.
 pub fn name(ui: &mut egui::Ui, label: &str, optional: Option<&str>) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), Type::Note.line()), egui::Sense::hover());
+    let font = egui::FontId::new(14.0, crate::fonts::medium());
+    let quiet = optional.map(|o| (o, ui.painter().layout_no_wrap(o.to_string(), Type::Small.font(), c(C::Ink3)).size().x + 8.0));
+    let left = if ui.layout().horizontal_align() == egui::Align::Center {
+        let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), c(C::Ink)).size().x + quiet.map(|(_, w)| w).unwrap_or(0.0);
+        r.center().x - w / 2.0
+    } else {
+        r.left()
+    };
     let p = ui.painter();
-    let named = p.text(pos2(r.left(), r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::new(14.0, crate::fonts::medium()), c(C::Ink));
-    if let Some(o) = optional {
+    let named = p.text(pos2(left, r.center().y), egui::Align2::LEFT_CENTER, label, font, c(C::Ink));
+    if let Some((o, _)) = quiet {
         p.text(pos2(named.right() + 8.0, r.center().y), egui::Align2::LEFT_CENTER, o, Type::Small.font(), c(C::Ink3));
     }
 }

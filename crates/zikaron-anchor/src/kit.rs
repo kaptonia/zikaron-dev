@@ -1,4 +1,5 @@
-//! Proof kits (law §9.7): a self-contained proof of one anchor, captured and verified offline.
+//! Proof kits (law §9.6): the reading of a self-contained proof of one anchor, verified offline. No
+//! `zikaron.kit/2` document carries one, so this program builds none; it still reads one handed to it.
 //!
 //! A kit reduces trust in the chain to two 32-byte block hashes the recipient trusts on their own; everything
 //! else is computed from the kit: the transaction is pinned to the header's transaction root, the receipt to
@@ -10,12 +11,10 @@
 
 use crate::mpt::{self, Answer};
 use crate::rlp;
-use crate::rpc::{Broke, Endpoint, ProofGap, Trouble};
 use crate::tx;
 use crate::wire::W;
 use zikaron::cryptox::keccak256;
 use zikaron::hexfmt;
-use zikaron::json::Value;
 use zikaron::tokens::Verdict;
 
 /// Why a kit is refused: each part has its own name.
@@ -336,184 +335,4 @@ fn read_receipt(raw: &[u8]) -> Option<(u64, Vec<(Vec<u8>, Vec<Vec<u8>>, Vec<u8>)
         logs.push((addr, topics, data));
     }
     Some((status, logs))
-}
-
-/// Capture a kit: ask the node for all transactions and receipts of the block, build both tries, take this
-/// transaction's paths.
-///
-/// The built roots must match the header's roots; otherwise the block at hand is not the one it claims and
-/// capture stops.
-pub fn capture(
-    ep: &mut dyn Endpoint,
-    chain_id: u64,
-    tx_hash: &[u8; 32],
-    claimed: &[u8; 32],
-    emitter: Option<[u8; 20]>,
-) -> Result<Value, Trouble> {
-    crate::seam();
-    let txv = ep.call("eth_getTransactionByHash", &Value::Arr(vec![Value::Str(hexfmt::encode(tx_hash))]))?;
-    let t = tx::read(&txv).map_err(|e| Trouble::Transport(Broke::Proof(ProofGap::TxUnread(format!("{e:?}")))))?;
-    let bn = t.block_number.ok_or(Trouble::Transport(Broke::Proof(ProofGap::NotInBlock)))?;
-    let block = ep.call(
-        "eth_getBlockByNumber",
-        &Value::Arr(vec![Value::Str(crate::scan::hex_quantity(bn)), Value::Bool(true)]),
-    )?;
-    let header_raw = header_rlp(&block).ok_or(Trouble::Transport(Broke::Proof(ProofGap::HeaderUnbuilt)))?;
-    let header = read_header(&header_raw).ok_or(Trouble::Transport(Broke::Proof(ProofGap::HeaderUnread)))?;
-    let block_hash = block.member("hash").and_then(|x| x.as_str()).and_then(hexfmt::decode).unwrap_or_default();
-    if header.hash.to_vec() != block_hash {
-        return Err(Trouble::Transport(Broke::Proof(ProofGap::HeaderHash)));
-    }
-
-    // All transactions and receipts of the block, by index.
-    let txs = block.member("transactions").and_then(|x| x.as_arr()).ok_or(Trouble::Transport(Broke::Proof(ProofGap::NoTxList)))?;
-    let mut raws = Vec::new();
-    let mut receipts = Vec::new();
-    let mut index = None;
-    for (i, one) in txs.iter().enumerate() {
-        let parsed = tx::read(one).map_err(|e| Trouble::Transport(Broke::Proof(ProofGap::BlockTxUnread(format!("{e:?}")))))?;
-        if &parsed.hash == tx_hash {
-            index = Some(i as u64);
-        }
-        raws.push(parsed.raw);
-        let r = ep.call("eth_getTransactionReceipt", &Value::Arr(vec![Value::Str(hexfmt::encode(&parsed.hash))]))?;
-        receipts.push(receipt_rlp(&r).ok_or(Trouble::Transport(Broke::Proof(ProofGap::ReceiptUnbuilt)))?);
-    }
-    let index = index.ok_or(Trouble::Transport(Broke::Proof(ProofGap::NotInItsBlock)))?;
-    let tx_trie = mpt::Trie::indexed(&raws);
-    if tx_trie.root() != header.tx_root {
-        return Err(Trouble::Transport(Broke::Proof(ProofGap::TxRoot)));
-    }
-    let receipt_trie = mpt::Trie::indexed(&receipts);
-    if receipt_trie.root() != header.receipt_root {
-        return Err(Trouble::Transport(Broke::Proof(ProofGap::ReceiptRoot)));
-    }
-    let key = rlp::quantity(index);
-    let sender = t.sender.ok_or(Trouble::Transport(Broke::Proof(ProofGap::NoSender)))?;
-
-    let account_here = account_proof(ep, &sender, bn)?;
-    let mut fields = vec![
-        ("accountProofAnchor".to_string(), Value::Arr(account_here.iter().map(|n| Value::Str(hexfmt::encode(n))).collect())),
-        ("blockHash".to_string(), Value::Str(hexfmt::encode(&header.hash))),
-        ("chainId".to_string(), Value::Int(chain_id)),
-        ("form".to_string(), Value::Str(if emitter.is_some() { "registry".into() } else { "bare".into() })),
-        ("hash".to_string(), Value::Str(hexfmt::encode(claimed))),
-        ("header".to_string(), Value::Str(hexfmt::encode(&header_raw))),
-        ("receipt".to_string(), Value::Str(hexfmt::encode(&receipts[index as usize]))),
-        ("receiptProof".to_string(), Value::Arr(receipt_trie.proof(&key).iter().map(|n| Value::Str(hexfmt::encode(n))).collect())),
-        ("tx".to_string(), Value::Str(hexfmt::encode(&raws[index as usize]))),
-        ("txIndex".to_string(), Value::Int(index)),
-        ("txProof".to_string(), Value::Arr(tx_trie.proof(&key).iter().map(|n| Value::Str(hexfmt::encode(n))).collect())),
-    ];
-    if let Some(e) = emitter {
-        fields.push(("emitter".to_string(), Value::Str(hexfmt::encode(&e))));
-    }
-    if bn > 0 {
-        let parent_block = ep.call(
-            "eth_getBlockByNumber",
-            &Value::Arr(vec![Value::Str(crate::scan::hex_quantity(bn - 1)), Value::Bool(false)]),
-        )?;
-        let parent_raw = header_rlp(&parent_block).ok_or(Trouble::Transport(Broke::Proof(ProofGap::ParentUnbuilt)))?;
-        fields.push(("parentHeader".to_string(), Value::Str(hexfmt::encode(&parent_raw))));
-        let before = account_proof(ep, &sender, bn - 1)?;
-        fields.push((
-            "accountProofParent".to_string(),
-            Value::Arr(before.iter().map(|n| Value::Str(hexfmt::encode(n))).collect()),
-        ));
-    }
-    fields.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(Value::Obj(fields))
-}
-
-fn account_proof(ep: &mut dyn Endpoint, who: &[u8; 20], block: u64) -> Result<Vec<Vec<u8>>, Trouble> {
-    let v = ep.call(
-        "eth_getProof",
-        &Value::Arr(vec![
-            Value::Str(hexfmt::encode(who)),
-            Value::Arr(vec![]),
-            Value::Str(crate::scan::hex_quantity(block)),
-        ]),
-    )?;
-    let arr = v.member("accountProof").and_then(|x| x.as_arr()).ok_or(Trouble::Transport(Broke::Proof(ProofGap::NoAccountProof)))?;
-    arr.iter()
-        .map(|n| n.as_str().and_then(hexfmt::decode).ok_or(Trouble::Transport(Broke::Proof(ProofGap::AccountProofShape))))
-        .collect()
-}
-
-/// The header re-encoded as RLP: nodes do not serve raw headers, and a re-encoding that hashes to the block
-/// hash is the header.
-fn header_rlp(block: &W) -> Option<Vec<u8>> {
-    let hexf = |k: &str| -> Option<Vec<u8>> { block.member(k)?.as_str().and_then(hexfmt::decode) };
-    let qty = |k: &str| -> Option<Vec<u8>> { tx::qty(block, k) };
-    let mut fields = vec![
-        rlp::bytes(&hexf("parentHash")?),
-        rlp::bytes(&hexf("sha3Uncles")?),
-        rlp::bytes(&hexf("miner")?),
-        rlp::bytes(&hexf("stateRoot")?),
-        rlp::bytes(&hexf("transactionsRoot")?),
-        rlp::bytes(&hexf("receiptsRoot")?),
-        rlp::bytes(&hexf("logsBloom")?),
-        rlp::scalar(&qty("difficulty").unwrap_or_default()),
-        rlp::scalar(&qty("number")?),
-        rlp::scalar(&qty("gasLimit")?),
-        rlp::scalar(&qty("gasUsed")?),
-        rlp::scalar(&qty("timestamp")?),
-        rlp::bytes(&hexf("extraData")?),
-        rlp::bytes(&hexf("mixHash")?),
-        rlp::bytes(&hexf("nonce")?),
-    ];
-    // Fork-added trailing fields: included when present, in the order of the upstream specification.
-    for k in ["baseFeePerGas"] {
-        if let Some(v) = qty(k) {
-            fields.push(rlp::scalar(&v));
-        }
-    }
-    for k in ["withdrawalsRoot"] {
-        if let Some(v) = hexf(k) {
-            fields.push(rlp::bytes(&v));
-        }
-    }
-    for k in ["blobGasUsed", "excessBlobGas"] {
-        if let Some(v) = qty(k) {
-            fields.push(rlp::scalar(&v));
-        }
-    }
-    for k in ["parentBeaconBlockRoot", "requestsHash"] {
-        if let Some(v) = hexf(k) {
-            fields.push(rlp::bytes(&v));
-        }
-    }
-    Some(rlp::list(&fields))
-}
-
-/// The receipt re-encoded as RLP: `type || rlp([status, cumulativeGasUsed, logsBloom, logs])`.
-fn receipt_rlp(r: &W) -> Option<Vec<u8>> {
-    let status = tx::qty_u64(r, "status")?;
-    let cumulative = tx::qty(r, "cumulativeGasUsed")?;
-    let bloom = r.member("logsBloom")?.as_str().and_then(hexfmt::decode)?;
-    let mut logs = Vec::new();
-    for l in r.member("logs")?.as_arr()? {
-        let addr = l.member("address")?.as_str().and_then(hexfmt::decode)?;
-        let topics: Vec<Vec<u8>> = l
-            .member("topics")?
-            .as_arr()?
-            .iter()
-            .map(|t| t.as_str().and_then(hexfmt::decode).map(|b| rlp::bytes(&b)))
-            .collect::<Option<_>>()?;
-        let data = l.member("data")?.as_str().and_then(hexfmt::decode)?;
-        logs.push(rlp::list(&[rlp::bytes(&addr), rlp::list(&topics), rlp::bytes(&data)]));
-    }
-    let body = rlp::list(&[
-        rlp::scalar(&status.to_be_bytes()),
-        rlp::scalar(&cumulative),
-        rlp::bytes(&bloom),
-        rlp::list(&logs),
-    ]);
-    let ty = tx::qty_u64(r, "type").unwrap_or(0);
-    if ty == 0 {
-        return Some(body);
-    }
-    let mut out = vec![ty as u8];
-    out.extend_from_slice(&body);
-    Some(out)
 }

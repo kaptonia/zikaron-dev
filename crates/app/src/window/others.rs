@@ -154,7 +154,7 @@ impl Win {
         // A segment above a block stands 16 from it, closer than two blocks.
         ui.add_space(tk::S4 - ui.spacing().item_spacing.y);
         let key = self.ux.u3.others_tab as u64;
-        motion::swap(ui, egui::Id::new("others-tab-body"), key, |ui| {
+        tab_body(ui, "others", key, |ui| {
             if self.ux.u3.others_tab == 0 {
                 self.others_overview(ui, &v);
             } else if let Some(seq) = self.others_list(ui, &v) {
@@ -233,12 +233,12 @@ impl Win {
             _ => Vec::new(),
         };
         let deleted = crate::retractx::read(&v.timeline);
-        let works: Vec<&crate::ledgerx::Row> = v.timeline.iter().filter(|r| r.kind == zikaron::tokens::EntryType::History && !deleted.is_deleted(&r.id)).collect();
+        let works: Vec<&crate::ledgerx::Row> = v.timeline.iter().filter(|r| r.kind == zikaron_glue::book::Kind::History && !deleted.is_deleted(&r.id)).collect();
         let last = v.timeline.iter().filter(|r| r.lamp == crate::ledgerx::Lamp::Anchored).map(|r| r.seq).max();
         let (audit, mark) = if v.entries == 0 {
             (t(Key::OnlyAnchors).to_string(), Mark::Todo)
         } else {
-            (label_human(&v.label), if v.label == zikaron::tokens::Label::Complete.as_str() { Mark::Ok } else { Mark::Warn })
+            (label_human(&v.label), if v.label == zikaron::v2::tokens::Label::Complete.as_str() { Mark::Ok } else { Mark::Warn })
         };
         let (glyph, tint) = match mark {
             Mark::Ok => (Glyph::Ok, card::Tint::Ok),
@@ -316,7 +316,7 @@ impl Win {
                     let name_of = |work: &str| {
                         v.timeline
                             .iter()
-                            .find(|r| r.kind == zikaron::tokens::EntryType::History && r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
+                            .find(|r| r.kind == zikaron_glue::book::Kind::History && r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
                             .map(human_summary)
                             .unwrap_or_else(|| t(Key::UnnamedRecord).to_string())
                     };
@@ -346,16 +346,6 @@ impl Win {
             rows.push((t(Key::Lineage), if x.lineage.is_empty() { Val::text(t(Key::None_)) } else { Val::mono(x.lineage.join(" \u{2192} ")) }));
             if !x.successions.is_empty() {
                 rows.push((t(Key::TagHandover), Val::mono(x.successions.iter().map(|one| format!("#{} \u{b7} {} \u{b7} {}", one.seq, one.kind, one.to)).collect::<Vec<_>>().join("\n"))));
-            }
-            if let Some(three) = x.depth.clone().map(crate::depthx::three) {
-                // A network left out this pass: "deepest" with no anchor read says the chain was not read (same
-                // rule as the verify page, `depthx::said`).
-                let deepest = match crate::depthx::said(&three, !x.missed.is_empty()).1 {
-                    crate::depthx::Said::Is(n) => Val::figure(n.to_string()),
-                    _ => Val::text(t(Key::U4ChainUnread)),
-                };
-                rows.push((t(Key::U3Deepest), deepest));
-                rows.push((t(Key::AuditLabel), Val::figure(three.label.clone())));
             }
         }
         stagger(ui, 6, |ui| details_card(ui, "others-lineage", &rows));

@@ -1,14 +1,14 @@
 {
  "schema": 1,
  "product": "ZIKARON",
- "release": "0.1.5",
+ "release": "0.2.0",
  "components": [
   {
    "id": "transport",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/app/src/proxycells.rs",
@@ -485,10 +485,10 @@
   },
   {
    "id": "node-answer",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/src/chainx.rs",
@@ -665,10 +665,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -793,6 +789,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
+     "name": "the_registry_form_builds_the_calldata_the_law_reads"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_same_answer_recorded_twice_is_one_answer"
     },
     {
@@ -802,10 +802,6 @@
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_transport_reader_takes_what_the_law_does_not"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "the_two_forms_build_the_calldata_the_law_reads"
     },
     {
      "path": "crates/zikaron-anchor/tests/answers.rs",
@@ -1044,10 +1040,10 @@
   },
   {
    "id": "log-scan",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/tests/checks_more/gaps_r20b1.rs",
@@ -1110,6 +1106,10 @@
     {
      "path": "crates/zikaron-anchor/src/scan.rs",
      "name": "a_refused_range_is_asked_again_before_it_is_split"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan.rs",
+     "name": "a_stated_limit_shrinks_the_range_at_once"
     },
     {
      "path": "crates/zikaron-anchor/src/scan.rs",
@@ -1233,6 +1233,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
+     "name": "the_registry_form_builds_the_calldata_the_law_reads"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_same_answer_recorded_twice_is_one_answer"
     },
     {
@@ -1242,10 +1246,6 @@
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_transport_reader_takes_what_the_law_does_not"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "the_two_forms_build_the_calldata_the_law_reads"
     },
     {
      "path": "crates/zikaron-anchor/tests/rerun.rs",
@@ -1288,10 +1288,10 @@
   },
   {
    "id": "tx-send",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -1663,6 +1663,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
+     "name": "the_registry_form_builds_the_calldata_the_law_reads"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_same_answer_recorded_twice_is_one_answer"
     },
     {
@@ -1672,10 +1676,6 @@
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_transport_reader_takes_what_the_law_does_not"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "the_two_forms_build_the_calldata_the_law_reads"
     },
     {
      "path": "crates/zikaron-anchor/tests/answers.rs",
@@ -1715,6 +1715,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
+     "name": "an_unmined_transaction_is_not_yet_as_null_is"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "each_class_is_asked_again_as_its_row_says_and_no_more"
     },
     {
@@ -1724,6 +1728,10 @@
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "not_yet_against_has_is_neither_a_difference_nor_a_reading"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/asking.rs",
+     "name": "not_yet_is_waited_for_at_least_a_block"
     },
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
@@ -1752,6 +1760,10 @@
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "work_on_every_item_at_once_keeps_order_and_survives_a_worker_that_panics"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/estimate.rs",
+     "name": "a_plain_estimate_is_read_the_same_way_without_the_anchor_ceiling"
     },
     {
      "path": "crates/zikaron-anchor/tests/estimate.rs",
@@ -1955,6 +1967,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/rerun.rs",
+     "name": "a_node_of_another_chain_is_refused_before_anything_is_signed"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/rerun.rs",
      "name": "a_record_keeps_any_nonce"
     },
     {
@@ -1986,6 +2002,10 @@
      "name": "of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer"
     },
     {
+     "path": "crates/zikaron-cli/tests/rerun.rs",
+     "name": "the_record_is_sealed_to_the_sending_key"
+    },
+    {
      "path": "crates/zikaron-cli/tests/sealedsend.rs",
      "name": "a_batch_no_node_holds_is_signed_again_only_unused_and_only_on_send"
     },
@@ -2004,6 +2024,10 @@
     {
      "path": "crates/zikaron-cli/tests/sealedsend.rs",
      "name": "the_senders_evidence_is_said_in_the_command_lines_words"
+    },
+    {
+     "path": "crates/zikaron-send/src/batch.rs",
+     "name": "a_batch_goes_only_at_a_later_block_time"
     },
     {
      "path": "crates/zikaron-send/src/batch.rs",
@@ -2038,10 +2062,10 @@
   },
   {
    "id": "node-agreement",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/src/auditx.rs",
@@ -2320,6 +2344,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
+     "name": "the_registry_form_builds_the_calldata_the_law_reads"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_same_answer_recorded_twice_is_one_answer"
     },
     {
@@ -2329,10 +2357,6 @@
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_transport_reader_takes_what_the_law_does_not"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "the_two_forms_build_the_calldata_the_law_reads"
     },
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
@@ -2348,6 +2372,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
+     "name": "an_unmined_transaction_is_not_yet_as_null_is"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "each_class_is_asked_again_as_its_row_says_and_no_more"
     },
     {
@@ -2357,6 +2385,10 @@
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "not_yet_against_has_is_neither_a_difference_nor_a_reading"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/asking.rs",
+     "name": "not_yet_is_waited_for_at_least_a_block"
     },
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
@@ -2411,10 +2443,10 @@
   },
   {
    "id": "os-platform",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/tests/checks_more/gaps_b13.rs",
@@ -2470,6 +2502,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_move_cut_after_its_closing_succession_writes_the_genesis_alone"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_refused_body_is_said_in_the_systems_language_flags_and_all"
     },
     {
@@ -2486,6 +2522,18 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_archive_is_audited_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_chain_is_checked_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "anchor_refuses_to_quietly_drop_the_endpoints_it_will_not_use"
     },
     {
@@ -2495,6 +2543,10 @@
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "init_on_a_continued_ledger_names_its_one_root"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -2725,10 +2777,10 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "crates/app/src/home.rs",
@@ -2966,10 +3018,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -3022,6 +3070,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_move_cut_after_its_closing_succession_writes_the_genesis_alone"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_refused_body_is_said_in_the_systems_language_flags_and_all"
     },
     {
@@ -3038,6 +3090,18 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_archive_is_audited_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_chain_is_checked_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "anchor_refuses_to_quietly_drop_the_endpoints_it_will_not_use"
     },
     {
@@ -3047,6 +3111,10 @@
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "init_on_a_continued_ledger_names_its_one_root"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -3337,10 +3405,10 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "crates/app/src/action/home.rs",
@@ -3562,6 +3630,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/handoff.rs",
+     "name": "a_continued_ledger_is_one_line_and_keeps_its_key_across_the_move"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/handoff.rs",
      "name": "a_file_that_is_no_handoff_or_not_one_line_is_refused_by_name"
     },
     {
@@ -3721,10 +3793,10 @@
   },
   {
    "id": "local-seal",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/local-data-standard.md",
@@ -3856,10 +3928,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -3919,10 +3987,10 @@
   },
   {
    "id": "passcode-gate",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -4092,10 +4160,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -4147,10 +4211,10 @@
   },
   {
    "id": "key-file",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/app/src/action/identity.rs",
@@ -4231,10 +4295,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -4310,10 +4370,10 @@
   },
   {
    "id": "machine-backup",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "crates/app/src/action/identity.rs",
@@ -4555,10 +4615,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -4586,10 +4642,10 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "ZIKARON",
-    "previous": 6
+    "previous": 7
    },
    "home": [
     "crates/app/Cargo.toml",
@@ -5607,10 +5663,10 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "crates/app/src/lang.rs",
@@ -5705,10 +5761,10 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     ".cargo/config.toml",
@@ -5852,10 +5908,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -5865,6 +5917,10 @@
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "which_kinds_are_renamed_is_judged_once"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "a_ledger_not_moved_has_its_root_and_takes_no_new_entry"
     },
     {
      "path": "crates/app/tests/checks_more/refresh_steady.rs",
@@ -5996,6 +6052,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
+     "name": "the_registry_form_builds_the_calldata_the_law_reads"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_same_answer_recorded_twice_is_one_answer"
     },
     {
@@ -6005,10 +6065,6 @@
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
      "name": "the_transport_reader_takes_what_the_law_does_not"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "the_two_forms_build_the_calldata_the_law_reads"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -6021,6 +6077,10 @@
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_misuse_writes_not_one_byte_to_stdout"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_move_cut_after_its_closing_succession_writes_the_genesis_alone"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -6040,6 +6100,18 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_archive_is_audited_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_chain_is_checked_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "anchor_refuses_to_quietly_drop_the_endpoints_it_will_not_use"
     },
     {
@@ -6049,6 +6121,10 @@
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "init_on_a_continued_ledger_names_its_one_root"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -6119,10 +6195,10 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -6160,6 +6236,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_move_cut_after_its_closing_succession_writes_the_genesis_alone"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_refused_body_is_said_in_the_systems_language_flags_and_all"
     },
     {
@@ -6176,6 +6256,18 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_archive_is_audited_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_chain_is_checked_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "anchor_refuses_to_quietly_drop_the_endpoints_it_will_not_use"
     },
     {
@@ -6185,6 +6277,10 @@
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "init_on_a_continued_ledger_names_its_one_root"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -6428,7 +6524,7 @@
     },
     {
      "path": "crates/zikaron-cli/tests/gaps.rs",
-     "name": "the_two_registry_refusals_are_told_apart_on_the_second_line"
+     "name": "the_registry_refusals_are_told_apart_on_the_second_line"
     },
     {
      "path": "crates/zikaron-cli/tests/key_file.rs",
@@ -6630,10 +6726,10 @@
   },
   {
    "id": "family-literals",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/app/family-literals.json",
@@ -6658,10 +6754,10 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "crates/app/tests/checks.rs",
@@ -7173,10 +7269,10 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -7294,10 +7390,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/door_b15.rs",
-     "name": "a_passcode_action_is_left_to_the_desktop"
-    },
-    {
-     "path": "crates/app/tests/checks_more/door_b15.rs",
      "name": "a_reader_keeps_no_door"
     },
     {
@@ -7386,10 +7478,6 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
-     "name": "an_adoption_through_the_door_is_the_adoption_pages_action"
-    },
-    {
-     "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "every_keyed_kind_is_renamed_by_the_one_naming"
     },
     {
@@ -7418,6 +7506,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_move_cut_after_its_closing_succession_writes_the_genesis_alone"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_refused_body_is_said_in_the_systems_language_flags_and_all"
     },
     {
@@ -7434,6 +7526,18 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_archive_is_audited_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_chain_is_checked_by_the_law_it_was_written_in"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "anchor_refuses_to_quietly_drop_the_endpoints_it_will_not_use"
     },
     {
@@ -7443,6 +7547,10 @@
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_theirs"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "init_on_a_continued_ledger_names_its_one_root"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -7777,10 +7885,10 @@
   },
   {
    "id": "qr-code",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     "crates/app/src/qr.rs",
@@ -7833,10 +7941,10 @@
   },
   {
    "id": "sealed-layer",
-   "familyVersion": 3,
+   "familyVersion": 4,
    "origin": {
     "by": "ZIKARON",
-    "previous": 2
+    "previous": 3
    },
    "home": [
     "crates/app/src/keybox.rs",
@@ -7935,6 +8043,14 @@
      "name": "the_four_read_as_set_or_not_set"
     },
     {
+     "path": "crates/zikaron-seal/src/identities.rs",
+     "name": "a_seat_names_its_next_and_former_keys"
+    },
+    {
+     "path": "crates/zikaron-seal/src/identities.rs",
+     "name": "a_seat_names_its_root_generation_and_key_in_office"
+    },
+    {
      "path": "crates/zikaron-seal/src/machine.rs",
      "name": "the_switch_sends_what_there_is_or_leaves_it"
     },
@@ -7945,6 +8061,14 @@
     {
      "path": "crates/zikaron-seal/src/pens.rs",
      "name": "a_handed_ledger_is_refused_by_its_handoff_and_the_list_names_no_ledger"
+    },
+    {
+     "path": "crates/zikaron-seal/src/queue.rs",
+     "name": "a_batch_never_crosses_a_succession"
+    },
+    {
+     "path": "crates/zikaron-seal/src/queue.rs",
+     "name": "a_succession_goes_on_every_chain_before_anything_after_it"
     },
     {
      "path": "crates/zikaron-seal/src/queue.rs",
@@ -7987,10 +8111,10 @@
   },
   {
    "id": "one-file",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/zikaron-cli/tests/handoff.rs",
@@ -8002,6 +8126,10 @@
     "crates/zikaron-glue/src/read.rs"
    ],
    "tests": [
+    {
+     "path": "crates/zikaron-cli/tests/handoff.rs",
+     "name": "a_continued_ledger_is_one_line_and_keeps_its_key_across_the_move"
+    },
     {
      "path": "crates/zikaron-cli/tests/handoff.rs",
      "name": "a_file_that_is_no_handoff_or_not_one_line_is_refused_by_name"
@@ -8101,14 +8229,13 @@
   {
    "why": "this product's own action handlers, reached only through the action layer's dispatch in `action/mod.rs`.",
    "paths": [
-    "crates/app/src/action/adopt.rs",
     "crates/app/src/action/anchor.rs",
     "crates/app/src/action/archive.rs",
     "crates/app/src/action/audit.rs",
     "crates/app/src/action/badge.rs",
+    "crates/app/src/action/chain.rs",
     "crates/app/src/action/check.rs",
     "crates/app/src/action/delivery.rs",
-    "crates/app/src/action/depth.rs",
     "crates/app/src/action/diligence.rs",
     "crates/app/src/action/genesis.rs",
     "crates/app/src/action/grant.rs",
@@ -8120,6 +8247,7 @@
     "crates/app/src/action/reader.rs",
     "crates/app/src/action/readnet.rs",
     "crates/app/src/action/revoke.rs",
+    "crates/app/src/action/rotate.rs",
     "crates/app/src/action/sentinel.rs",
     "crates/app/src/action/succeed.rs",
     "crates/app/src/action/vault.rs",
@@ -8130,15 +8258,14 @@
    "why": "this product's own features (record packages, grants and their vault, retraction, mirrors, verification and its read-only networks, the first-run wizard and the rest), reached from the components' files only through wiring.",
    "paths": [
     "crates/app/src/addressedx.rs",
-    "crates/app/src/adoptx.rs",
     "crates/app/src/anchorx.rs",
     "crates/app/src/badgex.rs",
     "crates/app/src/checkedx.rs",
     "crates/app/src/checkx.rs",
     "crates/app/src/deliveryx.rs",
-    "crates/app/src/depthx.rs",
     "crates/app/src/diligx.rs",
     "crates/app/src/entryx.rs",
+    "crates/app/src/exports.rs",
     "crates/app/src/fetchx.rs",
     "crates/app/src/firstrun.rs",
     "crates/app/src/gitx.rs",
@@ -8158,6 +8285,7 @@
     "crates/app/src/rekey.rs",
     "crates/app/src/relicx.rs",
     "crates/app/src/retractx.rs",
+    "crates/app/src/rotatex.rs",
     "crates/app/src/sentinelx.rs",
     "crates/app/src/succeedx.rs",
     "crates/app/src/supplyx.rs",
@@ -8173,9 +8301,9 @@
    "why": "this product's own command-line modules, reached from the components' files only through the verb table and the product's entry, kit and ledger calls.",
    "paths": [
     "crates/zikaron-cli/src/chain.rs",
-    "crates/zikaron-cli/src/docs.rs",
     "crates/zikaron-cli/src/entropy.rs",
     "crates/zikaron-cli/src/entry.rs",
+    "crates/zikaron-cli/src/grantpack.rs",
     "crates/zikaron-cli/src/kitout.rs",
     "crates/zikaron-cli/src/ledger.rs"
    ]
@@ -8183,6 +8311,7 @@
   {
    "why": "this product's own, declared only by their crate's root; the components do not depend on them.",
    "paths": [
+    "crates/zikaron-anchor/src/book.rs",
     "crates/zikaron-anchor/src/deploy.rs",
     "crates/zikaron-anchor/src/input.rs",
     "crates/zikaron-anchor/src/kit.rs",
@@ -8190,6 +8319,7 @@
     "crates/zikaron-glue/src/addressed.rs",
     "crates/zikaron-glue/src/anchoredon.rs",
     "crates/zikaron-glue/src/basis.rs",
+    "crates/zikaron-glue/src/book.rs",
     "crates/zikaron-glue/src/extract.rs",
     "crates/zikaron-glue/src/grantfile.rs",
     "crates/zikaron-glue/src/kitnames.rs",
@@ -8200,8 +8330,12 @@
     "crates/zikaron-glue/src/select.rs",
     "crates/zikaron-glue/src/tidy.rs",
     "crates/zikaron-seal/src/addressed.rs",
+    "crates/zikaron-seal/src/exports.rs",
+    "crates/zikaron-seal/src/lastaudit.rs",
     "crates/zikaron-seal/src/readnets.rs",
+    "crates/zikaron-send/src/book.rs",
     "crates/zikaron-send/src/fingerprint.rs",
+    "crates/zikaron-send/src/one.rs",
     "crates/zikaron-send/src/recipient.rs"
    ]
   },
@@ -8238,16 +8372,25 @@
    "paths": [
     "crates/zikaron-cli/src/mcptools.rs"
    ]
+  },
+  {
+   "why": "this product's own move of its ledger from its first law to its second (`zikaron/1` to `zikaron/2`, law §12.6), read off its own ledger and chain; no other product of the family has that law to move from.",
+   "paths": [
+    "crates/app/src/action/upgrade.rs",
+    "crates/app/src/upgradex.rs"
+   ]
+  },
+  {
+   "why": "this product's own desktop and command line answering one judgement over its own ledger, declared by the shared test root (`checks.rs`); each product writes its own.",
+   "paths": [
+    "crates/app/tests/checks_more/one_rule.rs"
+   ]
   }
  ],
  "ownTests": [
   {
-   "why": "They pin this product's own ledger law (roots, entries, retraction, succession, cosigning, history and its hashes, the audit and its input, trie proofs, chain readings and deployments); each product writes its own.",
+   "why": "They pin this product's own ledger law (roots, entries, retraction, succession, history and its hashes, the audit and its input, trie proofs, chain readings and deployments); each product writes its own.",
    "tests": [
-    {
-     "path": "crates/app/tests/checks.rs",
-     "name": "a_cosigning_is_bound_to_the_head_it_was_written_against"
-    },
     {
      "path": "crates/app/tests/checks.rs",
      "name": "a_retraction_is_an_open_type_entry_the_core_accepts_and_this_desk_reads"
@@ -8283,10 +8426,6 @@
     {
      "path": "crates/app/tests/checks.rs",
      "name": "the_audit_input_is_resolved_level_by_level_in_one_place"
-    },
-    {
-     "path": "crates/app/tests/checks.rs",
-     "name": "the_depth_reading_comes_from_the_kit_core_itself"
     },
     {
      "path": "crates/app/tests/checks.rs",
@@ -8358,7 +8497,7 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "the_audit_input_is_the_fragment_plus_the_three_the_ledger_side_holds"
+     "name": "the_audit_input_is_the_fragment_plus_the_two_the_ledger_side_holds"
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",
@@ -8446,10 +8585,6 @@
      "name": "the_exports_land_where_the_one_table_says"
     },
     {
-     "path": "crates/app/tests/checks_more/door_b15.rs",
-     "name": "a_cosignature_is_both_halves_or_none_judged_once"
-    },
-    {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_grant_window_past_the_ceiling_is_refused_and_nothing_lands"
     },
@@ -8468,10 +8603,6 @@
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "a_code_with_white_space_reads_as_the_clean_code_typed_or_in_a_file"
-    },
-    {
-     "path": "crates/zikaron-cli/tests/cli.rs",
-     "name": "a_document_the_law_refused_never_reaches_the_out_path"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",

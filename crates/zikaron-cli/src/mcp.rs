@@ -48,15 +48,22 @@ pub struct Table {
     pub joined: &'static [&'static str],
     /// The tools that send to a network and spend (`destructiveHint`, `openWorldHint`).
     pub sends: &'static [&'static str],
+    /// How a write tool names its home when the command line writes alone with the credential: the flag it goes as,
+    /// and the room under the home it names (empty: the home itself).
+    pub alone_home: (&'static str, &'static str),
+    /// The arguments such a write tool takes after its home, as given.
+    pub alone_more: &'static [&'static str],
     /// Each tool's one sentence, a closed constant in the system's language; never anything from a ledger.
     pub told: fn(&str) -> &'static str,
 }
 
-/// One tool: its name (the verb's), whether it writes, and its parameters (flags of the verb's row, in that order).
+/// One tool: its name (the verb's), whether it writes, its parameters (flags of the verb's row, in that order), and
+/// what a call must give, read off the verb's row (`verbs::required`), each cell as the parameters that give it.
 struct Tool {
     name: &'static str,
     write: bool,
     params: Vec<&'static str>,
+    needs: Vec<(verbs::Need, Vec<&'static str>)>,
 }
 
 /// The tools, read off the verb table and the product's.
@@ -64,18 +71,61 @@ fn tools(t: &Table) -> Vec<Tool> {
     let mut all = Vec::new();
     for name in verbs::HOME.iter().map(|(v, _)| *v).filter(|v| !t.not_writes.contains(v) && !t.reads.iter().any(|(r, _)| r == v)) {
         let params = verbs::accepts(name, true).unwrap_or_default();
-        all.push(Tool { name, write: true, params });
+        let needs = needs_of(name, true, &params, &|f| f);
+        all.push(Tool { name, write: true, params, needs });
     }
     for &(name, withheld) in t.reads {
-        let params = verbs::accepts(name, false)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|f| !withheld.contains(f))
-            .map(|f| if t.as_home.contains(&(name, f)) { HOME } else { f })
-            .collect();
-        all.push(Tool { name, write: t.writes_too.contains(&name), params });
+        let as_param = |f: &'static str| if t.as_home.contains(&(name, f)) { HOME } else { f };
+        let params: Vec<&'static str> =
+            verbs::accepts(name, false).unwrap_or_default().into_iter().filter(|f| !withheld.contains(f)).map(as_param).collect();
+        let needs = needs_of(name, false, &params, &as_param);
+        all.push(Tool { name, write: t.writes_too.contains(&name), params, needs });
     }
     all
+}
+
+/// A verb's needs (`verbs::required`) as a tool's: each cell's flags as the tool's parameters, those the tool does
+/// not offer left out, and a cell none of whose flags the tool offers left out whole.
+fn needs_of(name: &str, homed: bool, params: &[&'static str], as_param: &dyn Fn(&'static str) -> &'static str) -> Vec<(verbs::Need, Vec<&'static str>)> {
+    verbs::required(name, homed)
+        .iter()
+        .map(|n| (*n, n.flags().into_iter().map(as_param).filter(|p| params.contains(p)).collect::<Vec<_>>()))
+        .filter(|(_, ps)| !ps.is_empty())
+        .collect()
+}
+
+/// A tool's `required` in the shapes a JSON schema states: `required` the names always given (the write tools'
+/// `home` first, then each cell with one parameter); `oneOf` a cell given by exactly one of several, `anyOf` one
+/// given by at least one of several, each of their branches `{required: [name]}`, several such cells under
+/// `allOf`.
+fn required_members(tool: &Tool, home_needed: bool) -> Vec<(&'static str, Value)> {
+    let mut names: Vec<&str> = Vec::new();
+    if home_needed {
+        names.push(HOME);
+    }
+    let mut groups: Vec<(&'static str, Value)> = Vec::new();
+    for (need, ps) in &tool.needs {
+        match (need, ps.as_slice()) {
+            (_, [one]) => names.push(one),
+            (verbs::Need::OneOf(_), many) => groups.push(("oneOf", branches(many))),
+            (_, many) => groups.push(("anyOf", branches(many))),
+        }
+    }
+    let mut out = Vec::new();
+    if !names.is_empty() {
+        out.push(("required", Value::Arr(names.into_iter().map(st).collect())));
+    }
+    if groups.len() > 1 {
+        out.push(("allOf", Value::Arr(groups.into_iter().map(|(k, v)| o(vec![(k, v)])).collect())));
+    } else {
+        out.extend(groups);
+    }
+    out
+}
+
+/// One `{required: [name]}` branch per parameter.
+fn branches(params: &[&'static str]) -> Value {
+    Value::Arr(params.iter().map(|p| o(vec![("required", Value::Arr(vec![st(p)]))])).collect())
 }
 
 /// The flag a tool's parameter is passed as.
@@ -109,9 +159,8 @@ pub fn listed(t: &Table) -> Value {
         .map(|tool| {
             let props = Value::Obj(tool.params.iter().map(|p| (p.to_string(), if repeated(tool.name, flag_of(t, tool.name, p)) { texts.clone() } else { text.clone() })).collect());
             let mut input = vec![("type", st("object")), ("properties", props), ("additionalProperties", Value::Bool(false))];
-            if tool.write && tool.params.contains(&HOME) && !t.home_optional.contains(&tool.name) {
-                input.push(("required", Value::Arr(vec![st(HOME)])));
-            }
+            let home_needed = tool.write && tool.params.contains(&HOME) && !t.home_optional.contains(&tool.name);
+            input.extend(required_members(&tool, home_needed));
             let output = o(vec![
                 ("type", st("object")),
                 ("properties", o(vec![("exit", o(vec![("type", st("integer"))])), ("answer", o(vec![]))])),
@@ -142,8 +191,21 @@ fn refusal(subject: Subject, said: Said) -> String {
 
 /// The command a call stands for: the verb, then each parameter given as its flag (a repeated one once per value,
 /// in the order given), the parameters in the tool's order. A write goes with the credential when this machine
-/// writes alone (`--ledger <home>/ledger`), else through the desktop (`--home <home>`).
+/// writes alone (the home as the table names it, [`Table::alone_home`], then [`Table::alone_more`]), else through
+/// the desktop (`--home <home>`).
 fn command(t: &Table, tool: &Tool, given: &[(String, Value)]) -> Result<Vec<String>, String> {
+    let homed = tool.write && given.iter().any(|(k, _)| k == HOME);
+    argv_with(t, tool, given, homed && alone())
+}
+
+/// The command a call to `tool` stands for, the way a write goes given (`alone`: with the credential): [`command`]
+/// with that judgement made by the caller. `None` names no tool of the table.
+pub fn argv_of(t: &Table, tool: &str, given: &[(String, Value)], alone: bool) -> Option<Result<Vec<String>, String>> {
+    let tool = tools(t).into_iter().find(|x| x.name == tool)?;
+    Some(argv_with(t, &tool, given, alone))
+}
+
+fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> Result<Vec<String>, String> {
     for (i, (k, _)) in given.iter().enumerate() {
         if !tool.params.iter().any(|p| p == k) {
             return Err(refusal(Subject::Placed { at: i + 1, bytes: k.len() }, Said::McpNotAParameter));
@@ -153,7 +215,7 @@ fn command(t: &Table, tool: &Tool, given: &[(String, Value)]) -> Result<Vec<Stri
     // through the desktop, which takes the flags of the verb's `--home` row and no other (one given is refused here
     // by name, before any process starts).
     let homed = tool.write && given.iter().any(|(k, _)| k == HOME);
-    let alone = homed && alone();
+    let alone = homed && alone;
     if homed && !alone {
         let through = verbs::accepts(tool.name, true).unwrap_or_default();
         if let Some((k, _)) = given.iter().find(|(k, _)| !through.iter().any(|f| f == k)) {
@@ -192,7 +254,10 @@ fn command(t: &Table, tool: &Tool, given: &[(String, Value)]) -> Result<Vec<Stri
                 if !tool.write {
                     argv.extend([format!("--{flag}"), ledger]);
                 } else if alone {
-                    argv.extend(["--ledger".to_string(), ledger]);
+                    let (flag, room) = t.alone_home;
+                    let place = if room.is_empty() { x.to_string() } else { std::path::Path::new(x).join(room).display().to_string() };
+                    argv.extend([format!("--{flag}"), place]);
+                    argv.extend(t.alone_more.iter().map(|m| m.to_string()));
                 } else {
                     argv.extend(["--home".to_string(), x.to_string()]);
                 }

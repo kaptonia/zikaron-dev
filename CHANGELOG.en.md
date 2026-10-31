@@ -2,6 +2,52 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.0
+
+This version moves to the new law, `zikaron/2` and `zikaron.kit/2`: an identity can change its key, and losing the old key afterwards leaves the ledger untouched; a ledger can move chain and be read on several; a grant can go out with its original, encrypted for the grantee, in one package. 0.1.x ledgers upgrade with one confirmation, their anchors still good.
+
+### Upgrading from 0.1.5
+
+- **Install over it**: the machine folder and data folders of 0.1.5 and earlier (from 0.1.3) are used as they are, their form unchanged.
+- **The upgrade opens on first start**: an identity with an old-law ledger opens "Upgrade to the new law", listing the transactions it sends and their estimated cost; one confirmation takes it through (old entries on chain, the old ledger closed, the new law's first entry). Interrupted, it goes on from there next time, signing and sending nothing twice. A ledger not upgraded is still read; new entries are written once it is upgraded.
+- Upgraded, one ledger shows its two segments in one table, the old segment's anchors still good. Record kits and grant files 0.1.x exported are still read.
+
+### The new law
+
+- **Root and key in office**: an identity's address to others is always its root; entries are signed and transactions sent with the key in office.
+- **Change key**: "Change key" in Settings > Identity key. The new key is the next generation of the same recovery words, or new words (by identity: both roles change); its fees are sent by you, or with "Send from old key". The change is written to the ledger, put on every chain and entered in the succession book (on Sepolia today). A replaced key is kept only to open what was sealed to it.
+- **Moving chain, several chains**: "Move chain" in Settings > Network. Key changes and the move to the new law go on the new chain first, in order, then the rest; the chain before stays in the basis and is still read.
+- After someone else changes key: checking their grants, encrypting to their key in office and the revocation watch read their ledger's lineage and the succession book first.
+
+### Grant packages and record kits
+
+- **Grant package**: "Export grant package" on a grant's detail page, with its original or not, encrypted for the grantee or not; dropped on the verifier it shows the grant check, whether the files match, and "Take out originals". On the command line, `grant-package`.
+- **Record kit**: the manifest is written under `zikaron.kit/2`, naming the chain it is anchored on and where each entry is anchored; renamed originals come back under their names. A ledger with an old segment also gets a package 0.1.x can read.
+- The verification result's "Details" names the basis read.
+
+### Local data
+
+- **Clear plain exports**: a row in Settings > Local data listing the plain record kits, grant packages and ledger mirrors this machine wrote and that are unchanged, removed once confirmed; on the command line, `clean`.
+- The kit verification result file keeps only what its readers read, no longer this machine's address or transaction numbers; the command line's record of a direct send is kept encrypted.
+
+### Command line and AI apps
+
+- New verbs `migrate` (an old-law ledger continued under the new law), `grant-package` and `clean`; `audit`, `check-grant`, `chain-check` and `kit-verify` answer the new law's reports, and `UNPROVEN` joins the exit codes.
+- The MCP read tools' input schemas name the parameters a call must give.
+- `adopt`, `attest`, `depth`, `fpm-sign`, `ack-sign`, `anchor --form bare` and `scan --adoptions` are gone.
+
+### Removed
+
+- The three "Depth" figures, "Import anchor proofs", "Sign a claim for someone", and a record kit's proof attachments.
+
+### Fixes
+
+- The first start's sixth step, "Whole-machine backup", counts the ledger as it is after its first entry.
+- The "Clear plain exports" card no longer shows a check on "Delete" as it opens.
+- On the wizard's second passcode pass, "Enter it again" lines up with the cells; "Look up a ledger" no longer fades in twice.
+- Setting the machine folder aside reads the key store when pressed: a key store that reads again is not moved.
+- The status tag beside a detail page's title is drawn; the upstream ledger folder can be cleared; a grant check with no node names the gap.
+
 ## 0.1.5
 
 This version fixes the passcode cells on first start that took no typing, and a set of problems in the window and on the command line; a new grant's end day can be picked on a calendar.

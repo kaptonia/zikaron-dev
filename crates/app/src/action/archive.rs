@@ -34,11 +34,14 @@ pub(super) fn export_mirror(shell: &mut Shell, to: &str, pass: &crate::exitgate:
     // Record the export only once it has landed: where and when.
     let record = crate::settings::MirrorRecord { path: made.root.display().to_string(), at: now_secs() };
     shell.commit_settings(|s| s.mirror = Some(record))?;
+    // Every mirror written is listed for the clean-up (`exports`), not only the last; a listing that fails is said,
+    // the mirror stays written.
+    if let Err(f) = crate::exports::record_plain(&made.root, crate::exports::Kind::Mirror) {
+        shell.faults.push(f);
+    }
     // Re-measure after exporting so the bundle status is recomputed in the background; otherwise it would keep
     // showing the state from before the export.
-    if let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) {
-        shell.tasks.spawn(Kind::Archive, move || measure(&root));
-    }
+    let _ = remeasure(shell);
     Ok((made.root.display().to_string(), made.entries, made.added, made.topped_up))
 }
 

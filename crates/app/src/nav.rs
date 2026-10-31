@@ -30,8 +30,6 @@ pub enum Page {
     Ledger,
     /// Disclosure kit output.
     Kit,
-    /// Depth.
-    Depth,
     /// Grant drafting.
     Grant,
     /// Grant ledger and double-sale guard.
@@ -40,8 +38,6 @@ pub enum Page {
     FirstWindow,
     /// Revocation.
     Revoke,
-    /// Adoption.
-    Adopt,
     /// Succession.
     Succeed,
     /// Reading others' ledgers.
@@ -79,10 +75,10 @@ pub enum Page {
 }
 
 impl Page {
-    /// Ordered by family: ledger and anchoring, grants, adoption and succession, disclosure and reading,
+    /// Ordered by family: ledger and anchoring, grants, succession, disclosure and reading,
     /// machine and settings. Icons follow the family (see [`Page::icon`]): one icon per family, so a repeated
     /// icon marks pages of one family.
-    pub const ALL: [Page; 29] = [
+    pub const ALL: [Page; 27] = [
         // Ledger and anchoring.
         Page::Ledger,
         Page::Anchoring,
@@ -93,12 +89,10 @@ impl Page {
         Page::Grants,
         Page::Revoke,
         Page::FirstWindow,
-        // Adoption and succession.
-        Page::Adopt,
+        // Succession.
         Page::Succeed,
         // Disclosure and reading.
         Page::Kit,
-        Page::Depth,
         Page::Reader,
         // Shared.
         Page::Check,
@@ -138,12 +132,10 @@ impl Page {
             Page::Mirror => crate::lang::Key::PageMirror,
             Page::Ledger => crate::lang::Key::PageLedger,
             Page::Kit => crate::lang::Key::PageKit,
-            Page::Depth => crate::lang::Key::PageDepth,
             Page::Grant => crate::lang::Key::PageGrant,
             Page::Grants => crate::lang::Key::PageGrants,
             Page::FirstWindow => crate::lang::Key::PageFirstWindow,
             Page::Revoke => crate::lang::Key::PageRevoke,
-            Page::Adopt => crate::lang::Key::PageAdopt,
             Page::Succeed => crate::lang::Key::PageSucceed,
             Page::Reader => crate::lang::Key::PageReader,
             Page::Audit => crate::lang::Key::PageAudit,
@@ -172,10 +164,10 @@ impl Page {
             Page::Ledger | Page::Anchoring | Page::Queue | Page::Audit => Icon::Ledger,
             // Grants.
             Page::Grant | Page::Grants | Page::Revoke | Page::FirstWindow => Icon::Grant,
-            // Adoption and succession.
-            Page::Adopt | Page::Succeed => Icon::Anchor,
+            // Succession.
+            Page::Succeed => Icon::Anchor,
             // Disclosure and reading.
-            Page::Kit | Page::Depth | Page::Reader => Icon::Kit,
+            Page::Kit | Page::Reader => Icon::Kit,
             // Grantee: verification and due diligence read bytes from the other party, like the disclosure
             // family.
             Page::Diligence | Page::Verifier | Page::Delivery => Icon::Kit,
@@ -451,13 +443,13 @@ pub fn home_of(page: Page, _role: Role) -> Place {
         Page::Identity => Place::Settings(Section::Keys),
         Page::Archive => Place::Settings(Section::Data),
         Page::Mirror => Place::Settings(Section::Data),
-        Page::Anchoring | Page::Depth => Place::View(View::Works, tab::WORKS_ALL),
+        Page::Anchoring => Place::View(View::Works, tab::WORKS_ALL),
         Page::Queue => Place::View(View::Works, tab::WORKS_PENDING),
         Page::Kit => Place::View(View::Works, tab::WORKS_KIT),
         Page::Grants | Page::Revoke => Place::View(View::Grants, tab::GRANTS_LIST),
         Page::Grant | Page::FirstWindow => Place::View(View::Grants, tab::GRANTS_NEW),
         Page::Relicense => Place::View(View::MyGrants, tab::HELD_RELICENSE),
-        Page::Ledger | Page::Audit | Page::Adopt | Page::Succeed => Place::View(View::Log, 0),
+        Page::Ledger | Page::Audit | Page::Succeed => Place::View(View::Log, 0),
         Page::Watch | Page::Sentinel => Place::View(View::Alerts, 0),
         Page::Check => Place::View(View::Verify, tab::VERIFY_CHECK),
         Page::Reader | Page::Diligence => Place::View(View::Verify, tab::VERIFY_OTHERS),

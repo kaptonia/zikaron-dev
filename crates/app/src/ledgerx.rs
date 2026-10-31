@@ -1,4 +1,6 @@
-//! The ledger view: entries as a table in descending seq order.
+//! The ledger view: one list of entries, newest first. A ledger continued from `zikaron/1` (law §12.6) shows its
+//! old segment and its new one in this one list, in one style: the old segment's entries before the new
+//! genesis, each segment in seq order ([`Row::pos`]).
 //!
 //! Validity is not decided here: whether bytes are an entry, its type, seq and prev all come from the core's
 //! `entry::check`, and whether the chain is broken comes from the core's `audit` label, never from comparing
@@ -12,7 +14,7 @@
 use crate::fault::{Fault, Known};
 use crate::home::Home;
 use zikaron::json::Value;
-use zikaron::tokens::EntryType;
+use zikaron_glue::book::Kind as EntryType;
 
 /// Anchor status of an entry, shared by entry cards, record cards, the queue page and watch rows.
 ///
@@ -103,6 +105,9 @@ impl Lamp {
 /// One table row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
+    /// The law the entry is written under: `One` is the old segment of a continued ledger (or a ledger not yet
+    /// moved).
+    pub law: zikaron_glue::book::Law,
     pub seq: u64,
     pub kind: EntryType,
     /// Entry id (hex32).
@@ -126,6 +131,17 @@ pub struct Row {
     pub anchored_at: Option<u64>,
 }
 
+impl Row {
+    /// The row's place in the one list (law §12.6: the old segment before the new genesis, each segment by
+    /// seq): an order key only, compared and never shown.
+    pub fn pos(&self) -> u64 {
+        match self.law {
+            zikaron_glue::book::Law::One => self.seq,
+            zikaron_glue::book::Law::Two => (1u64 << 62) + self.seq,
+        }
+    }
+}
+
 /// Display values taken unchanged from an entry body's members; empty when absent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
@@ -141,15 +157,11 @@ pub struct Facts {
     pub window: Option<(u64, u64)>,
     /// The grant a revocation cites; the entry an annotation annotates.
     pub subject: Option<String>,
-    /// The anchor row count of an adoption.
-    pub count: Option<usize>,
-    /// Whether an adoption is cosigned.
-    pub cosigned: bool,
     /// The `to` of a succession.
     pub to: Option<String>,
-    /// Whether a retraction entry (`retractx` convention) has a well-formed body. Always false for other types.
+    /// Whether a retraction's body is §6.8's. Always false for other types.
     pub shape_ok: bool,
-    /// The `entryType` as written (the only way to identify types outside the seven known ones).
+    /// The `entryType` as written (the only way to identify types outside the eight known ones).
     pub raw_type: String,
 }
 
@@ -169,15 +181,11 @@ pub fn facts(kind: EntryType, body: &Value) -> Facts {
             f.window = member(body, "window").and_then(|w| Some((int(w, "from")?, int(w, "to")?)));
         }
         EntryType::Revocation => f.subject = text(body, "grant").map(|s| s.to_string()),
-        EntryType::Adoption => {
-            f.count = Some(match member(body, "anchors") {
-                Some(Value::Arr(a)) => a.len(),
-                _ => 0,
-            });
-            f.cosigned = member(body, "attestation").is_some();
-        }
+        // A `zikaron/1` adoption: shown, never read (no law this program writes under reads it).
+        EntryType::Adoption => {}
         EntryType::Succession => f.to = text(body, "to").map(|s| s.to_string()),
-        EntryType::Annotation => {
+        EntryType::Migration => f.note = note("statement_md"),
+        EntryType::Annotation | EntryType::Retraction => {
             f.note = note(crate::entryx::NOTE_MD);
             f.subject = text(body, "subject").map(|s| s.to_string());
         }
@@ -186,18 +194,17 @@ pub fn facts(kind: EntryType, body: &Value) -> Facts {
     f
 }
 
-/// As [`facts`], plus the retraction convention (`retractx`) for unlisted types. Used for both this ledger
-/// and others' ledgers.
-pub fn facts_of(e: &zikaron::entry::Entry) -> Facts {
+/// As [`facts`], plus the retraction reading (`zikaron_glue::retraction`). Used for both this ledger and others'
+/// ledgers.
+pub fn facts_of(e: &zikaron_glue::book::Entry) -> Facts {
     let mut f = facts(e.kind, &e.body);
-    // Retraction fields come only from `zikaron_glue::retraction::Line::of`, shared with the command line, so
-    // the two never disagree on a malformed retraction.
-    let line = zikaron_glue::retraction::Line::of(e);
+    // Retraction fields come only from `zikaron_glue::retraction::Line`, shared with the command line, so the two
+    // never disagree on a retraction.
+    let line = zikaron_glue::retraction::Line::at(0, e);
     f.raw_type = line.raw_type;
     if zikaron_glue::retraction::is_retraction(e.kind, &e.entry_type) {
         f.subject = line.subject;
         f.shape_ok = line.shape_ok;
-        f.note = text(&e.body, crate::entryx::NOTE_MD).map(|s| one_line(s, 48)).filter(|s| !s.is_empty());
     }
     f
 }
@@ -275,22 +282,19 @@ pub fn summarize(kind: EntryType, body: &Value) -> String {
                 None => g,
             }
         }
-        // §6.5: anchor row count.
-        EntryType::Adoption => {
-            let n = match member(body, "anchors") {
-                Some(Value::Arr(a)) => a.len(),
-                _ => 0,
-            };
-            let signed = member(body, "attestation").is_some();
-            format!("{n} · {}", if signed { "cosigned" } else { "—" })
-        }
-        // §6.7: kind and successor.
+        // A `zikaron/1` adoption: one line, not read.
+        EntryType::Adoption => missing,
+        // §6.6: the new law's spec.
+        EntryType::Migration => text(body, "spec").unwrap_or("—").to_string(),
+        // §6.8: the record withdrawn.
+        EntryType::Retraction => text(body, "subject").map(short).unwrap_or(missing),
+        // §6.5: kind and successor.
         EntryType::Succession => {
             let k = text(body, "kind").unwrap_or("—");
             let to = text(body, "to").map(short).unwrap_or_else(|| "—".into());
             format!("{k} · {to}")
         }
-        // §6.8: the entry annotated (or the note, for the whole ledger).
+        // §6.7: the entry annotated (or the note, for the whole ledger).
         EntryType::Annotation => match text(body, "subject") {
             Some(s) => short(s),
             None => text(body, crate::entryx::NOTE_MD).map(|s| one_line(s, 48)).unwrap_or(missing),
@@ -308,20 +312,23 @@ fn one_line(s: &str, cap: usize) -> String {
     format!("{cut}…")
 }
 
-/// The anchored set from the audit report's `anchored` item: entry id to (chain id, tx).
+/// The anchored set from the report's `anchored` item (both segments: `auditx::Verdict::report`): entry id to
+/// (chain id, tx).
 pub fn anchored_of(report: &Value) -> Vec<(String, (u64, String))> {
+    use zikaron::v2::tokens::Key;
     let mut out = Vec::new();
-    let Some(Value::Arr(rows)) = member(report, zikaron::tokens::Key::Anchored.as_str()) else {
+    let Some(Value::Arr(rows)) = member(report, Key::Anchored.as_str()) else {
         return out;
     };
     for r in rows {
-        let Some(id) = text(r, zikaron::tokens::Key::EntryId.as_str()) else { continue };
-        let Some(Value::Arr(anchors)) = member(r, zikaron::tokens::Key::Anchors.as_str()) else {
+        let Some(id) = text(r, Key::EntryId.as_str()) else { continue };
+        let Some(Value::Arr(anchors)) = member(r, Key::Anchors.as_str()) else {
             continue;
         };
-        let Some(first) = anchors.first() else { continue };
-        let chain = int(first, zikaron::tokens::Key::ChainId.as_str()).unwrap_or(0);
-        let tx = text(first, zikaron::tokens::Key::Tx.as_str()).unwrap_or("").to_string();
+        // The earliest counted anchor (law §9.5): the smallest block time, then block number, of its records.
+        let Some(first) = anchors.iter().min_by_key(|a| (int(a, Key::BlockTimestamp.as_str()).unwrap_or(u64::MAX), int(a, Key::BlockNumber.as_str()).unwrap_or(u64::MAX))) else { continue };
+        let chain = int(first, Key::ChainId.as_str()).unwrap_or(0);
+        let tx = text(first, Key::Tx.as_str()).unwrap_or("").to_string();
         out.push((id.to_string(), (chain, tx)));
     }
     out
@@ -346,13 +353,10 @@ pub struct Table {
 /// Read a table. `report` is the last audit report (`None`: no entry shows as anchored); `queued` are the ids
 /// in the local queue, all shown as queued (use [`table_with`] for full queue states).
 pub fn table(home: &Home, report: Option<&Value>, queued: &[String]) -> Result<Table, Fault> {
-    let q = crate::queue::Queue {
-        items: queued
-            .iter()
-            .map(|id| crate::queue::Queued { id: id.clone(), at: 0, step: crate::queue::Step::Queued })
-            .collect(),
-        ..crate::queue::Queue::default()
-    };
+    let mut q = crate::queue::Queue::default();
+    for id in queued {
+        let _ = q.push(id, 0);
+    }
     table_with(home, report, &q)
 }
 
@@ -378,7 +382,7 @@ pub fn table_remembering(
     let mut rows: Vec<Row> = Vec::new();
     for b in &survey.items {
         // Non-entries stay off the table; they are counted in `strays`.
-        let Ok(e) = zikaron::entry::check(b) else { continue };
+        let Ok(e) = zikaron_glue::book::check(b) else { continue };
         let id = zikaron::hexfmt::encode(&e.id);
         let tx = anchored.iter().find(|(h, _)| *h == id).map(|(_, t)| t.clone());
         let recalled = if tx.is_none() { remembered.and_then(|r| r.rows.iter().find(|(h, _)| h.eq_ignore_ascii_case(&id)).map(|(_, t)| t.clone())) } else { None };
@@ -396,6 +400,7 @@ pub fn table_remembering(
             _ => None,
         });
         rows.push(Row {
+            law: e.law,
             seq: e.seq,
             kind: e.kind,
             summary: summarize(e.kind, &e.body),
@@ -432,8 +437,9 @@ pub fn table_remembering(
             }
         }
     }
-    // Descending seq, ties by id, so the order is stable.
-    rows.sort_by(|a, b| (b.seq, &a.id).cmp(&(a.seq, &b.id)));
+    // Newest first in the one list: the new segment above the old, each by descending seq, ties by id, so the
+    // order is stable.
+    rows.sort_by(|a, b| (b.law, b.seq, &a.id).cmp(&(a.law, a.seq, &b.id)));
     Ok(Table { rows, strays: survey.skipped.len() })
 }
 
@@ -477,7 +483,7 @@ pub fn detail(home: &Home, id: &str) -> Result<Detail, Fault> {
     let file = zikaron_store::layout::entry_file_name(&name);
     let bytes = ledger
         .read_named(&file)?;
-    let e = zikaron::entry::check(&bytes)
+    let e = zikaron_glue::book::check(&bytes)
         .map_err(Fault::entry_refused)?;
     Ok(Detail {
         id: zikaron::hexfmt::encode(&e.id),
@@ -490,8 +496,18 @@ pub fn detail(home: &Home, id: &str) -> Result<Detail, Fault> {
     })
 }
 
-/// The ledger's current head: the highest seq and its entry id. `None` for an empty ledger (genesis comes
-/// next).
+/// Whether the home's ledger has its root: a head to write after, or a ledger of the old law not moved yet (its
+/// root stands; it is written after only once moved).
+pub fn rooted(home: &Home) -> bool {
+    match head(home) {
+        Ok(h) => h.is_some(),
+        Err(f) => f.which() == Some(Known::NotMoved),
+    }
+}
+
+/// The ledger's current head, which the next entry follows: the highest seq of the `zikaron/2` segment and its
+/// entry id. `None` for an empty ledger (genesis comes next). A ledger of `zikaron/1` entries alone has not
+/// moved to `zikaron/2` and takes no new entry until it does: refused by name.
 pub fn head(home: &Home) -> Result<Option<(u64, String)>, Fault> {
     let ledger = home.ledger()?;
     let survey = ledger
@@ -509,35 +525,37 @@ pub fn head(home: &Home) -> Result<Option<(u64, String)>, Fault> {
             crate::lang::filln(crate::lang::Key::Tail182, &[&(survey.skipped.len()).to_string()]),
         ));
     }
-    let mut best: Option<(u64, String)> = None;
     for b in &survey.items {
-        let Ok(e) = zikaron::entry::check(b) else {
+        if zikaron_glue::book::check(b).is_err() {
             return Err(Fault::known(Known::Ledger, crate::lang::t(crate::lang::Key::Tail183).to_string()));
-        };
-        let id = zikaron::hexfmt::encode(&e.id);
-        best = match best {
-            None => Some((e.seq, id)),
-            Some((s, ref h)) if (e.seq, &id) > (s, h) => Some((e.seq, id)),
-            other => other,
-        };
+        }
     }
-    Ok(best)
+    // Where the next entry goes is every writer's one tip (`zikaron_glue::book::tip`): the `zikaron/2` segment's highest
+    // `seq` under the ledger's one root. Two roots, or two entries at that seq, are refused, never one picked.
+    let root = match zikaron_glue::book::root_of(&survey.items) {
+        Ok(r) => r,
+        Err(zikaron_glue::book::NoRoot::Empty) => return Ok(None),
+        Err(zikaron_glue::book::NoRoot::Forked(_)) => return Err(Fault::known(Known::ForkedRoot, home.root().display().to_string())),
+    };
+    match zikaron_glue::book::tip(&root, &survey.items) {
+        Ok((next, prev)) => Ok(Some((next - 1, prev))),
+        Err(zikaron_glue::book::NoTip::Absent) => Ok(None),
+        Err(zikaron_glue::book::NoTip::NotMoved) => Err(Fault::known(Known::NotMoved, home.root().display().to_string())),
+        Err(zikaron_glue::book::NoTip::Forked) => Err(Fault::known(Known::Broken, root)),
+    }
 }
 
-/// Whether the genesis entry (`seq` 0) is confirmed on chain ([`Lamp::confirmed`]), for the ledger status
-/// bar. `None` without a genesis in the table.
+/// Whether the first genesis (`seq` 0 of the old segment, or of the only one) is confirmed on chain
+/// ([`Lamp::confirmed`]), for the ledger status bar. `None` without a genesis in the table.
 pub fn root_anchored(rows: &[Row]) -> Option<bool> {
-    rows.iter().find(|r| r.seq == 0 && r.kind == EntryType::Genesis).map(|r| r.lamp.confirmed())
+    rows.iter().filter(|r| r.seq == 0 && r.kind == EntryType::Genesis).min_by_key(|r| r.law).map(|r| r.lamp.confirmed())
 }
 
-/// This ledger's root: the id of the genesis entry (`seq` 0), used as the kit index's `root`. A ledger
-/// without genesis is an error.
+/// This ledger's root entry: the id of its first genesis (a continued ledger's `zikaron/1` genesis), used as
+/// the kit index's `root`. A ledger without genesis is an error.
 pub fn root_of(home: &Home) -> Result<String, Fault> {
     let pile = home.ledger()?.pile()?;
-    pile.items
-        .iter()
-        .filter_map(|b| zikaron::entry::check(b).ok())
-        .find(|e| e.seq == 0)
+    zikaron_glue::book::root_entry(&pile.items)
         .map(|e| e.id_hex())
         .ok_or_else(|| Fault::known(Known::Ledger, home.root().display().to_string()))
 }

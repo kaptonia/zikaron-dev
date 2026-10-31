@@ -206,6 +206,9 @@ pub enum Action {
     Audit,
     /// Record the three basis fields (chain, registry, start block).
     SetBasis { chain: String, registry: String, from_block: String },
+    /// Move this home's anchoring to another chain, the chains before kept in the basis and read, the ledger queued on
+    /// the new one again (`chain::move_chain`): its chain id, registry, start block and nodes.
+    MoveChain { chain: String, registry: String, from_block: String, nodes: String },
     /// Change the self-audit period.
     SetAuditEvery { secs: u64 },
     /// The auto-anchor setting (per home, off by default).
@@ -252,14 +255,12 @@ pub enum Action {
     /// is sealed to that key (`addressedx`), the address's key found on chain first; both empty, it is not sealed.
     /// `originals`: its word, judged by the action layer: none, the chosen records' originals are attached too, those
     /// the export page lists for the choice (`kitx::originals`), as the command line asks through this desktop;
-    /// `none`, only `attach` (the page itself lists them there); any other word is refused by name.
-    ExportKit { from: String, to: String, ids: String, attach: String, note: String, out: String, form: String, recipient: String, recipient_key: String, originals: String },
+    /// `none`, only `attach` (the page itself lists them there); any other word is refused by name. `companion`: a
+    /// `zikaron.kit/1` package of the choice's old-segment entries goes beside it, for readers still on 0.1.x.
+    ExportKit { from: String, to: String, ids: String, attach: String, note: String, out: String, form: String, recipient: String, recipient_key: String, originals: String, companion: bool },
     /// Digest attachments first: each path dropped on the export page is digested in the background in
     /// content form.
     VetAttachments { paths: Vec<String> },
-    // Depth.
-    /// Read depth once (background): the audit input from the core, the three measures from the kit core.
-    ReadDepth { work: String },
     // Grant drafting.
     /// Draft a grant. A legal action (verb `grant`). `exclusive` and `terms_file` are recorded once at
     /// signing (`termsx`, local bookkeeping); no action changes them afterwards.
@@ -277,29 +278,19 @@ pub enum Action {
     Revoke { grant: String, case: String },
     /// Read a grant's three-part story.
     ReadStory { grant: String },
-    // Adoption.
-    /// Check each entered anchor (background chain queries).
-    VerifyAnchors { rows: String },
-    /// Verify a cosignature (local): only then may its two fields go into the body.
-    Cosign { rows: String, attestor: String, attestation: String },
-    /// Assemble an adoption. A legal action (verb `adopt`).
-    AdoptAnchors { rows: String, attestor: String, attestation: String },
-    /// List the anchors a key sent (background). With `address` empty, this key: read the fragment the
-    /// opening audit already fetched and list those outside the ledger. With an address, scan the chain for
-    /// that key's anchors (the same reading as others' ledgers). Each row is verified on chain and its state
-    /// returned.
-    ListKeyAnchors { address: String },
-    /// Read a claim someone sent (the attesting side): who claims, which anchors, their ledger head; with a
-    /// network configured, ask each anchor's block in the background.
-    ReadClaim { text: String },
-    /// Attest for someone: pass the local passcode, sign the claim text's preimage with this seat's key (the
-    /// adoption signing domain), and return the signature.
-    AttestFor { text: String, pin: crate::secret::Secret },
     // Succession.
     /// Scan the new key once (background): anchors it already sent are flagged.
     LookAtKey { to: String },
     /// Assemble a succession. A legal action (verb `succeed`).
     Succeed { to: String, kind: String, effective: String, statement_md: String },
+    /// Take this seat's `zikaron/1` ledger one step further to `zikaron/2` (`upgradex`), judged from the ledger
+    /// and the chain as they stand. A legal action (verb `migrate`).
+    Upgrade,
+    /// Estimate what the upgrade still sends, for its one confirmation (background).
+    UpgradeCost,
+    /// One step of changing this seat's key in office (`rotatex`). Writing the succession is a legal action (verb
+    /// `succeed`, kind `keyrotation`).
+    Rotate { step: RotateStep },
     // Others' ledgers.
     /// Read someone else's ledger (background).
     ReadBook { address: String, dir: String },
@@ -321,6 +312,9 @@ pub enum Action {
     /// Take the originals out of a record package verified here (background): the package read again and judged,
     /// its matching originals placed in `to` all or nothing (`zikaron_glue::extract`).
     ExtractOriginals { kit: String, to: String },
+    /// Judge this machine's plain exports (`exports`: every plain record package the kits index lists, every grant
+    /// package and ledger mirror the list names) and, with `yes`, remove what is still as written (verb `clean`).
+    CleanExports { yes: String },
     // Delivery check.
     /// Delivery check (background): read the delivered bytes and compare their sha256 with the recorded hash.
     CheckDelivery { path: String, expect: String },
@@ -367,7 +361,10 @@ pub enum Action {
     // Grant files and publication.
     /// Write a grant file (single-file container): chain, terms documents, grant code, publication pointer,
     /// issuer's ledger; lands where the person chose.
-    ExportGrantFile { id: String, to: String },
+    /// Export a grant package (kit/2 §5) into the folder `to`: `original`, when not empty, the path of the grant's
+    /// work to deliver in it; `seal_to`, when not empty, a root (the grantee's, on the page) the package is sealed to,
+    /// its key in office found by the exit gate's background pass first (`key`, filled there; never given by a caller).
+    ExportGrantFile { id: String, to: String, original: String, seal_to: String, key: Option<String> },
     /// Set the publication address (`https://` only); empty clears it.
     SetPublish { url: String },
     /// Check publication (background): fetch each file of the local kit back and compare.
@@ -453,7 +450,6 @@ impl Action {
             Action::BackupKey { pin, .. }
             | Action::DeleteIdentity { pin, .. }
             | Action::RevealWords { pin }
-            | Action::AttestFor { pin, .. }
             | Action::ExportBackup { pin, .. }
             | Action::SetCliAlone { pin, .. } => pin.clear(),
             // The gate's own fields ([`Action::gate_pin`]), all of them.
@@ -506,7 +502,6 @@ impl Action {
             Action::BackupKey { pin, .. }
             | Action::DeleteIdentity { pin, .. }
             | Action::RevealWords { pin }
-            | Action::AttestFor { pin, .. }
             | Action::ExportBackup { pin, .. }
             | Action::SetCliAlone { pin, .. }
             | Action::SetPin { pin, .. }
@@ -541,7 +536,6 @@ impl Action {
             Action::BackupKey { pin, .. }
             | Action::DeleteIdentity { pin, .. }
             | Action::RevealWords { pin }
-            | Action::AttestFor { pin, .. }
             | Action::ExportBackup { pin, .. }
             | Action::SetCliAlone { pin, .. } => Some(pin),
             // Making another identity primary and restoring from settings seal the new vault with the passcode
@@ -579,10 +573,9 @@ impl Action {
             | Action::Revoke { .. }
             | Action::SendBatch { .. }
             | Action::BumpFee { .. }
-            | Action::AdoptAnchors { .. }
-            | Action::Cosign { .. }
             | Action::Succeed { .. }
-            | Action::AttestFor { .. }
+            | Action::Upgrade
+            | Action::Rotate { step: RotateStep::Begin { .. } | RotateStep::Declare { .. } | RotateStep::Fund { .. } | RotateStep::Write | RotateStep::Accede { .. } | RotateStep::Cancel }
             // The key actions themselves: build an identity, import, delete an identity, back up to a file, show
             // the words.
             | Action::SetPrimary { .. }
@@ -600,6 +593,8 @@ impl Action {
             // Showing the words is not in this table: its passcode is the unlock question itself (the
             // `pin_asked` gate), so a locked machine can still show the words once.
             Action::RevealWords { .. } => false,
+            // Reading where a key change stands reads the chain alone.
+            Action::Rotate { step: RotateStep::Look } | Action::UpgradeCost => false,
             // Naming only changes a registry field no decision reads; no key is touched.
             Action::NameIdentity { .. } => false,
             Action::Show(_)
@@ -652,6 +647,7 @@ impl Action {
             | Action::OpenEntry { .. }
             | Action::Audit
             | Action::SetBasis { .. }
+            | Action::MoveChain { .. }
             | Action::SetAuditEvery { .. }
             | Action::SetAutoAnchor { .. }
             | Action::SetHideLocalDeletions { .. }
@@ -664,13 +660,9 @@ impl Action {
             | Action::PickKit { .. }
             | Action::ExportKit { .. }
             | Action::VetAttachments { .. }
-            | Action::ReadDepth { .. }
             | Action::ReadGrants
             | Action::CheckClash { .. }
             | Action::ReadStory { .. }
-            | Action::VerifyAnchors { .. }
-            | Action::ListKeyAnchors { .. }
-            | Action::ReadClaim { .. }
             | Action::LookAtKey { .. }
             | Action::ReadBook { .. }
             | Action::CheckPayload { .. }
@@ -682,6 +674,7 @@ impl Action {
             | Action::ListHeld
             | Action::VerifyWork { .. }
             | Action::ExtractOriginals { .. }
+            | Action::CleanExports { .. }
             | Action::CheckDelivery { .. }
             | Action::Diligence { .. }
             | Action::SaveSnapshot { .. }
@@ -762,7 +755,7 @@ impl Action {
             | Action::SetProxy { .. } => Feature::H4,
             Action::Genesis { .. } | Action::Adopt { .. } => Feature::H5,
             Action::ReadLedger | Action::OpenEntry { .. } | Action::Annotate { .. } | Action::Retract { .. } | Action::SetHideLocalDeletions { .. } => Feature::W1,
-            Action::Audit | Action::SetBasis { .. } | Action::SetAuditEvery { .. } => Feature::W2,
+            Action::Audit | Action::SetBasis { .. } | Action::MoveChain { .. } | Action::SetAuditEvery { .. } => Feature::W2,
             Action::QueueEntry { .. } | Action::SetAutoAnchor { .. } | Action::SetCliAnchor { .. } | Action::SendAsked { .. } => Feature::W4,
             Action::TakeContent { .. }
             | Action::RecordWork { .. }
@@ -771,23 +764,17 @@ impl Action {
             | Action::TakeDropped { .. } => Feature::W3,
             Action::EstimateGas { .. } | Action::SendBatch { .. } | Action::BumpFee { .. } => Feature::W4,
             Action::PickKit { .. } | Action::ExportKit { .. } | Action::SetKitLink { .. } | Action::DropKitCopy { .. } | Action::VetAttachments { .. } => Feature::W5,
-            Action::ReadDepth { .. } => Feature::W6,
             Action::DraftGrant { .. } => Feature::W7,
             Action::ReadGrants | Action::CheckClash { .. } => Feature::W8,
             Action::Revoke { .. } | Action::ReadStory { .. } => Feature::W9,
-            Action::VerifyAnchors { .. }
-            | Action::Cosign { .. }
-            | Action::AdoptAnchors { .. }
-            | Action::ListKeyAnchors { .. }
-            | Action::ReadClaim { .. }
-            | Action::AttestFor { .. } => Feature::W10,
-            Action::LookAtKey { .. } | Action::Succeed { .. } => Feature::W11,
+            Action::LookAtKey { .. } | Action::Succeed { .. } | Action::Upgrade | Action::UpgradeCost | Action::Rotate { .. } => Feature::W11,
             Action::ReadBook { .. }
             | Action::RememberAddress { .. }
             | Action::ForgetAddress { .. } => Feature::W14,
             Action::Diligence { .. } | Action::SaveSnapshot { .. } => Feature::D1,
             Action::VerifyWork { .. } => Feature::D2,
             Action::ExtractOriginals { .. } => Feature::D2,
+            Action::CleanExports { .. } => Feature::W5,
             Action::CheckDelivery { .. } => Feature::D4,
             Action::ImportGrant { .. } | Action::ImportGrantDir { .. } | Action::SetUpstream { .. } | Action::NoteHeld { .. } | Action::ReviewVault => Feature::D6,
             Action::ListHeld => Feature::D6,
@@ -871,6 +858,7 @@ impl Action {
             Action::Retract { .. } => None,
             Action::Audit => None,
             Action::SetBasis { .. } => None,
+            Action::MoveChain { .. } => None,
             Action::SetAuditEvery { .. } => None,
             Action::SetAutoAnchor { .. } => None,
             Action::SetHideLocalDeletions { .. } => None,
@@ -890,21 +878,17 @@ impl Action {
             Action::PickKit { .. } => None,
             Action::ExportKit { .. } => Some(Exit::Kit),
             Action::VetAttachments { .. } => None,
-            Action::ReadDepth { .. } => None,
             Action::DraftGrant { .. } => None,
             Action::QueueEntry { .. } => None,
             Action::ReadGrants => None,
             Action::CheckClash { .. } => None,
             Action::Revoke { .. } => None,
             Action::ReadStory { .. } => None,
-            Action::VerifyAnchors { .. } => None,
-            Action::Cosign { .. } => None,
-            Action::AdoptAnchors { .. } => None,
-            Action::ListKeyAnchors { .. } => None,
-            Action::ReadClaim { .. } => None,
-            Action::AttestFor { .. } => None,
             Action::LookAtKey { .. } => None,
             Action::Succeed { .. } => None,
+            Action::Upgrade => None,
+            Action::Rotate { .. } => None,
+            Action::UpgradeCost => None,
             Action::ReadBook { .. } => None,
             Action::RememberAddress { .. } => None,
             Action::ForgetAddress { .. } => None,
@@ -912,6 +896,7 @@ impl Action {
             Action::SaveSnapshot { .. } => None,
             Action::VerifyWork { .. } => None,
             Action::ExtractOriginals { .. } => None,
+            Action::CleanExports { .. } => None,
             Action::CheckDelivery { .. } => None,
             Action::CheckPayload { .. } => None,
             Action::ImportGrant { .. } => None,
@@ -967,7 +952,7 @@ impl Action {
         self.writes_ledger()
             || matches!(
                 self,
-                Action::QueueEntry { .. } | Action::Resume | Action::CatchUp | Action::Adopt { .. } | Action::FetchLedger { .. } | Action::FetchAside { .. }
+                Action::QueueEntry { .. } | Action::MoveChain { .. } | Action::Resume | Action::CatchUp | Action::Adopt { .. } | Action::FetchLedger { .. } | Action::FetchAside { .. }
             )
     }
 
@@ -990,9 +975,9 @@ impl Action {
                 | Action::Revoke { .. }
                 | Action::SendBatch { .. }
                 | Action::BumpFee { .. }
-                | Action::AdoptAnchors { .. }
                 | Action::Succeed { .. }
-                | Action::Cosign { .. }
+                | Action::Upgrade
+                | Action::Rotate { step: RotateStep::Write }
         )
     }
 
@@ -1011,8 +996,9 @@ impl Action {
                 | Action::BumpFee { .. }
                 | Action::DraftGrant { .. }
                 | Action::Revoke { .. }
-                | Action::AdoptAnchors { .. }
                 | Action::Succeed { .. }
+                | Action::Upgrade
+                | Action::Rotate { step: RotateStep::Write }
         )
     }
 
@@ -1030,22 +1016,21 @@ impl Action {
             // `SendAsked` is the command line's `anchor` routed through the desktop app when sending is left to
             // the user.
             Action::SendBatch { .. } | Action::BumpFee { .. } | Action::SendAsked { .. } => Some("anchor"),
-            // Attesting for someone is the command line's `attest`; it asks for the passcode, so it is never run
-            // on the command line's behalf (`pin_asked`).
-            Action::AttestFor { .. } => Some("attest"),
             // The two chain reads write nothing, but each has a command-line name.
             Action::Audit => Some("audit"),
             Action::DraftGrant { .. } => Some("grant"),
             Action::ExportKit { .. } => Some("kit-export"),
             Action::VerifyWork { .. } => Some("kit-verify"),
-            Action::ReadDepth { .. } => Some("depth"),
             Action::Revoke { .. } => Some("revoke"),
-            Action::AdoptAnchors { .. } => Some("adopt"),
             Action::Succeed { .. } => Some("succeed"),
+            Action::Upgrade => Some("migrate"),
+            Action::Rotate { step: RotateStep::Write } => Some("succeed"),
             Action::ReadBook { .. } => Some("scan"),
             // The six checks' command-line name.
             Action::ReviewVault => Some("check-grant"),
             Action::ExportBadge { .. } => Some("badge"),
+            Action::CleanExports { .. } => Some("clean"),
+            Action::ExportGrantFile { .. } => Some("grant-package"),
             Action::EstimateGas { .. } => None,
             _ => None,
         }
@@ -1169,7 +1154,7 @@ pub enum Applied {
     Queued { id: String, queued: usize, next: Next },
     /// A grant file landed: where, why there, how many hops, how many terms documents, whether it carries the
     /// issuer's ledger, how many items.
-    GrantFileExported { path: String, why: crate::home::Why, hops: usize, terms: usize, ledger: bool, files: usize },
+    GrantFileExported { path: String, why: crate::home::Why, hops: usize, terms: usize, ledger: bool, files: usize, kit_id: String, original: bool, taken: Vec<String>, left_out: Vec<String>, sealed: bool },
     /// The publication address was recorded (`None` clears it).
     PublishSet { url: Option<String> },
     /// The read-only network table was written: how many networks it holds now.
@@ -1180,16 +1165,16 @@ pub enum Applied {
     Revoked { id: String, queued: usize, next: Next },
     /// A grant's three-part story was read.
     Storied { grant: String, revocations: usize },
-    /// The cosignature verified.
-    Cosigned { attestor: String },
-    /// A claim was read (no network configured, blocks not asked).
-    ClaimRead,
-    /// A claim was attested for someone: the attestor and the signature (hex).
-    Attested { attestor: String, attestation: String },
-    /// An adoption was written (with or without a cosignature, as it was).
-    Adopted { id: String, cosigned: bool, queued: usize, next: Next },
     /// A succession was written.
     Succeeded { id: String, to: String, queued: usize, next: Next },
+    /// One step of the upgrade was taken (`upgradex::Stage::as_str` of where it stood), with the queue's length and
+    /// what comes next.
+    Upgraded { stage: String, queued: usize, next: Next },
+    /// The home moved its anchoring to another chain: how many entries were queued there, and whether the old segment
+    /// was left out of it.
+    Moved { queued: usize, left_out: bool },
+    /// One step of a key change was taken (`rotatex::Stage::as_str` of where it stands now).
+    Rotated { stage: String },
     /// The address book changed.
     Booked { address: String, on: bool },
     /// A snapshot was saved (no evidential weight), with where and how many bytes.
@@ -1277,13 +1262,57 @@ fn gate_first(shell: &mut Shell, a: Action) -> Applied {
         Err(f) => return shell.trouble(f),
     };
     let root = shell.home.as_ref().map(|h| h.root().to_path_buf());
+    // A grant package sealed to its grantee: whom it goes to is read here (the grant's `grantee`, a root), its key in
+    // office found in the background with the gate (`addressedx::key_for`), before anything is written.
+    let seal = match &a {
+        Action::ExportGrantFile { seal_to, .. } if !seal_to.trim().is_empty() => match sealing_for(shell, seal_to) {
+            Ok(x) => Some(x),
+            Err(f) => return shell.trouble(f),
+        },
+        _ => None,
+    };
     match shell.tasks.spawn(Kind::Gate, move || {
         let pass = crate::exitgate::pass(&ask)?;
+        let a = match (a, seal) {
+            (Action::ExportGrantFile { id, to, original, seal_to, .. }, Some((root, main, readonly))) => {
+                let k = crate::addressedx::key_for(&root, &main, &readonly)?;
+                Action::ExportGrantFile { id, to, original, seal_to, key: Some(zikaron::hexfmt::encode(&k)) }
+            }
+            (a, _) => a,
+        };
         Ok(Done::GatePassed { root, then: Box::new(a), pass: Box::new(pass) })
     }) {
         Spawned::Started => Applied::Started(Kind::Gate),
         Spawned::InFlight => Applied::Refused(Kind::Gate),
     }
+}
+
+/// Judge this machine's plain exports (`Kind::CleanList`), or with `yes` remove what is still as written
+/// (`Kind::Clean`), in the background: the judgement is made again there from what is on disk, nothing trusted from
+/// a sheet. Two kinds, so what follows the deletion (its key, its toast) follows nothing but the deletion.
+fn clean_exports(shell: &mut Shell, yes: bool) -> Applied {
+    let kind = if yes { Kind::Clean } else { Kind::CleanList };
+    match shell.tasks.spawn(kind, move || {
+        let machine = crate::home::machine_dir()?;
+        let plan = if yes { crate::exports::clean(&machine)? } else { crate::exports::plan(&machine)? };
+        Ok(Done::Cleaned { plan, done: yes })
+    }) {
+        Spawned::Started => Applied::Started(kind),
+        Spawned::InFlight => Applied::Refused(kind),
+    }
+}
+
+/// Whom a grant package is sealed to: a root, its address in its one form (kit/2 §7.4: the grantee is named by its
+/// root), and the networks its key in office is looked for on (the main network and every read-only one).
+fn sealing_for(shell: &Shell, root: &str) -> Result<([u8; 20], crate::addressedx::Main, Vec<crate::readnets::Net>), crate::fault::Fault> {
+    let grantee = crate::key::Address::parse(root.trim()).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::AddressShape, root.trim().to_string()))?;
+    let main = crate::addressedx::Main {
+        chain: shell.settings.chain_id,
+        registry: shell.settings.registry.map(|a| a.0),
+        from_block: shell.settings.from_block,
+        nodes: shell.endpoints.iter().filter(|e| Some(e.chain) == shell.settings.chain_id).map(|e| e.url.clone()).collect(),
+    };
+    Ok((grantee.0, main, read_nets_now()?))
 }
 
 /// An export's exit gate passed for the home at `root`; `stale` says whether the source has moved since it
@@ -1309,7 +1338,7 @@ pub fn gate_landed(shell: &mut Shell, root: Option<std::path::PathBuf>, then: Ac
             Ok((path, entries, added, topped_up)) => Applied::Mirrored { path, entries, added, topped_up },
             Err(f) => shell.trouble(f),
         },
-        Action::ExportGrantFile { id, to } => match export_grant_file(shell, &id, &to, pass) {
+        Action::ExportGrantFile { id, to, original, key, .. } => match export_grant_file(shell, &id, &to, &original, key.as_deref(), pass) {
             Ok(x) => grant_file_exported(x),
             Err(f) => shell.trouble(f),
         },
@@ -1587,18 +1616,11 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Spawned::InFlight => Applied::Refused(Kind::SelfCheck),
             }
         }
-        Action::Measure => {
-            let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else {
-                return shell.trouble(crate::fault::Fault::known(
-                    crate::fault::Known::NoHome,
-                    crate::lang::t(crate::lang::Key::Tail001).to_string(),
-                ));
-            };
-            match shell.tasks.spawn(Kind::Archive, move || measure(&root)) {
-                Spawned::Started => Applied::Started(Kind::Archive),
-                Spawned::InFlight => Applied::Refused(Kind::Archive),
-            }
-        }
+        Action::Measure => match remeasure(shell) {
+            None => shell.trouble(crate::fault::Fault::known(crate::fault::Known::NoHome, crate::lang::t(crate::lang::Key::Tail001).to_string())),
+            Some(Spawned::Started) => Applied::Started(Kind::Archive),
+            Some(Spawned::InFlight) => Applied::Refused(Kind::Archive),
+        },
         Action::Quit => {
             // Clear the shown and unconfirmed words first (zeroing their buffers): a quitting process may not
             // run every destructor.
@@ -1943,10 +1965,12 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                     .ledger()?
                     .pile()?;
                 let handed = crate::succeedx::handed_over(&pile.items, mine);
+                let office = crate::rotatex::office_of(&pile.items);
+                let upgrade = crate::upgradex::stage(&pile.items, fragment.as_ref(), mine.map(|a| a.hex()).as_deref());
                 if let Some(f) = &fragment {
                     crate::ledgerx::stamp(&mut t.rows, &pile.items, f);
                 }
-                Ok(Done::Ledger { rows: t.rows, strays: t.strays, handed, r#gen })
+                Ok(Done::Ledger { rows: t.rows, strays: t.strays, handed, office, upgrade, r#gen })
             }) {
                 Spawned::Started => Applied::Started(Kind::Ledger),
                 Spawned::InFlight => Applied::Refused(Kind::Ledger),
@@ -1976,6 +2000,10 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(audit::Basis::Saved(c)) => Applied::Basis { chain: c },
             Ok(audit::Basis::Checking(Spawned::Started)) => Applied::Started(Kind::Basis),
             Ok(audit::Basis::Checking(Spawned::InFlight)) => Applied::Refused(Kind::Basis),
+            Err(f) => shell.trouble(f),
+        },
+        Action::MoveChain { chain, registry, from_block, nodes } => match move_chain(shell, &chain, &registry, &from_block, &nodes) {
+            Ok((queued, left_out)) => Applied::Moved { queued, left_out },
             Err(f) => shell.trouble(f),
         },
         Action::SetAuditEvery { secs } => {
@@ -2093,8 +2121,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             }
             Err(f) => shell.trouble(f),
         },
-        Action::ExportKit { from, to, ids, attach, note, out, form, recipient, recipient_key, originals } => {
-            match export_kit(shell, &from, &to, &ids, &attach, &note, &out, &form, &recipient, &recipient_key, &originals) {
+        Action::ExportKit { from, to, ids, attach, note, out, form, recipient, recipient_key, originals, companion } => {
+            match export_kit(shell, &from, &to, &ids, &attach, &note, &out, &form, &recipient, &recipient_key, &originals, companion) {
                 Ok(s) => match s {
                     Spawned::Started => Applied::Started(Kind::Kit),
                     Spawned::InFlight => Applied::Refused(Kind::Kit),
@@ -2102,14 +2130,6 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Err(f) => shell.trouble(f),
             }
         }
-        // ── Depth ──
-        Action::ReadDepth { work } => match read_depth(shell, &work) {
-            Ok(s) => match s {
-                Spawned::Started => Applied::Started(Kind::Depth),
-                Spawned::InFlight => Applied::Refused(Kind::Depth),
-            },
-            Err(f) => shell.trouble(f),
-        },
         // ── Grant drafting ──
         Action::DraftGrant { draft, exclusive, terms_file } => {
             match draft_grant(shell, &draft, exclusive, terms_file.as_deref()) {
@@ -2151,51 +2171,25 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(n) => Applied::Storied { grant, revocations: n },
             Err(f) => shell.trouble(f),
         },
-        // ── Adoption ──
-        Action::VerifyAnchors { rows } => match verify_anchors(shell, &rows) {
-            Ok(s) => match s {
-                Spawned::Started => Applied::Started(Kind::Adopt),
-                Spawned::InFlight => Applied::Refused(Kind::Adopt),
-            },
-            Err(f) => shell.trouble(f),
-        },
-        Action::Cosign { rows, attestor, attestation } => {
-            match cosign(shell, &rows, &attestor, &attestation) {
-                Ok(a) => Applied::Cosigned { attestor: a },
-                Err(f) => shell.trouble(f),
-            }
-        }
-        Action::AdoptAnchors { rows, attestor, attestation } => {
-            match adopt_anchors(shell, &rows, &attestor, &attestation) {
-                Ok((id, c, n)) => Applied::Adopted { id, cosigned: c, queued: n.queued, next: n.next },
-                Err(f) => shell.trouble(f),
-            }
-        }
-        Action::ListKeyAnchors { address } => match list_key_anchors(shell, &address) {
-            Ok(s) => match s {
-                Spawned::Started => Applied::Started(Kind::Adopt),
-                Spawned::InFlight => Applied::Refused(Kind::Adopt),
-            },
-            Err(f) => shell.trouble(f),
-        },
-        Action::ReadClaim { text } => match read_claim(shell, &text) {
-            Ok(Some(s)) => match s {
-                Spawned::Started => Applied::Started(Kind::Adopt),
-                Spawned::InFlight => Applied::Refused(Kind::Adopt),
-            },
-            Ok(None) => Applied::ClaimRead,
-            Err(f) => shell.trouble(f),
-        },
-        Action::AttestFor { text, .. } => match attest_for(shell, &text) {
-            Ok((attestor, attestation)) => Applied::Attested { attestor, attestation },
-            Err(f) => shell.trouble(f),
-        },
         // ── Succession ──
         Action::LookAtKey { to } => match look_at_key(shell, &to) {
             Ok(s) => match s {
                 Spawned::Started => Applied::Started(Kind::Sighting),
                 Spawned::InFlight => Applied::Refused(Kind::Sighting),
             },
+            Err(f) => shell.trouble(f),
+        },
+        Action::Rotate { step } => match rotate(shell, step) {
+            Ok(a) => a,
+            Err(f) => shell.trouble(f),
+        },
+        Action::UpgradeCost => match upgrade_cost(shell) {
+            Ok(Spawned::Started) => Applied::Started(Kind::Rotate),
+            Ok(Spawned::InFlight) => Applied::Refused(Kind::Rotate),
+            Err(f) => shell.trouble(f),
+        },
+        Action::Upgrade => match upgrade(shell) {
+            Ok((stage, n)) => Applied::Upgraded { stage: stage.as_str().to_string(), queued: n.queued, next: n.next },
             Err(f) => shell.trouble(f),
         },
         Action::Succeed { to, kind, effective, statement_md } => {
@@ -2242,6 +2236,11 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Err(f) => shell.trouble(f),
         },
         Action::ExtractOriginals { kit, to } => extract_originals(shell, &kit, &to),
+        Action::CleanExports { yes } => match yes.trim() {
+            "" => clean_exports(shell, false),
+            crate::exports::YES => clean_exports(shell, true),
+            w => shell.trouble(crate::fault::Fault::known(crate::fault::Known::CleanWord, w.to_string())),
+        },
         Action::CheckDelivery { path, expect } => match check_delivery(shell, &path, &expect) {
             Ok(s) => match s {
                 Spawned::Started => Applied::Started(Kind::Delivery),
@@ -2375,8 +2374,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             },
             Err(f) => shell.trouble(f),
         },
-        Action::ExportGrantFile { id, to } => match grant_file_plan(shell, &id, &to) {
-            Ok(_) => gate_first(shell, Action::ExportGrantFile { id, to }),
+        Action::ExportGrantFile { id, to, original, seal_to, .. } => match grant_file_plan(shell, &id, &to) {
+            Ok(_) => gate_first(shell, Action::ExportGrantFile { id, to, original, seal_to, key: None }),
             Err(f) => shell.trouble(f),
         },
         Action::SaveReadNetwork { was, name, chain, registry, from_block, nodes } => {
@@ -2504,7 +2503,6 @@ use zikaron_send::batch::Batch;
 /// and the anchor stays queued.
 pub const ANCHOR_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-mod adopt;
 mod anchor;
 mod archive;
 mod audit;
@@ -2512,7 +2510,6 @@ mod badge;
 mod check;
 mod readnet;
 mod delivery;
-mod depth;
 mod diligence;
 mod genesis;
 mod grant;
@@ -2530,9 +2527,11 @@ mod reader;
 mod revoke;
 mod sentinel;
 mod succeed;
+mod chain;
+mod rotate;
+mod upgrade;
 mod vault;
 mod verify;
-use self::adopt::*;
 use self::anchor::*;
 use self::archive::*;
 use self::audit::*;
@@ -2540,12 +2539,18 @@ use self::badge::*;
 pub use self::check::*;
 pub use self::audit::{basis_read, basis_stamp, BasisStamp};
 pub use self::readnet::*;
+pub use self::rotate::words_pending;
+pub use crate::identity::holds_ledger;
 use self::delivery::*;
-use self::depth::*;
 use self::diligence::*;
 use self::genesis::*;
 use self::grant::*;
 use self::grant_file::*;
+use self::upgrade::*;
+pub use self::rotate::{follow_office, last_move, rotation_stage, RotateStep};
+use self::rotate::rotate;
+pub use self::chain::moved_ids;
+use self::chain::move_chain;
 use self::grants::*;
 pub use self::home::*;
 pub use self::identity::*;
@@ -2600,7 +2605,7 @@ fn cli_path_set(cli: &std::path::Path, on: bool) -> Result<Done, crate::fault::F
 
 /// A grant file was written, as the UI shows it.
 fn grant_file_exported(x: crate::grantfilex::Exported) -> Applied {
-    Applied::GrantFileExported { path: x.path.display().to_string(), why: x.chosen.why, hops: x.hops, terms: x.terms, ledger: x.ledger, files: x.files }
+    Applied::GrantFileExported { path: x.path.display().to_string(), why: x.chosen.why, hops: x.hops, terms: x.terms, ledger: x.ledger, files: x.files, kit_id: x.kit_id, original: x.original, taken: x.taken, left_out: x.left_out, sealed: x.sealed }
 }
 
 /// Turn writing alone on (the passcode already passed the gate): the credential first, lasting `lasts` from now,

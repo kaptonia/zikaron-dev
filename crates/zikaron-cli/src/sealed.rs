@@ -129,21 +129,91 @@ pub fn open(ledger: &str, now: u64) -> Result<Opened, Trouble> {
     // refused by name.
     let lock = take_lock(&home, &machine)?;
     let label = env::read_label(&home, &local)?.ok_or_else(|| Trouble::new(Code::LocalSeal, env::label_path(&home).display().to_string()))?;
-    // Which key signs for this home: its identity's address on its seat, in the identity register (a home of
-    // no identity's seat is signed for by the current identity and seat, as on the desktop).
-    let book = register_of(&machine, &account, &local, &names)?;
-    let (identity, seat) = match (label.whose.clone(), book.current.clone()) {
-        (Some(w), _) => w,
-        (None, Some((id, seat))) => (id, seat.to_string()),
-        (None, None) => return Err(Trouble::new(Code::IdentitiesShape, env::label_path(&home).display().to_string())),
-    };
-    let line = book.lines.iter().find(|l| l.id == identity).ok_or_else(|| Trouble::new(Code::IdentitiesShape, identity.clone()))?;
-    let address = line.address(&seat).ok_or_else(|| Trouble::new(Code::IdentitiesShape, format!("{identity} {seat}")))?;
-    let author = zikaron::hexfmt::encode(&address);
+    // Which key signs for this home: its identity's key in office on its seat, in the identity register (a home of
+    // no identity's seat is signed for by the current identity and seat, as on the desktop); the seat's root names it
+    // to the world and signs only while it is the key in office.
+    let author = office_of(&home, &machine, &account, &local, &names, &label)?;
     let key = key_in(&vault, &account, &author)?.ok_or_else(|| Trouble::new(Code::KeyboxSlot, author.clone()))?;
     let ledger = zikaron_seal::ledger::Ledger::open(&ledger_dir)?;
     let items = ledger.pile(&keys(&local, &names, &label.number))?.items;
     Ok(Opened { home, machine, account, ledger, local, names, number: label.number, key, author, items, lock: Some(lock) })
+}
+
+/// The key in office that signs for this home: its identity's key on its seat in the identity register (a home of no
+/// identity's seat is signed for by the current identity and seat, as on the desktop), hex20 without `0x`.
+fn office_of(home: &Path, machine: &Path, account: &str, local: &LocalKey, names: &NameKey, label: &env::Label) -> Result<String, Trouble> {
+    let book = register_of(machine, account, local, names)?;
+    let (identity, seat) = match (label.whose.clone(), book.current.clone()) {
+        (Some(w), _) => w,
+        (None, Some((id, seat))) => (id, seat.to_string()),
+        (None, None) => return Err(Trouble::new(Code::IdentitiesShape, env::label_path(home).display().to_string())),
+    };
+    let line = book.lines.iter().find(|l| l.id == identity).ok_or_else(|| Trouble::new(Code::IdentitiesShape, identity.clone()))?;
+    let address = line.office(&seat).map(|o| o.current).ok_or_else(|| Trouble::new(Code::IdentitiesShape, format!("{identity} {seat}")))?;
+    Ok(zikaron::hexfmt::encode(&address))
+}
+
+/// The last self-audit's anchored set a home keeps (`zikaron_seal::lastaudit`), as the desktop wrote it; none written
+/// is `None`, a file that does not read is refused.
+fn last_anchored_at(local: &LocalKey, names: &NameKey, home: &Path, number: &str) -> Result<Option<zikaron_seal::lastaudit::Anchored>, Trouble> {
+    let rel = format!("{}/{}", env::SETTINGS_DIR, zikaron_seal::lastaudit::FILE);
+    match sealed_at(local, names, home, &rel, Doc::LastAudit, Owner::Home(number.to_string()))? {
+        None => Ok(None),
+        Some(plain) => zikaron_seal::lastaudit::parse(&plain).map(Some).map_err(|w| Trouble::new(Code::SettingsShape, format!("{rel}: {w}"))),
+    }
+}
+
+/// Every issuance record a home keeps (`zikaron_seal::terms`, the kits room's terms records the desktop writes as it
+/// signs a grant): its exclusivity is what the double-sale gate reads. No room is none; a file there that opens and is
+/// not a record is skipped, one that does not open is refused (never read as "no record": that would drop the
+/// exclusivity it carries).
+fn terms_records_at(local: &LocalKey, names: &NameKey, home: &Path, number: &str) -> Result<Vec<zikaron_seal::terms::Record>, Trouble> {
+    use zikaron_seal::terms::{RECORD_PREFIX, RECORD_SUFFIX};
+    let room = format!("{}/{}", env::KITS_DIR, zikaron_glue::grantfile::TERMS_ROOM);
+    let listing = match std::fs::read_dir(home.join(&room)) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Trouble::io(&e, &home.join(&room).display().to_string())),
+    };
+    let mut out = Vec::new();
+    for e in listing.filter_map(Result::ok) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with(RECORD_PREFIX) && name.ends_with(RECORD_SUFFIX)) {
+            continue;
+        }
+        let rel = format!("{room}/{name}");
+        let at = home.join(&rel);
+        let raw = std::fs::read(&at).map_err(|e| Trouble::io(&e, &at.display().to_string()))?;
+        let ex = Expect { owner: Some(Owner::Home(number.to_string())), doc: Doc::TermsRecord, rel: Some(rel.clone()) };
+        if let Some(r) = zikaron_seal::terms::record_of(&env::open_with(local, &ex, &raw, &rel, Some(names))?) {
+            out.push(r);
+        }
+    }
+    out.sort_by(|a, b| a.grant.cmp(&b.grant));
+    Ok(out)
+}
+
+/// The ledgers the grant packages kept in a home's vault carry (`grants-held/files`, sealed as the desktop keeps them):
+/// a file that opens and is no grant package is skipped, one that does not open is refused.
+fn kept_ledgers_at(local: &LocalKey, names: &NameKey, home: &Path, number: &str) -> Result<Vec<Vec<Vec<u8>>>, Trouble> {
+    let room = format!("{}/{}", env::GRANTS_HELD_DIR, env::KEPT_DIR);
+    let listing = match std::fs::read_dir(home.join(&room)) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Trouble::io(&e, &home.join(&room).display().to_string())),
+    };
+    let mut paths: Vec<String> = listing.filter_map(Result::ok).filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    paths.sort();
+    let mut out = Vec::new();
+    for name in paths {
+        let rel = format!("{room}/{name}");
+        if let Some(plain) = sealed_at(local, names, home, &rel, Doc::KeptGrant, Owner::Home(number.to_string()))? {
+            if let Ok(o) = zikaron_glue::grantfile::open(&plain) {
+                out.push(o.ledger);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// A sealed home opened for reading: its entries as they open, and what reads its other sealed files (its
@@ -156,6 +226,8 @@ pub struct Reading {
     names: NameKey,
     number: String,
     pub items: Vec<Vec<u8>>,
+    /// The key in office that signs for this home, as a write takes it; `None` when the register does not name one.
+    pub own: Option<String>,
 }
 
 /// Open the sealed home whose ledger is `ledger` with this machine's credential, at `now`, for reading: the same
@@ -169,7 +241,8 @@ pub fn read(ledger: &str, now: u64) -> Result<Reading, Trouble> {
     this_machines(&home, &machine)?;
     let label = env::read_label(&home, &local)?.ok_or_else(|| Trouble::new(Code::LocalSeal, env::label_path(&home).display().to_string()))?;
     let items = zikaron_seal::ledger::Ledger::open(Path::new(ledger))?.pile(&keys(&local, &names, &label.number))?.items;
-    Ok(Reading { home, machine, account, local, names, number: label.number, items })
+    let own = office_of(&home, &machine, &account, &local, &names, &label).ok();
+    Ok(Reading { home, machine, account, local, names, number: label.number, items, own })
 }
 
 /// A home this machine may read: no writer mark, or this machine's; another machine's mark, or one that does not
@@ -222,16 +295,26 @@ pub fn identity_keys(ledger: &str, now: u64) -> Result<(Vec<[u8; 32]>, Option<Tr
     let (mut keys, mut passed) = (Vec::new(), None);
     for line in &book.lines {
         for seat in env::SEATS {
-            let Some(address) = line.address(seat) else { continue };
-            match key_in(&vault, &account, &zikaron::hexfmt::encode(&address)) {
-                Ok(Some(k)) => {
-                    keys.push(k);
+            let (Some(root), Some(office)) = (line.address(seat), line.office(seat)) else { continue };
+            // The seat's keys: its root, the key in office, and the keys that held it between (each opens what was
+            // sealed to it while it held the seat).
+            let mut held: Vec<[u8; 20]> = vec![root];
+            for a in std::iter::once(office.current).chain(office.former.iter().copied()) {
+                if !held.contains(&a) {
+                    held.push(a);
                 }
-                Ok(None) => {}
-                Err(t) if t.code.one_slot() => {
-                    passed.get_or_insert(t);
+            }
+            for address in held {
+                match key_in(&vault, &account, &zikaron::hexfmt::encode(&address)) {
+                    Ok(Some(k)) => {
+                        keys.push(k);
+                    }
+                    Ok(None) => {}
+                    Err(t) if t.code.one_slot() => {
+                        passed.get_or_insert(t);
+                    }
+                    Err(t) => return Err(t),
                 }
-                Err(t) => return Err(t),
             }
         }
     }
@@ -280,6 +363,16 @@ impl Reading {
         zikaron_seal::machine::read(&self.machine, &self.account, &self.local, &self.names)
     }
 
+    /// Place the home's read-only mark, as the desktop places it (the exit gate's refusal, `zikaron_send::gate`).
+    pub fn place_mark(&self, s: zikaron_seal::unfetched::State) -> Result<(), Trouble> {
+        zikaron_seal::unfetched::write(&self.home, &self.local, &self.number, s)
+    }
+
+    /// The home's folder.
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
     /// The terms document kept when the grant `grant` (its id, `0x` and lowercase) was signed, as its path in a
     /// package and its bytes (`zikaron_seal::terms`: the issuance record, then the document it names); `None`
     /// when the home keeps none for it.
@@ -291,6 +384,52 @@ impl Reading {
         let Some(doc) = record.doc.clone() else { return Ok(None) };
         let rel = zikaron_seal::terms::doc_rel_on_disk(&self.names, &record.terms);
         Ok(self.sealed(&self.home, &rel, Doc::TermsDoc, owner())?.map(|bytes| (doc, bytes)))
+    }
+
+    /// This machine's folder.
+    pub fn machine(&self) -> &Path {
+        &self.machine
+    }
+
+    /// The list of plain exports this machine wrote that the kits index does not hold (`zikaron_seal::exports`, sealed
+    /// in the machine folder as the desktop keeps it); none written is no rows.
+    pub fn exports_list(&self) -> Result<Vec<zikaron_seal::exports::Row>, Trouble> {
+        let rel = format!("{}/{}", zikaron_seal::exports::DIR, zikaron_seal::exports::FILE);
+        match self.sealed(&self.machine, &rel, Doc::Exports, Owner::Machine)? {
+            None => Ok(Vec::new()),
+            Some(plain) => zikaron_seal::exports::parse(&plain).map_err(|w| Trouble::new(Code::SettingsShape, format!("{rel}: {w}"))),
+        }
+    }
+
+    /// Write the list of plain exports whole, sealed as the desktop seals it.
+    pub fn write_exports_list(&self, rows: &[zikaron_seal::exports::Row]) -> Result<(), Trouble> {
+        let rel = format!("{}/{}", zikaron_seal::exports::DIR, zikaron_seal::exports::FILE);
+        let sealed = env::seal_checked(&self.local, &Ident { owner: Owner::Machine, doc: Doc::Exports, logical: rel }, &zikaron_seal::exports::render(rows))?;
+        zikaron_seal::land::put_at(&self.machine.join(zikaron_seal::exports::DIR), zikaron_seal::exports::FILE, &sealed)
+    }
+
+    /// List a plain export just written at `path` for the clean-up, as the desktop lists its own
+    /// (`zikaron_seal::exports::listed`): the place as it lies on disk, its digest now, a row at the same place replaced.
+    pub fn list_export(&self, kind: zikaron_seal::exports::Kind, path: &Path, now: u64) -> Result<(), Trouble> {
+        let at = std::fs::canonicalize(path).map_err(|e| Trouble::io(&e, &path.display().to_string()))?;
+        let rows = zikaron_seal::exports::listed(&self.exports_list()?, kind, &at, now).ok_or_else(|| Trouble::new(Code::Ledger, at.display().to_string()))?;
+        self.write_exports_list(&rows)
+    }
+
+    /// The home's last self-audit anchored set (`zikaron_seal::lastaudit`, as the desktop keeps it); `None` when
+    /// the home was never audited.
+    pub fn last_anchored(&self) -> Result<Option<zikaron_seal::lastaudit::Anchored>, Trouble> {
+        last_anchored_at(&self.local, &self.names, &self.home, &self.number)
+    }
+
+    /// The key in office of the ledger whose root is `root`, where this machine holds that ledger, by both ends' one
+    /// reading (`zikaron_send::recipient::held`): a seat of this machine's identities whose root it is (the identity
+    /// register), else a ledger a grant package kept in this home carries. `None` when none is held here.
+    pub fn held_office(&self, root: &[u8; 20]) -> Result<Option<[u8; 20]>, Trouble> {
+        let book = register_of(&self.machine, &self.account, &self.local, &self.names)?;
+        let seats: Vec<([u8; 20], [u8; 20])> = book.lines.iter().flat_map(|l| env::SEATS.iter().filter_map(move |seat| Some((l.address(seat)?, l.office(seat)?.current)))).collect();
+        let kept = kept_ledgers_at(&self.local, &self.names, &self.home, &self.number)?;
+        Ok(zikaron_send::recipient::held(root, &seats, &kept))
     }
 
     /// This machine's read-only networks (`zikaron_seal::readnets`, the table the desktop keeps); none is no rows.
@@ -339,7 +478,7 @@ impl Opened {
         let stored = self.ledger.append(&name, bytes, &keys(&self.local, &self.names, &self.number), &self.number)?;
         let written = matches!(stored, zikaron_store::ledger::Stored::Written);
         if written {
-            self.queue(id, now)?;
+            self.queue(id, bytes, now)?;
         }
         Ok(written)
     }
@@ -378,9 +517,12 @@ impl Opened {
     }
 
     /// Queue `id` in the home's sealed queue: read, push, write back whole (the lock is held).
-    fn queue(&self, id: &str, now: u64) -> Result<(), Trouble> {
+    fn queue(&self, id: &str, bytes: &[u8], now: u64) -> Result<(), Trouble> {
         let mut q = self.read_queue()?;
-        q.push(id, now);
+        let ground = self.ground()?;
+        // A succession or a migration goes on every chain of the basis (law §5.7), as the desktop queues it.
+        let alone = zikaron_glue::book::check(bytes).is_ok_and(|e| e.kind.goes_alone());
+        q.push_entry(id, alone, &ground.other_chains(), now);
         self.write_queue(&q)
     }
 
@@ -389,8 +531,8 @@ impl Opened {
         use zikaron_seal::queue::{Queue, FILE};
         let rel = format!("{}/{FILE}", env::SETTINGS_DIR);
         match sealed_at(&self.local, &self.names, &self.home, &rel, Doc::Queue, Owner::Home(self.number.clone()))? {
-            Some(plain) => Queue::parse(&plain).map_err(|w| Trouble::new(Code::QueueShape, format!("{rel}: {w:?}"))),
-            None => Ok(Queue::default()),
+            Some(plain) => Queue::parse(&plain, self.ground()?.chain_id.unwrap_or(0)).map_err(|w| Trouble::new(Code::QueueShape, format!("{rel}: {w:?}"))),
+            None => Ok(Queue { chain: self.ground()?.chain_id.unwrap_or(0), ..Queue::default() }),
         }
     }
 
@@ -400,6 +542,27 @@ impl Opened {
         let rel = format!("{}/{FILE}", env::SETTINGS_DIR);
         let sealed = env::seal_checked(&self.local, &Ident { owner: Owner::Home(self.number.clone()), doc: Doc::Queue, logical: rel }, &q.to_bytes())?;
         zikaron_seal::land::put_at(&self.home.join(env::SETTINGS_DIR), FILE, &sealed)
+    }
+
+    /// What deleting `target` does to this home's queue, by the desktop's one rule (`Queue::retracting`): the queue,
+    /// the last self-audit's anchored set kept here, whether the home anchors. `None`: whether it was published cannot
+    /// be told.
+    pub fn retracting(&self, target: &str) -> Result<Option<zikaron_seal::queue::Retracting>, Trouble> {
+        let last: Option<Vec<String>> = last_anchored_at(&self.local, &self.names, &self.home, &self.number)?.map(|a| a.rows.into_iter().map(|(id, _)| id).collect());
+        Ok(self.read_queue()?.retracting(target, last.as_deref(), self.ground()?.can_anchor()))
+    }
+
+    /// The issuance records this home keeps (the double-sale gate's exclusivity).
+    pub fn terms_records(&self) -> Result<Vec<zikaron_seal::terms::Record>, Trouble> {
+        terms_records_at(&self.local, &self.names, &self.home, &self.number)
+    }
+
+    /// Read the queue, change it, write it back whole.
+    pub fn amend_queue<T>(&self, f: impl FnOnce(&mut zikaron_seal::queue::Queue) -> T) -> Result<T, Trouble> {
+        let mut q = self.read_queue()?;
+        let t = f(&mut q);
+        self.write_queue(&q)?;
+        Ok(t)
     }
 
     /// The home's ledger entries as they open now (a send reads them again under its lock: the desktop may have

@@ -92,50 +92,6 @@ fn a_home_laid_incomplete_is_judged_in_one_place() {
     assert!(lay[at..].split("\n}\n").next().unwrap_or_default().contains("Known::CannotLay"), "inside lay");
 }
 
-/// An `adopt` door request becomes the adoption page's action: its anchors JSON is parsed into rows by the
-/// page's own reader, with each malformed shape refused by name; attestor and attestation pass through as given
-/// (a half co-signature is refused by the action, see `door_b15::a_cosignature_is_both_halves_or_none_judged_once`).
-#[test]
-fn an_adoption_through_the_door_is_the_adoption_pages_action() {
-    let ctx = zikaron_ui::egui::Context::default();
-    let shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
-    let tx = format!("0x{}", "11".repeat(32));
-    let content = format!("0x{}", "77".repeat(32));
-    let turn = |anchors: Option<&str>| {
-        let mut args = vec![("attestor".to_string(), "0xa".to_string()), ("attestation".to_string(), "0xs".to_string())];
-        if let Some(a) = anchors {
-            args.push(("anchors".to_string(), a.to_string()));
-        }
-        let q = zikaron_glue::door::Request { verb: "adopt".into(), home: "/h".into(), args };
-        match app::door::turn_of(&shell, &q) {
-            Ok(app::door::Turn::Act(app::action::Action::AdoptAnchors { rows, attestor, attestation })) => {
-                assert_eq!((attestor.as_str(), attestation.as_str()), ("0xa", "0xs"), "as given");
-                app::adoptx::rows_of(&rows).map(|r| r.len()).map_err(|f| f.which())
-            }
-            _ => panic!("adopt turns into the adoption page's action"),
-        }
-    };
-    let good = format!(r#"{{"chainId":31337,"content":"{content}","payloadKind":"bare","tx":"{tx}"}}"#);
-    assert_eq!(turn(Some(&format!("[{good},{good}]"))), Ok(2), "two rows, read as the page reads them");
-    let shape = Err(Some(app::fault::Known::SettingsShape));
-    assert_eq!(turn(Some(&format!(r#"[{good},{{"chainId":31337,"payloadKind":"bare","tx":"{tx}"}}]"#))), shape, "a member missing: refused by its line");
-    assert_eq!(turn(Some(&format!(r#"[{{"chainId":"x","content":"{content}","payloadKind":"bare","tx":"{tx}"}}]"#))), shape, "a chain id not whole");
-    assert_eq!(turn(Some(&good)), shape, "not an array: one line, refused");
-    assert_eq!(turn(Some("[{}]")), shape, "an element with nothing in it");
-    // An element must have exactly its four members, each a single word; nothing is reshaped.
-    let tx_kind = format!("{tx} bare");
-    assert_eq!(turn(Some(&format!(r#"[{{"chainId":31337,"content":"{content}","tx":"{tx_kind}"}}]"#))), shape, "white space in a value never fills the member missing beside it");
-    // The escaped `\n` decodes to a real line break in the value.
-    let two = format!("{content}\\n31337 {tx} bare {content}");
-    assert_eq!(turn(Some(&format!(r#"[{{"chainId":31337,"content":"{two}","payloadKind":"bare","tx":"{tx}"}}]"#))), shape, "a line break in a value never makes two anchors of one");
-    assert_eq!(turn(Some(&format!(r#"[{{"chainId":31337,"content":"{content}","note":"x","payloadKind":"bare","tx":"{tx}"}}]"#))), shape, "a member added is never dropped");
-    assert_eq!(turn(Some(&format!(r#"[{{"chainId":"31337","content":"{content}","payloadKind":"bare","tx":"{tx}"}}]"#))), shape, "a chain id written as text");
-    assert_eq!(turn(Some(&format!("[{good},{{\"chainId\":31337}}]"))), shape, "one bad element among good ones");
-    let none = Err(Some(app::fault::Known::FieldMissing));
-    assert_eq!(turn(Some("[]")), none, "no anchors at all");
-    assert_eq!(turn(None), none, "no --anchors");
-    assert!(app::door::verbs().iter().any(|(v, fl)| *v == "adopt" && *fl == ["anchors", "attestor", "attestation"]), "the door's table lists it");
-}
 
 /// Two nodes on one host with different paths display alike but are distinct places for per-place state,
 /// over http and https.
@@ -230,7 +186,6 @@ fn a_passcode_handed_is_moved_out_and_handed_once() {
         Action::BackupKey { pin: typed(), password: typed(), again: typed(), dir: String::new() },
         Action::DeleteIdentity { id: String::new(), pin: typed() },
         Action::RevealWords { pin: typed() },
-        Action::AttestFor { text: String::new(), pin: typed() },
         Action::ExportBackup { pin: typed(), password: typed(), again: typed(), dir: String::new() },
         Action::SetPin { pin: typed(), again: typed() },
         Action::Unlock { pin: typed() },

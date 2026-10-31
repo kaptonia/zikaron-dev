@@ -1,6 +1,6 @@
-//! Signing API for the anchor key. Only the two legal domains are exposed: entry and co-signature.
+//! Signing API for the anchor key. Only the entry domains of the two ledger laws are exposed.
 //!
-//! `zikaron/1` §5.7: the anchor key never holds funds, never delegates and never carries code, and the
+//! Law §5.7: the anchor key never holds funds, never delegates and never carries code, and the
 //! interface never offers a way to send funds or delegate with it. In code, the dangerous form is a general signing
 //! function, `sign(bytes)` or `sign(domain, bytes)`: with it, `personal_sign` and EIP-7702 authorizations are
 //! one string away at the caller, and "nobody pass that string" is a convention, not structure.
@@ -12,10 +12,10 @@
 //! 2. One function per face, each with its domain fixed in its body. Signing another domain is not merely
 //!    forbidden: there is no function to call, and no parameter chooses a domain.
 //!
-//! [`Face`] maps the two faces one to one onto the two domains. The specs define four domains; this desk signs
-//! only its two (`zikaron.kit/1`'s fpm and ack domains are signed by the CLI's `fpm-sign` and `ack-sign`).
-//! [`domains`] is computed from this table, so an added domain shows up in the UI and the self-check suite at
-//! once.
+//! [`Face`] names what the key signs: an entry, under the domain of the law the entry is written under
+//! (`zikaron/2` for every entry this program writes; `zikaron/1` only for the succession that closes a ledger
+//! moving to `zikaron/2`, law §12.6). [`domains`] is computed from this table, so an added domain shows up in the
+//! UI and the self-check suite at once.
 //!
 //! The private key bytes are lent by the `key` layer ([`crate::key::Secret::with_sign_key`]) for exactly the
 //! call in [`seal`]: this file does not keep them and cannot get them a second time (see the `key` module
@@ -32,48 +32,43 @@ use zikaron::cryptox;
 use zikaron::entry as k1;
 use zikaron::hexfmt;
 
-/// The closed domain type. Each variant wraps a closed type from the core; a free string cannot be expressed.
+/// The closed domain type. It wraps the closed type of the two ledger laws (`zikaron_glue::book::Law`); a free
+/// string cannot be expressed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Law {
-    /// The two domains of `zikaron/1` §5.2 (the core's closed type).
-    Core(zikaron::tokens::Domain),
+    /// The entry domain of one ledger law (each law's §5).
+    Entry(zikaron_glue::book::Law),
 }
 
 impl Law {
-    /// This domain's literal, taken from the core's closed type; this layer spells nothing itself.
+    /// This domain's literal, taken from the cores' closed types; this layer spells nothing itself.
     pub fn as_str(self) -> &'static str {
         match self {
-            Law::Core(d) => d.as_str(),
+            Law::Entry(l) => l.domain(),
         }
     }
 }
 
-/// The two faces this key signs, one to one with the two domains.
+/// What this key signs: entries.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Face {
-    /// Entry (legal domain `zikaron/1`).
+    /// Entry (law §5: the domain of the law every entry this program writes is under).
     Entry,
-    /// Co-signature (legal domain `zikaron/1-adoption`).
-    Adoption,
 }
 
 impl Face {
-    pub const ALL: [Face; 2] = [Face::Entry, Face::Adoption];
+    pub const ALL: [Face; 1] = [Face::Entry];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Face::Entry => "entry",
-            // Product names do not reuse the spec's words. This domain's real literal `zikaron/1-adoption`
-            // comes from the core's closed type (see [`Face::law`]); the short name is this layer's own.
-            Face::Adoption => "cosign",
         }
     }
 
     /// Which domain this face signs. The face-to-domain mapping exists only here.
     pub fn law(self) -> Law {
         match self {
-            Face::Entry => Law::Core(zikaron::tokens::Domain::Entry),
-            Face::Adoption => Law::Core(zikaron::tokens::Domain::Adoption),
+            Face::Entry => Law::Entry(zikaron_glue::book::Law::Two),
         }
     }
 
@@ -126,14 +121,9 @@ pub fn digest_as(preimage: &[u8], face: Face) -> [u8; 32] {
     digest_under(preimage, face.law())
 }
 
-/// Entry. The domain is fixed in the body; callers cannot pass another.
-pub fn sign_entry(s: &Secret, preimage: &[u8]) -> Result<String, Fault> {
-    seal(s, preimage, Law::Core(zikaron::tokens::Domain::Entry))
-}
-
-/// Co-signature. The domain is fixed in the body.
-pub fn sign_adoption(s: &Secret, preimage: &[u8]) -> Result<String, Fault> {
-    seal(s, preimage, Law::Core(zikaron::tokens::Domain::Adoption))
+/// Entry, under the entry domain of the law named (a closed type; callers cannot pass a string).
+pub fn sign_entry(s: &Secret, preimage: &[u8], law: zikaron_glue::book::Law) -> Result<String, Fault> {
+    seal(s, preimage, Law::Entry(law))
 }
 
 /// The signing port the sender asks through (`zikaron_send::batch::Signer`): the only place an anchoring
@@ -150,11 +140,24 @@ impl zikaron_send::batch::Signer for Secret {
     }
 }
 
+/// The signing port for one transaction that is not an anchor (`zikaron_send::one`): a call to the family's
+/// succession book (`declare` from the key in office, `accede` from the key taking the seat) or a plain transfer of
+/// gas to that key. The key is lent here alone, for exactly that signature (`send::sign_plain`). It signs no domain:
+/// nothing here signs a message, an authorization or an entry.
+impl zikaron_send::one::PlainSigner for Secret {
+    fn from(&self) -> Option<[u8; 20]> {
+        self.address().map(|a| a.0)
+    }
+
+    fn sign_plain(&self, chain: u64, to: [u8; 20], value: u64, data: &[u8], fees: zikaron_anchor::send::Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), zikaron_anchor::rpc::Trouble> {
+        self.with_plain_key(|k| zikaron_anchor::send::sign_plain(k, chain, to, value, data, fees, nonce))
+    }
+}
+
 /// Sign by face. The window and tests go through here; this is the only face-to-function mapping.
 pub fn sign_as(s: &Secret, preimage: &[u8], face: Face) -> Result<String, Fault> {
     match face {
-        Face::Entry => sign_entry(s, preimage),
-        Face::Adoption => sign_adoption(s, preimage),
+        Face::Entry => sign_entry(s, preimage, zikaron_glue::book::Law::Two),
     }
 }
 
@@ -206,18 +209,12 @@ impl Use {
 ///   must own the open home, see `action::signing_key`), so relicensing (`zikaron.kit/1` §10.4: the grantee
 ///   opens their own ledger and signs their own entries) works, and signing into someone else's ledger is
 ///   impossible.
-/// * Co-signature: the author seat's domain. The product currently only verifies co-signatures and never
-///   signs them (`adoptx::cosigned` verifies the counterpart's), so no product path reaches this cell; it is
-///   still answered in the table.
 /// * Anchoring: both seats, each anchoring the queued entries of its own ledger.
 pub fn seat_may(seat: crate::roles::Role, u: Use) -> bool {
     use crate::roles::Role;
     match (seat, u) {
         // Entry: each seat signs its own ledger.
         (Role::Author, Use::Sign(Face::Entry)) | (Role::Grantee, Use::Sign(Face::Entry)) => true,
-        // Co-signature: author seat only.
-        (Role::Author, Use::Sign(Face::Adoption)) => true,
-        (Role::Grantee, Use::Sign(Face::Adoption)) => false,
         // Anchoring: each seat anchors its own ledger.
         (Role::Author, Use::Anchor) | (Role::Grantee, Use::Anchor) => true,
     }

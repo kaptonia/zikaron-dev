@@ -11,21 +11,22 @@ ones the law decides.
 
 ## Method
 
-`bcov.py core|kit|scan <out.json>` runs one criterion program in-process over
-its corpus with a tracer that records every executed line-to-line arc inside
-the criterion's own files. Every `if` and `elif`, every loop, and every
-exception handler in those files is a branch point; a branch point whose arms
-were both taken by some case is witnessed on both sides; the rest are listed
-with their source line. The measure is a tool in the sense of the first
-principle of this repository: it never enters a digest, the criterion is not
-modified for it, and a reading it gives is only as good as the reading of the
-law that follows it.
+`bcov.py core|kit|scan|core2|kit2 <out.json>` runs one criterion program
+in-process over its corpus with a tracer that records every executed
+line-to-line arc inside the criterion's own files. Every `if` and `elif`,
+every loop, and every exception handler in those files is a branch point; a
+branch point whose arms were both taken by some case is witnessed on both
+sides; the rest are listed with their source line. The measure is a tool in
+the sense of the first principle of this repository: it never enters a
+digest, the criterion is not modified for it, and a reading it gives is only
+as good as the reading of the law that follows it.
 
-The generators of both corpora already count the closed vocabularies the laws
-name (every token, verdict, label and finding name) and report each one
-witnessed in the output of the criterion; both report none unwitnessed. Branch
-arms are the finer measure: they see a boundary the vocabulary cannot, such as
-the positive side of a rule whose negative side already has a token.
+The generators of both corpora already count the closed vocabularies the
+laws name (every token, verdict, label and finding name) and report each one
+witnessed in the output of the criterion; both report none unwitnessed.
+Branch arms are the finer measure: they see a boundary the vocabulary
+cannot, such as the positive side of a rule whose negative side already has
+a token.
 
 ## Result, seed 1
 
@@ -35,8 +36,10 @@ the positive side of a rule whose negative side already has a token.
 | `kit-py` (zikaron.kit/1 candidate, embedding `impl-py`) | `kit-corpus/` | 913 → 978 → 992 | 1059 → 1127 | 149 → 128 → 140 |
 | `scan-py` (§9 scanner) | `zikaron-core/fixtures/` | 21 → 53 → 69 | 289 → 378 | 101 → 67 → 79 |
 
-Every arm that remains is classified below; none of them decides a label, a
-token, a verdict, or a record. The third figure in the `impl-py` row is the
+Every arm that remains is classified below for the three `zikaron/1`
+programs; none of those decides a label, a token, a verdict, or a record.
+The second laws' programs have their own section and their own reading
+below. The third figure in the `impl-py` row is the
 recast of 2026-09-05, when the law and its criterion were rebuilt to the
 galeed standard: the arms the recast added (two windows per chain, the reach
 rule, the `DISCARDED` list, the audit reader's five restrictions, the
@@ -44,32 +47,30 @@ rule, the `DISCARDED` list, the audit reader's five restrictions, the
 remain are the classes below plus the `sign` misuse exits. The third figure
 in the `scan-py` row is the same recast: the scanner now recovers every
 sender from the transaction's signature (§9.1), tests the ordering and
-uniqueness rules of §9.4, keys records on `(chainId, blockNumber, tx, hash)`,
-and refuses creations and signature-less transactions in both forms; the
-sixteen fixtures added (54 to 69) witness those arms, and the seventy-nine
-that remain are the environment and unreachable classes below, grown by the
-signature reader's own arms against a lying node.
+uniqueness rules of §9.4, keys records on `(chainId, blockNumber, tx,
+hash)`, and refuses creations and signature-less transactions in both forms;
+the sixteen fixtures added (54 to 69) witness those arms, and the
+seventy-nine that remain are the environment and unreachable classes below,
+grown by the signature reader's own arms against a lying node.
 
 **Seeds.** The corpora mix cases built by construction with seeded
-mutations, so an arm can be witnessed by luck under one seed and missed under
-another. Seeds 2, 3 and 4 were generated beside seed 1 and measured the same
-way. The first pass found four arms of `impl-py` that flickered between seeds
-(a junk byte after an array element, a text ending where a value should
-begin, an escape letter outside the eight, and the order of the two ids an
-`EQUIVOCATION` on a shared `prev` names). Patching each with a hand-written
-case would have been a wall: the next seed finds the next arm. The two
-classes were closed instead (next section), after which the set of
+mutations, so an arm can be witnessed by luck under one seed and missed
+under another. Seeds 2, 3 and 4 were generated beside seed 1 and measured
+the same way. The first pass found four arms of `impl-py` that flickered
+between seeds (a junk byte after an array element, a text ending where a
+value should begin, an escape letter outside the eight, and the order of the
+two ids an `EQUIVOCATION` on a shared `prev` names). Patching each with a
+hand-written case would have been a wall: the next seed finds the next arm.
+The two classes were closed instead (next section), after which the set of
 unwitnessed `impl-py` arms is identical under seeds 1 to 4 and no `kit-py`
 arm is witnessed under one seed and missed under another. Re-measured after
 the recast's third round (7647 cases, 653 arms): seeds 1 to 4 each leave the
 same thirty-five arms, byte-identical lists, and every seed's predictions
-agree with the criterion. The kit corpus was re-measured after the kit's second
-round under the frozen parent (992 cases, 1127 arms): the `kit-py` arms left
-unwitnessed are identical under seeds 1 to 4, and the `impl-py` arms the kit
-corpus happens to reach still vary by seed (140 to 143 in all), every one of
-them witnessed by the core corpus under every seed. The `impl-py`
-arms the kit corpus happens to reach still vary by seed, and every one of
-them is witnessed by the core corpus under every seed.
+agree with the criterion. The kit corpus was re-measured after the kit's
+second round under the frozen parent (992 cases, 1127 arms): the `kit-py`
+arms left unwitnessed are identical under seeds 1 to 4, and the `impl-py`
+arms the kit corpus happens to reach still vary by seed (140 to 143 in all),
+every one of them witnessed by the core corpus under every seed.
 
 ## Two boundaries closed by construction
 
@@ -154,11 +155,11 @@ in another order. About 120 audit cases and 47 kit cases, seed-free.
 - **§9.4 basis forms**, twenty fixtures with an empty `rpc` and the
   no-label fragment (27 to 46).
 - **§9.4 one record per (chainId, blockNumber, tx, hash)** through
-  `anchorMany` with one hash twice (47); **§9.5 an element named twice** yields one evidence
-  record (48); **a chains object with no registries** reads no log and asks
-  for none (49); **a transaction the chain does not carry** in `bareTx` and
-  among the elements (50, 51); **a pending transaction** in both places
-  (52, 53).
+  `anchorMany` with one hash twice (47); **§9.5 an element named twice**
+  yields one evidence record (48); **a chains object with no registries**
+  reads no log and asks for none (49); **a transaction the chain does not
+  carry** in `bareTx` and among the elements (50, 51); **a pending
+  transaction** in both places (52, 53).
 - **§9.1 the sender is the recovered signer**, hand-written and signed with
   test keys: a legacy signature naming no chain (54), a signature-less
   system transaction in both forms and as evidence (57), a type this scanner
@@ -182,45 +183,137 @@ implementation and no text changed.
 **Harness misuse.** Argument counts, an unreadable file, a private key out
 of form or range, an unknown command, a kit path that is not a directory, a
 `--now` without a value, a hops file that is not an array of hops. The
-harness contracts fix exit status 2 and no message for these, so a candidate's
-wording there is its own and the comparators cannot hold such a case. Nine
-arms in `zk1.py`, thirty in `zkk.py`, three in `scan_replay.py`.
+harness contracts fix exit status 2 and no message for these, so a
+candidate's wording there is its own and the comparators cannot hold such a
+case. Nine arms in `zk1.py`, thirty in `zkk.py`, three in `scan_replay.py`.
 
 **Arms the law makes unreachable.** `attestation_ok` with `prev` null (§6.6:
 an adoption is never at `seq` 0, and §6.5 rejects one, so no ledger entry
 reaches this test); the fork walk's `a.eid == b.eid` (§8.1 collapses
 byte-identical copies before the walk); `_emit`'s fall-through (a value
-outside the universe cannot be parsed in); `int_literal` of an empty run (the
-parser only calls it with a digit); the recovery test `r >= P` (`r < N < P`
-after the range test); the Jacobian point-at-infinity arms and the RFC 6979
-retry (a key in range with a digest never produces `k = 0` or `r = 0`); the
-depth reading's cache hit (ledger entries are distinct); in the scanner's
-recovery, `r` or `s` out of range, an `r` that is no curve abscissa, and a
-recovered point at infinity (a transaction a chain included carries a
-signature a node validated), and the Jacobian infinity arms again.
+outside the universe cannot be parsed in); `int_literal` of an empty run
+(the parser only calls it with a digit); the recovery test `r >= P` (`r < N
+< P` after the range test); the Jacobian point-at-infinity arms and the RFC
+6979 retry (a key in range with a digest never produces `k = 0` or `r = 0`);
+the depth reading's cache hit (ledger entries are distinct); in the
+scanner's recovery, `r` or `s` out of range, an `r` that is no curve
+abscissa, and a recovered point at infinity (a transaction a chain included
+carries a signature a node validated), and the Jacobian infinity arms again.
 
 **Environment, in `scan_replay.py`.** A node answering outside the JSON-RPC
 forms: a transaction, receipt, log or header that is not an object, a null
 `eth_getLogs`, a header without `timestamp`, a null `eth_getCode`, an access
 or authorization list entry that is not an object, a typed transaction whose
-parity is neither 0 nor 1, and a transaction object whose signed bytes do not
-hash to the hash it was asked for by (the node is answering about other
-bytes). The
-scanner raises a loud error and produces no fragment; §9.3 names the one
-case the law decides (state that cannot be consulted is `UNPROVEN`, fixture
-12), and the rest is the scanner's own conduct toward a broken node.
+parity is neither 0 nor 1, and a transaction object whose signed bytes do
+not hash to the hash it was asked for by (the node is answering about other
+bytes). The scanner raises a loud error and produces no fragment; §9.3 names
+the one case the law decides (state that cannot be consulted is `UNPROVEN`,
+fixture 12), and the rest is the scanner's own conduct toward a broken node.
 
-**Filter-implied, in `scan_replay.py`.** A log whose address is not declared,
-whose topic 0 is another event's, or whose block lies outside the range:
-`eth_getLogs` is asked with the address list, the topic 0 and the range, so a
-conforming node never returns such a log, and a transaction with status 0
-emits no log that any node returns. These arms guard against a lying node;
-the fixtures 05, 07, 08 and 20 witness the same sentences of §9.1 on the
-side a node can produce.
+**Filter-implied, in `scan_replay.py`.** A log whose address is not
+declared, whose topic 0 is another event's, or whose block lies outside the
+range: `eth_getLogs` is asked with the address list, the topic 0 and the
+range, so a conforming node never returns such a log, and a transaction with
+status 0 emits no log that any node returns. These arms guard against a
+lying node; the fixtures 05, 07, 08 and 20 witness the same sentences of
+§9.1 on the side a node can produce.
 
 **Tracing artefacts.** Module-level loops that ran before the tracer was
 installed, `__main__` guards, `__repr__`, and helpers no command reaches
 (`presig_of`, `jneg`).
+
+## `zikaron/2` and `zikaron.kit/2`: `bcov.py core2`, `bcov.py kit2`
+
+The second laws' candidates are measured the same way over `corpus2/` and
+`kit-corpus2/` at seed 1. `core2` traces `impl2-py/` and, since the
+candidate runs it, the frozen `impl-py/`; `kit2` traces `kit2-py/`,
+`impl2-py/` and `impl-py/`. The revision of 2026-10-27, round 6:
+
+| program | corpus | cases | branch arms | arms not both-sided |
+|---|---|---:|---:|---:|
+| `impl2-py` (zikaron/2 candidate, over `impl-py`) | `corpus2/` | 7903 | 892 | 59 |
+| `kit2-py` (zikaron.kit/2 candidate, over both) | `kit-corpus2/` | 685 | 1350 | 163 |
+
+Four classes join the ones above.
+
+**Unreachable by §12.6's empty inputs.** The `zikaron/2` core hands the
+frozen `zikaron/1` core an old segment whose unavailable set and adoption
+evidence set are empty and whose basis has empty `bareTx` and
+`adoptionChains`, so `zkaudit.py`'s arms for the bare form, the evidence
+records, the attestation test, the adoption proof (`_prefix_lineage`,
+`_contains_at_word`, the `cid in adoption_chain_ids` branch) and the
+unavailable set are never entered from this candidate; they are witnessed by
+`zikaron/1`'s own corpus, which the digest `0xbecf…32fc` freezes.
+
+**Decided first by the caller.** `zkentry.py`'s envelope tests at
+`zikaron/1` §4.3 steps 2 and 3, worded as `zikaron/2` §4.3 steps 1 to 3, and
+`zkaudit.py`'s input well-formedness: the `zikaron/2` core has already
+refused what would take them, and the old segment is a subset of an input
+§9.4 passed. In `kit2-py`, `load_view`'s call with no extra pile, which no
+command makes.
+
+**Reachable through the old segment.** `zkentry.py`'s body rows and
+`zikaron/1` §4.3 steps 5 to 11, and `zkaudit.py`'s walk findings: a
+`zikaron/1`-spec byte string that fails a later step, a `SEQ_GAP`, a
+`PREV_MISMATCH`, a `ROOT_MISMATCH`, an unknown type and an adoption inside
+an old segment. The walk findings, the unknown type and the adoption were
+taken under `core2` from round 1 (`continue_old_segment_*`,
+`continue_line_stops_before_*`,
+`continue_old_root_key_readmitted_opens_genesis`); round 2 added one
+old-segment byte string per `zikaron/1` §4.3 token of steps 5 to 13 and per
+body type (`continue_old_segment_v1_token_*`), and round 3 one per required
+body row on both sides and round 4 one per optional row present and out of
+form (`continue_old_segment_v1_row_*`), so that the nested report's
+`malformed` tokens, which lie on the surface §12.2 compares, and the pass
+side of each row are witnessed. Under `kit2` the old segments the kit corpus
+builds take fewer of them, and the kit law decides nothing by them.
+
+**`while True` has no false exit.** `zkcanon.py`'s three scanning loops
+leave by `break` or `return`; the tracer reports a false arm that no input
+can take.
+
+Under `kit2`, the arms of `zkk2.py`'s own files that remain are, no misuse
+arm among them since round 4, tracing artefacts (the `__main__` guard,
+`doc_id`, the alphabet table); the non-UTF-8 directory name of §9, which
+APFS refuses (errno 92); operating-system and encoding errors a corpus file
+cannot raise once the reader holds it (`zkk2kit.py` :61, :151, `zkk2read.py`
+:73); `load_view`'s call with no extra pile, which no command makes; a reach
+that meets an entry twice, which a tree of `prev` links never does; and a
+`continues` that is no object, a `continues.entry_id` that is no string or
+one naming no ledger entry, on a `seq`-0 ledger entry whose
+`continues.entry_id` is the report's, which `zikaron/2` §6.1 and §12.6 close
+first. The `impl2-py` arms missed under `kit2` are taken under `core2` (the
+kit law reads the `zikaron/2` audit through its report alone), except
+`zk2audit.py`'s equivocation self-meeting guard, untaken under both; the
+`impl-py` arms missed under `kit2` are taken under `core2` except those
+missed there too, which the `core2` classes hold. `zkaudit.py` :180 and :182
+are the `zikaron/1` basis rule for two chain objects of one `chainId` whose
+ranges touch, taken from round 4 by the two continued inputs whose basis has
+two such objects (`continue_basis_two_windows_*`). `zk2audit.py` :322, the
+equivocation scan's self-meeting guard, is the `zikaron/2` twin of
+`zkaudit.py` :433 and sits in the law-unreachable class with it. Under
+`core2`, `zkentry.py` :156 false (`check_sig` with no tokens, the
+attestation path), `zkaudit.py` :267 and :457 (duplicate records and
+duplicate byte strings, which the `zikaron/2` core collapses first) and
+`zkcanon.py` :30 (`keys`, an artefact) are the arms the classes above name
+by their kind. `zkk2read.py`'s old-segment arms (a stranger's record, an
+`UNPROVEN` and a `VOID` record of the continued segment, a counted record of
+excluded bytes, a reach stopping at a missing `prev`) are taken from round 1
+(`green_v1_grant_old_segment_stranger_record`,
+`green_v1_grant_unproven_old_record`,
+`c4_v1_grant_reached_only_by_old_unproven_record`,
+`c4_unproven_record_of_excluded_bytes_complete`,
+`c4_reach_stops_at_missing_prev`).
+
+**Reading, `core2` and `kit2`.** The classification above is of the measured
+list at seed 1 of each corpus; the arms a corpus could take and does not are
+the round's corpus work, and every such arm is named here until a case takes
+it. At seeds 2 to 6 of the round-6 corpora, measured at the round-6 fold,
+`core2`'s missed set is identical to seed 1's at every seed (59 arms over
+7900 to 7903 cases), and under `kit2` the `kit2-py` and `impl2-py` missed
+sets are identical at every seed while 163 to 165 arms are missed in all,
+the variation lying in `impl-py` arms (`zkaudit.py` :436, `zkcanon.py` :185,
+:211, :222, :228) each taken under `core2` at every seed.
 
 ## Reading
 

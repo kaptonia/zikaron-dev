@@ -254,22 +254,6 @@ fn each_writing_verb_lands_its_entry() {
     assert!(matches!(&r, Reply::Refused { network: false, .. }), "{r:?}");
 }
 
-/// An action that asks for the passcode is never done through the door: answered "on the desktop", nothing
-/// written, judged by the action layer's own table (`Action::pin_asked`).
-#[test]
-fn a_passcode_action_is_left_to_the_desktop() {
-    if super::alone_in(module_path!(), "a_passcode_action_is_left_to_the_desktop") {
-        return;
-    }
-    let (b, mut shell) = Bench::new("pin");
-    let before = head(&shell);
-    let r = served(&mut shell, send(&b.place(), b.ask("attest", &[]).to_bytes()));
-    assert_eq!(r, Some(Reply::OnDesktop));
-    assert_eq!(head(&shell), before, "nothing written");
-    let attest = Action::AttestFor { text: String::new(), pin: app::secret::Secret::default() };
-    assert!(attest.pin_asked().is_some() && attest.verb() == Some("attest"));
-}
-
 /// Unreadable requests are answered as such and the door stays open: an unsupported verb, a malformed frame,
 /// an oversize frame; a client that leaves or stays silent past the wait gets no answer and blocks nobody.
 #[test]
@@ -400,7 +384,7 @@ fn a_record_package_through_the_door_is_the_desktops_export() {
     }
     let (b, mut shell) = Bench::new("kit");
     let out = b.root.join("kit-out");
-    let pressed = match apply(&mut shell, Action::ExportKit { from: String::new(), to: String::new(), ids: String::new(), attach: String::new(), note: "n".into(), out: out.display().to_string(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into() }) {
+    let pressed = match apply(&mut shell, Action::ExportKit { from: String::new(), to: String::new(), ids: String::new(), attach: String::new(), note: "n".into(), out: out.display().to_string(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into(), companion: true }) {
         Applied::Trouble(f) => f.which().map(|k| k.as_str().to_string()).unwrap_or_default(),
         other => panic!("{other:?}"),
     };
@@ -470,6 +454,7 @@ fn the_door_table_is_the_contracts_and_each_flag_reaches_its_action() {
         let act = match app::door::turn_of(&shell, &q).unwrap_or_else(|f| panic!("{verb}: {f:?}")) {
             app::door::Turn::Act(a) => a,
             app::door::Turn::Send { count } => Action::SendBatch { count },
+            app::door::Turn::Await => Action::SendAsked { count: 0 },
         };
         assert_eq!(act.verb(), Some(verb), "{verb} becomes the action whose verb it is");
         let said = format!("{act:?}");
@@ -542,43 +527,4 @@ fn a_shell_let_go_of_closes_its_door() {
     assert!(next.door.is_some(), "the next shell opens its own");
     let r = served(&mut next, send(&b.place(), b.ask("annotate", &[("note", "after")]).to_bytes()));
     assert!(matches!(r, Some(Reply::Wrote { .. })), "{r:?}");
-}
-
-/// A co-signature is both halves or none, checked only in the adoption action (for the page and the door alike):
-/// one half alone is refused naming the missing half, with nothing written; neither adopts without one; both are
-/// verified, and a failing one is refused with nothing written. The door passes the halves on unchanged.
-#[test]
-fn a_cosignature_is_both_halves_or_none_judged_once() {
-    if super::alone_in(module_path!(), "a_cosignature_is_both_halves_or_none_judged_once") {
-        return;
-    }
-    let (b, mut shell) = Bench::new("cosign");
-    let rows = format!("31337 0x{} bare 0x{}", "11".repeat(32), "77".repeat(32));
-    let seq = |shell: &Shell| shell.home.as_ref().and_then(|h| app::ledgerx::head(h).ok().flatten()).map(|(n, _)| n);
-    let attestor = format!("0x{}", "66".repeat(20));
-    let attestation = format!("0x{}", "88".repeat(65));
-    for (who, sig, missing) in [(attestor.as_str(), "", "attestation"), ("", attestation.as_str(), "attestor")] {
-        let before = seq(&shell);
-        let got = apply(&mut shell, Action::AdoptAnchors { rows: rows.clone(), attestor: who.into(), attestation: sig.into() });
-        match got {
-            Applied::Trouble(f) => assert_eq!((f.which(), f.tail()), (Some(app::fault::Known::FieldMissing), missing), "half a co-signature"),
-            other => panic!("half a co-signature is refused, not {other:?}"),
-        }
-        assert_eq!(seq(&shell), before, "nothing written");
-        // The door passes the halves on as given; only the action checks them.
-        let q = b.ask("adopt", &[("anchors", &format!(r#"[{{"chainId":31337,"content":"0x{}","payloadKind":"bare","tx":"0x{}"}}]"#, "77".repeat(32), "11".repeat(32))), ("attestor", who), ("attestation", sig)]);
-        match app::door::turn_of(&shell, &q) {
-            Ok(app::door::Turn::Act(Action::AdoptAnchors { attestor, attestation, .. })) => assert_eq!((attestor.as_str(), attestation.as_str()), (who, sig), "as given"),
-            other => panic!("the door judges nothing of a co-signature: {:?}", other.err()),
-        }
-    }
-    let before = seq(&shell);
-    let both = apply(&mut shell, Action::AdoptAnchors { rows: rows.clone(), attestor: attestor.clone(), attestation: attestation.clone() });
-    assert!(matches!(&both, Applied::Trouble(f) if f.which() == Some(app::fault::Known::CosignRefused)), "both: checked, {both:?}");
-    assert_eq!(seq(&shell), before, "a co-signature that does not verify writes nothing");
-    let neither = apply(&mut shell, Action::AdoptAnchors { rows, attestor: String::new(), attestation: String::new() });
-    assert!(matches!(neither, Applied::Adopted { cosigned: false, .. }), "neither: adopted without one, {neither:?}");
-    assert_eq!(seq(&shell), before.map(|n| n + 1), "one entry more");
-    let door = super::code_only(&super::read_src_file("door.rs").expect("door.rs"));
-    assert!(!door.contains("attestation.trim()") && !door.contains("attestor.trim()"), "the door keeps no judge of its own");
 }

@@ -68,6 +68,7 @@ fn node(head: Reply, estimate: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
                     "eth_getBlockByNumber" => ok("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}"),
                     "eth_feeHistory" => ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}"),
                     "eth_estimateGas" => estimate,
+                    "eth_getLogs" => ok("[]"),
                     "eth_getTransactionCount" => ok("\"0x0\""),
                     _ => ok("null"),
                 };
@@ -93,7 +94,7 @@ fn anchor_with(head: Reply, estimate: Reply) -> (i32, String, bool) {
     let (url, asked) = node(head, estimate);
     let hash = format!("0x{}", "77".repeat(32));
     let o = Command::new(BIN)
-        .args(["anchor", "--endpoint", &format!("31337={url}"), "--key", KEY, "--form", "bare", "--hash", &hash, "--wait-secs", "0"])
+        .args(["anchor", "--endpoint", &format!("31337={url}"), "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &hash, "--wait-secs", "0"])
         .env(zikaron_os::HOME_VAR, own_home())
         .output()
         .expect("zikaron runs");

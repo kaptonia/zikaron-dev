@@ -126,10 +126,13 @@ pub enum Doc {
     /// Machine directory: the machine settings that are not read before unlocking (auto-lock, proxy, the
     /// command line's switches, the homes used, backup records; `places::machine_file_for`).
     MachineSealed,
+    /// Machine directory: the plain exports this machine wrote that its own index does not list (grant packages,
+    /// ledger mirrors; `kits/exports.json`), what a clean-up removes.
+    Exports,
 }
 
 impl Doc {
-    pub const ALL: [Doc; 20] = [
+    pub const ALL: [Doc; 21] = [
         Doc::Registry,
         Doc::KitLinks,
         Doc::Records,
@@ -150,6 +153,7 @@ impl Doc {
         Doc::HomeLabel,
         Doc::BackupIndex,
         Doc::MachineSealed,
+        Doc::Exports,
     ];
 
     /// The kind tag bound into the envelope head.
@@ -175,6 +179,7 @@ impl Doc {
             Doc::HomeLabel => "home-label",
             Doc::BackupIndex => "backup-index",
             Doc::MachineSealed => "machine-sealed",
+            Doc::Exports => "exports",
         }
     }
 
@@ -189,7 +194,7 @@ impl Doc {
 
     /// Whether this kind lives in the machine directory (owned by the machine); all other kinds live in a home.
     pub fn in_machine(self) -> bool {
-        matches!(self, Doc::Registry | Doc::KitLinks | Doc::Records | Doc::Checked | Doc::Machine | Doc::Plan | Doc::BackupIndex | Doc::MachineSealed)
+        matches!(self, Doc::Registry | Doc::KitLinks | Doc::Records | Doc::Checked | Doc::Machine | Doc::Plan | Doc::BackupIndex | Doc::MachineSealed | Doc::Exports)
     }
 
     /// Whether this kind's on-disk name is derived with the names key from its content (its place comes from
@@ -204,7 +209,7 @@ impl Doc {
     pub fn canonical_shape(self) -> Option<Code> {
         match self {
             Doc::Registry => Some(Code::IdentitiesShape),
-            Doc::KitLinks | Doc::Records | Doc::Checked | Doc::Settings | Doc::FirstWindow | Doc::LastAudit | Doc::Unfetched | Doc::Verdict | Doc::TermsRecord | Doc::HomeLabel | Doc::BackupIndex => Some(Code::SettingsShape),
+            Doc::KitLinks | Doc::Records | Doc::Checked | Doc::Settings | Doc::FirstWindow | Doc::LastAudit | Doc::Unfetched | Doc::Verdict | Doc::TermsRecord | Doc::HomeLabel | Doc::BackupIndex | Doc::Exports => Some(Code::SettingsShape),
             Doc::Queue => Some(Code::QueueShape),
             Doc::Held | Doc::Entry => Some(Code::ContentShape),
             Doc::Machine | Doc::MachineSealed => Some(Code::MachineShape),
@@ -686,7 +691,7 @@ pub fn logical_rel(doc: Doc, rel: &str, plain: &[u8]) -> Result<String, Trouble>
             // The kept file's kit id, read by the glue's one reading of a grant file; a file it does not read has no
             // place of its own.
             let kit = zikaron_glue::grantfile::open(plain).map_err(|_| shape())?.kit_id;
-            format!("{}/{}/{}.{}", GRANTS_HELD_DIR, KEPT_DIR, hex_id(&kit), zikaron_glue::container::EXT)
+            format!("{}/{}/{}.{}", GRANTS_HELD_DIR, KEPT_DIR, kit.trim_start_matches("0x").to_ascii_lowercase(), zikaron_glue::container::EXT)
         }
         Doc::TermsDoc => {
             let d = hex_id(&zikaron_kit::doc::doc_id(plain));

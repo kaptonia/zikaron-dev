@@ -161,16 +161,18 @@ pub(super) fn proxy_label(c: &str) -> String {
     }
 }
 
-pub(super) fn kind_key(k: zikaron::tokens::EntryType) -> Key {
+pub(super) fn kind_key(k: zikaron_glue::book::Kind) -> Key {
     match k {
-        zikaron::tokens::EntryType::Genesis => Key::WizGenesisTitle,
-        zikaron::tokens::EntryType::History => Key::KindHistory,
-        zikaron::tokens::EntryType::Grant => Key::KindGrant,
-        zikaron::tokens::EntryType::Revocation => Key::KindRevocation,
-        zikaron::tokens::EntryType::Adoption => Key::KindAdoption,
-        zikaron::tokens::EntryType::Succession => Key::KindSuccession,
-        zikaron::tokens::EntryType::Annotation => Key::KindAnnotation,
-        zikaron::tokens::EntryType::Other => Key::KindOther,
+        zikaron_glue::book::Kind::Genesis => Key::WizGenesisTitle,
+        zikaron_glue::book::Kind::History => Key::KindHistory,
+        zikaron_glue::book::Kind::Grant => Key::KindGrant,
+        zikaron_glue::book::Kind::Revocation => Key::KindRevocation,
+        zikaron_glue::book::Kind::Adoption => Key::KindAdoption,
+        zikaron_glue::book::Kind::Succession => Key::KindSuccession,
+        zikaron_glue::book::Kind::Migration => Key::KindMigration,
+        zikaron_glue::book::Kind::Annotation => Key::KindAnnotation,
+        zikaron_glue::book::Kind::Retraction => Key::V2KindRetraction,
+        zikaron_glue::book::Kind::Other => Key::KindOther,
     }
 }
 
@@ -858,14 +860,14 @@ pub(super) fn row_face(rows: &[crate::ledgerx::Row], reading: &crate::retractx::
         };
         return (t(Key::V2KindRetraction), said, false);
     }
-    let struck = r.kind == zikaron::tokens::EntryType::History && reading.is_deleted(&r.id);
-    (t(user_kind_key(r.kind)), summary_in(rows, r), struck)
+    let struck = r.kind == zikaron_glue::book::Kind::History && reading.is_deleted(&r.id);
+    (t(row_kind_key(r)), summary_in(rows, r), struck)
 }
 
 /// A row's summary in plain words, reading the table for names: a grant is "record name · MM-DD to MM-DD",
 /// a revocation "revoke grant #n", a handover "handed to a new key".
 pub(super) fn summary_in(rows: &[crate::ledgerx::Row], row: &crate::ledgerx::Row) -> String {
-    use zikaron::tokens::EntryType as E;
+    use zikaron_glue::book::Kind as E;
     let f = &row.facts;
     match row.kind {
         E::Grant => {
@@ -884,7 +886,7 @@ pub(super) fn summary_in(rows: &[crate::ledgerx::Row], row: &crate::ledgerx::Row
                 None => t(Key::PageRevoke).to_string(),
             }
         }
-        E::Succession => t(Key::SumHandedToNewKey).to_string(),
+        E::Succession => succession_summary(row),
         _ => human_summary(row),
     }
 }
@@ -941,21 +943,40 @@ pub(super) fn zone_label(z: crate::when::Zone) -> &'static str {
     }
 }
 
+/// A succession's summary: the key to itself closes the ledger for the new law (law §12.6); to another key it
+/// hands the ledger over.
+fn succession_summary(row: &crate::ledgerx::Row) -> String {
+    t(if closes(row) { Key::SumClosesOldLedger } else { Key::SumHandedToNewKey }).to_string()
+}
+
+/// Whether a row is the `zikaron/1` succession that closes the ledger for the new law (law §12.6): the key in
+/// office to itself. Named as a move to the new law, never as a key handed over.
+pub(super) fn closes(row: &crate::ledgerx::Row) -> bool {
+    row.law == zikaron_glue::book::Law::One && row.kind == zikaron_glue::book::Kind::Succession && row.facts.to.as_deref().is_some_and(|to| to.eq_ignore_ascii_case(&row.author))
+}
+
+/// A row's type in plain words on lists: the closing succession is "move to the new law"; every other row by its
+/// kind (`user_kind_key`).
+pub(super) fn row_kind_key(row: &crate::ledgerx::Row) -> Key {
+    if closes(row) {
+        Key::SumMovedToNewLaw
+    } else {
+        user_kind_key(row.kind)
+    }
+}
+
 /// A row's summary in plain words from the row alone (records by their name; the others by their note).
 pub(super) fn human_summary(row: &crate::ledgerx::Row) -> String {
-    use zikaron::tokens::EntryType as E;
+    use zikaron_glue::book::Kind as E;
     let f = &row.facts;
     let or_summary = |x: Option<String>| x.unwrap_or_else(|| row.summary.clone());
     match row.kind {
         E::History => f.note.clone().unwrap_or_else(|| t(Key::UnnamedRecord).to_string()),
         E::Grant => window_short(f.window),
         E::Revocation => t(Key::PageRevoke).to_string(),
-        E::Adoption => {
-            let n = fill1(Key::U3SumAnchors, &f.count.unwrap_or(0).to_string());
-            if f.cosigned { format!("{n} \u{b7} {}", t(Key::U3SumCosigned)) } else { n }
-        }
-        E::Succession => t(Key::SumHandedToNewKey).to_string(),
-        E::Annotation => or_summary(f.note.clone()),
+        E::Adoption => t(Key::KindAdoption).to_string(),
+        E::Succession => succession_summary(row),
+        E::Annotation | E::Retraction | E::Migration => or_summary(f.note.clone()),
         E::Genesis | E::Other => or_summary(f.note.clone()),
     }
 }
@@ -963,11 +984,11 @@ pub(super) fn human_summary(row: &crate::ledgerx::Row) -> String {
 /// Audit labels and check verdicts in plain words: passed, has gaps, failed. The raw word lives only in
 /// details.
 pub(super) fn verdict_key(token: &str) -> Option<Key> {
-    use zikaron::tokens::Label as L;
+    use zikaron::v2::tokens::Label as L;
     if let Some(l) = L::ALL.iter().find(|l| l.as_str() == token) {
         return Some(match l {
             L::Complete => Key::AuditPass,
-            L::Gaps | L::Unavailable | L::NoLabel => Key::U3CheckSomeMissing,
+            L::Gaps | L::Unproven => Key::U3CheckSomeMissing,
             L::BrokenChain => Key::U3CheckFail,
         });
     }

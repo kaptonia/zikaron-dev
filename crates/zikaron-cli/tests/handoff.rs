@@ -123,7 +123,7 @@ fn a_file_that_is_no_handoff_or_not_one_line_is_refused_by_name() {
         v.sort();
         v
     };
-    let genesis = pile("a").into_iter().find(|b| zikaron::entry::check(b).map(|e| e.seq == 0).unwrap_or(false)).expect("genesis");
+    let genesis = pile("a").into_iter().find(|b| zikaron_glue::book::check(b).map(|e| e.seq == 0).unwrap_or(false)).expect("genesis");
     let gid = zikaron::hexfmt::encode(&zikaron::entry::entry_id(&genesis));
     std::fs::write(w.0.join("y").join(format!("{}.entry", gid.trim_start_matches("0x"))), &genesis).expect("genesis copied");
     assert_eq!(run(&w.0, &h, &["annotate", "--ledger", "y", "--key", KEY, "--note", "other one"]).0, 0);
@@ -148,6 +148,62 @@ fn a_file_that_is_no_handoff_or_not_one_line_is_refused_by_name() {
     let (code, out, _) = run(&w.0, &h, &["hand-over", "--ledger", "z", "--out", "z.zkhand"]);
     assert_eq!((code, member(&out, "reason")), (1, "E_TIP_FORKED".into()), "{out}");
     assert!(!w.0.join("z.zkhand").exists());
+}
+
+/// A plain `zikaron/1` ledger folder written with [`KEY`]: a genesis and a history. Returns the genesis id.
+fn an_old_ledger(dir: &Path) -> String {
+    use zikaron_glue::book::Law;
+    let key = zikaron::hexfmt::scalar32(KEY).expect("a key");
+    let author = zikaron_cli::entry::address(&key).expect("an address");
+    std::fs::create_dir_all(dir).expect("a folder");
+    let o = |m: Vec<(&str, zikaron::json::Value)>| zikaron::json::Value::Obj(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+    let st = |x: &str| zikaron::json::Value::Str(x.to_string());
+    let h32 = |b: &str| format!("0x{}", b.repeat(32));
+    let g = zikaron_cli::entry::seal_under(Law::One, &author, "genesis", 0, None, o(vec![("statement_md", st("旧法的开端"))]), &key).expect("sealed");
+    let mode = o(vec![("mark", st("v1")), ("toolchain", st(&h32("0b")))]);
+    let h = zikaron_cli::entry::seal_under(Law::One, &author, "history", 1, Some(&g.entry.id_hex()), o(vec![("content", st(&h32("0a"))), ("mode", mode)]), &key).expect("sealed");
+    for e in [&g, &h] {
+        std::fs::write(dir.join(format!("{}.entry", e.entry.id_hex().trim_start_matches("0x"))), &e.bytes).expect("laid");
+    }
+    g.entry.id_hex()
+}
+
+/// A ledger handed between a plain folder and another place while it moves to `zikaron/2`: keyed by its earliest
+/// genesis (the `zikaron/1` one) before and after the move, so the place that handed the old ledger takes back the
+/// continued one, and writes it; the two segments joined by `continues` are one line, and a genesis that names no
+/// closing succession of the old segment is not. Guards: a person moving a plain ledger between the command line
+/// and another machine, whose continued ledger would be refused as "not one line" or as not its own coming back.
+#[test]
+fn a_continued_ledger_is_one_line_and_keeps_its_key_across_the_move() {
+    let w = scratch("moved");
+    let (ha, hb) = (w.0.join("home-a"), w.0.join("home-b"));
+    let root = an_old_ledger(&w.0.join("a"));
+    let (code, out, _) = run(&w.0, &ha, &["hand-over", "--ledger", "a", "--out", "h1.zkhand"]);
+    assert_eq!(code, 0, "an old ledger is one line: {out}");
+    assert_eq!(run(&w.0, &hb, &["take-over", "--ledger", "b", "--handoff", "h1.zkhand"]).0, 0);
+    let (code, out, _) = run(&w.0, &hb, &["migrate", "--ledger", "b", "--key", KEY]);
+    assert_eq!(code, 0, "{out}");
+    let genesis = member(&out, "continuing");
+    let (code, out, _) = run(&w.0, &hb, &["hand-over", "--ledger", "b", "--out", "h2.zkhand"]);
+    assert_eq!((code, member(&out, "entries")), (0, "4".into()), "two segments, one line: {out}");
+    // The place that handed the old ledger takes back the continued one: the same key, the handoff after its own.
+    let (code, out, _) = run(&w.0, &ha, &["take-over", "--ledger", "a", "--handoff", "h2.zkhand"]);
+    assert_eq!((code, member(&out, "count")), (0, "2".into()), "the closing succession and the genesis: {out}");
+    // Written: the pen a holds is the one kept under the old genesis, where the handoff left it.
+    let (code, out, _) = write(&w.0, &ha, "a", "after the move");
+    assert_eq!(code, 0, "the pen is back at a: {out}");
+    assert_eq!(member(&out, "seq"), "1", "after the continuing genesis {genesis}");
+    let _ = root;
+    // A genesis that continues the root but names no closing succession of the old segment: two lines.
+    let key = zikaron::hexfmt::scalar32(KEY).expect("a key");
+    let author = zikaron_cli::entry::address(&key).expect("an address");
+    std::fs::create_dir_all(w.0.join("c")).expect("c");
+    an_old_ledger(&w.0.join("c"));
+    let stray = format!("0x{}", "ee".repeat(32));
+    let g = zikaron_cli::entry::seal_under(zikaron_glue::book::Law::Two, &author, "genesis", 0, None, zikaron_glue::book::genesis_body("新法", Some((&author, &stray))), &key).expect("sealed");
+    std::fs::write(w.0.join("c").join(format!("{}.entry", g.entry.id_hex().trim_start_matches("0x"))), &g.bytes).expect("laid");
+    let (code, out, _) = run(&w.0, &ha, &["hand-over", "--ledger", "c", "--out", "c.zkhand"]);
+    assert_eq!((code, member(&out, "reason")), (1, "E_TIP_FORKED".into()), "{out}");
 }
 
 /// `kit-export` writes one file unless a folder is asked for; the readers take both; `kit-verify` answers each

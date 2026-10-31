@@ -53,6 +53,9 @@ pub struct Settings {
     pub chain_id: Option<u64>,
     pub registry: Option<Address>,
     pub from_block: u64,
+    /// The chains this home anchored on before the one above, oldest first: read with the rest of the basis
+    /// (`zikaron_seal::ground::EARLIER`). Written only when there are any.
+    pub earlier: Vec<zikaron_seal::ground::Earlier>,
     /// Self-audit period in seconds.
     pub audit_every: u64,
     /// The registered git repository.
@@ -109,6 +112,7 @@ impl Default for Settings {
             chain_id: None,
             registry: None,
             from_block: 0,
+            earlier: Vec::new(),
             audit_every: AUDIT_EVERY_DEFAULT,
             repo: None,
             book: Vec::new(),
@@ -129,8 +133,8 @@ impl Default for Settings {
 }
 
 /// The members this version reads and writes; any other is kept as it came (`Settings::extra`).
-const MEMBERS: [&str; 21] = [
-    "alarmed", "auditEvery", "autoAnchor", "book", "capBytes", "chainId", "endpoints", "fromBlock", "grantNotes",
+const MEMBERS: [&str; 22] = [
+    "alarmed", "auditEvery", "autoAnchor", "book", "capBytes", "chainId", "earlier", "endpoints", "fromBlock", "grantNotes",
     "hideLocalDeletions", "issuerNotes", "lang", "mirror", "network", "publish", "registry", "repo", "reviewEvery", "role",
     "upstreams", "zone",
 ];
@@ -200,6 +204,7 @@ impl Settings {
             chain_id: ground.chain_id,
             registry: ground.registry.map(Address),
             from_block: ground.from_block,
+            earlier: ground.earlier,
             audit_every: match field(&v, "auditEvery") {
                 Some(Value::Int(n)) => *n,
                 _ => AUDIT_EVERY_DEFAULT,
@@ -280,6 +285,9 @@ impl Settings {
         }
         if let Some(r) = self.registry {
             m.push(("registry".to_string(), Value::Str(r.hex())));
+        }
+        if !self.earlier.is_empty() {
+            m.push((zikaron_seal::ground::EARLIER.to_string(), Value::Arr(self.earlier.iter().map(|e| e.value()).collect())));
         }
         if let Some(n) = &self.network {
             m.push(("network".to_string(), Value::Str(n.clone())));
@@ -371,6 +379,18 @@ impl Settings {
         let bytes = json::canon_bytes(&Value::Obj(m));
         // Every disk write goes through `local::put` (sealed, written aside, then renamed).
         crate::local::put(&home.dir(Slot::Settings), FILE, crate::local::Doc::Settings, &bytes)
+    }
+
+    /// The basis fields and nodes as the command line reads them from the same settings (`zikaron_seal::ground`).
+    pub fn ground(&self) -> zikaron_seal::ground::Ground {
+        zikaron_seal::ground::Ground {
+            chain_id: self.chain_id,
+            registry: self.registry.map(|r| r.0),
+            from_block: self.from_block,
+            endpoints: self.endpoints.clone(),
+            earlier: self.earlier.clone(),
+            publish: self.publish.clone(),
+        }
     }
 
     /// Whether usage exceeds the cap, computed from the bytes on disk now. Returns (used, cap) when over.

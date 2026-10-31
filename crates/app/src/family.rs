@@ -34,10 +34,25 @@ pub fn index_of(role: Role) -> u32 {
 
 /// The role's derivation path (per-level indices, the first three hardened).
 pub fn path(role: Role) -> [u32; 5] {
-    [PURPOSE | HARDENED, COIN | HARDENED, PROJECT | HARDENED, GROUP, index_of(role)]
+    path_at(role, GROUP)
 }
+
+/// The role's derivation path at group `group`: a seat's key of that group under one set of recovery words. Group
+/// [`GROUP`] is the first key; a key rotated under the same words takes the group of its generation, so every
+/// generation of one seat is a key of its own and the words recover each one.
+pub fn path_at(role: Role, group: u32) -> [u32; 5] {
+    [PURPOSE | HARDENED, COIN | HARDENED, PROJECT | HARDENED, group, index_of(role)]
+}
+
+/// The most groups a recovery reading searches for a seat's key in office (groups 0 to this, inclusive).
+pub const GROUPS_SEARCHED: u32 = 64;
 
 /// The role's derivation path as text (`m/44'/60'/0'/0/0` form).
 pub fn path_text(role: Role) -> String {
-    format!("m/{PURPOSE}'/{COIN}'/{PROJECT}'/{GROUP}/{}", index_of(role))
+    path_text_at(role, GROUP)
+}
+
+/// [`path_at`] as text (`m/44'/60'/0'/g/i` form).
+pub fn path_text_at(role: Role, group: u32) -> String {
+    format!("m/{PURPOSE}'/{COIN}'/{PROJECT}'/{group}/{}", index_of(role))
 }

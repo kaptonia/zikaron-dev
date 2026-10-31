@@ -416,17 +416,28 @@ fn collect() -> Result<Package, Fault> {
     let reg = crate::register::read()?.unwrap_or_default();
     let mut keys = Vec::new();
     for row in &reg.rows {
+        let mut have: Vec<String> = Vec::new();
         match row.kind() {
             crate::identity::Kind::Words => {
                 let acct = crate::places::seed_slot(&row.id);
                 let b = crate::keybox::get(&acct)?.ok_or_else(|| Fault::known(Known::KeychainMissing, acct.clone()))?;
+                // What a restore derives again from the words: the seed and both seats' first keys.
+                have.push(acct.clone());
+                if let Ok(e) = <[u8; crate::family::ENTROPY_BYTES]>::try_from(b.as_slice()) {
+                    have.extend(crate::key::seat_slots(&e).unwrap_or_default().into_iter().map(|(a, _)| a));
+                }
                 keys.push(KeyOf { id: row.id.clone(), kind: "words".into(), account: acct, bytes: b });
             }
-            crate::identity::Kind::Existing => {
-                for acct in row.accounts() {
-                    let b = crate::keybox::get(&acct)?.ok_or_else(|| Fault::known(Known::KeychainMissing, acct.clone()))?;
-                    keys.push(KeyOf { id: row.id.clone(), kind: "key".into(), account: acct, bytes: b });
-                }
+            crate::identity::Kind::Existing => {}
+        }
+        // Every other key of the identity travels as a key: the one in office (needed), and the keys before it or made
+        // ready next (taken when the vault still holds them).
+        let needed = row.needed_accounts();
+        for acct in row.accounts().into_iter().filter(|a| !have.contains(a)) {
+            match crate::keybox::get(&acct)? {
+                Some(b) => keys.push(KeyOf { id: row.id.clone(), kind: "key".into(), account: acct, bytes: b }),
+                None if needed.contains(&acct) => return Err(Fault::known(Known::KeychainMissing, acct.clone())),
+                None => {}
             }
         }
     }
@@ -437,7 +448,7 @@ fn collect() -> Result<Package, Fault> {
     // on-disk name (which depends on this vault's names key). The record of checked chain facts (`checkedx`)
     // stays here: an export carries no chain readings, and a restored machine asks again.
     // The machine settings travel whole in their own field (`machine`), the sealed part with the plain.
-    for f in crate::local::all_files()?.into_iter().filter(|f| !matches!(f.doc, Doc::Registry | Doc::Checked | Doc::BackupIndex | Doc::MachineSealed) && !matches!(f.whose, Whose::Left { .. })) {
+    for f in crate::local::all_files()?.into_iter().filter(|f| !matches!(f.doc, Doc::Registry | Doc::Checked | Doc::BackupIndex | Doc::MachineSealed | Doc::Exports) && !matches!(f.whose, Whose::Left { .. })) {
         let raw = read_file(&f.at)?;
         let bytes = crate::local::open_with(&key, &crate::local::expect_found(&f)?, &raw, &f.rel)?;
         let rel = crate::local::logical_rel(f.doc, &f.rel, &bytes)?;
@@ -463,7 +474,7 @@ fn summary_of(p: &Package, created: u64) -> Summary {
         match f.doc {
             Doc::Entry => {
                 out.entries += 1;
-                if zikaron::entry::check(&f.bytes).map(|e| e.kind == zikaron::tokens::EntryType::History).unwrap_or(false) {
+                if zikaron_glue::book::check(&f.bytes).map(|e| e.kind == zikaron_glue::book::Kind::History).unwrap_or(false) {
                     out.records += 1;
                 }
             }
@@ -472,6 +483,22 @@ fn summary_of(p: &Package, created: u64) -> Summary {
         }
     }
     out
+}
+
+/// What a whole-machine backup would carry of ledgers now: the ledger entries of every seat's home, as the backup
+/// collects them (every local file of kind entry), and how many of them are records. Each entry is opened to read its
+/// kind, so this runs in the background (the home's measure).
+pub fn content_now() -> Result<(usize, usize), Fault> {
+    let (mut entries, mut records) = (0usize, 0usize);
+    for f in crate::local::all_files()?.into_iter().filter(|f| f.doc == Doc::Entry) {
+        entries += 1;
+        if let Some(b) = crate::local::read(&f.at, Doc::Entry)? {
+            if zikaron_glue::book::check(&b).is_ok_and(|e| e.kind == zikaron_glue::book::Kind::History) {
+                records += 1;
+            }
+        }
+    }
+    Ok((entries, records))
 }
 
 /// How many ledger entries and held grants this machine has now. Counts file names only; nothing is opened.

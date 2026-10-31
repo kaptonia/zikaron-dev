@@ -2,8 +2,8 @@
 //! six checks as three-state lights plus an overall verdict. A multi-hop chain gets one row of lights per hop
 //! and one verdict for the chain. PARTIAL is its own state, and the basis is shown with the verdict.
 //!
-//! Judging lives only in the kit crate (kit law §10): `zikaron_kit::check::grant_check` for the six checks
-//! and `zikaron_kit::check::chain_check` for chains, the same code as the CLI's `check-grant` /
+//! Judging lives only in the kit cores, asked through the one reading (`zikaron_glue::book::grant_check` for the
+//! six checks and `zikaron_glue::book::chain_check` for chains), the same code as the CLI's `check-grant` /
 //! `chain-check` and the vault re-check. The same bytes, audit input and `now` give byte-identical result
 //! objects on the page and in the CLI. This module only lays out the kit's result object and never folds
 //! PARTIAL into green or red.
@@ -49,8 +49,8 @@ pub fn hops_of(typed: &str) -> Result<Hops, Fault> {
     let (form, hops, file) = (taken.form, taken.hops, taken.file);
     if form == Form::EntryFile {
         let bytes = &hops[0];
-        let e = zikaron::entry::check(bytes).map_err(Fault::entry_refused)?;
-        if e.kind != zikaron::tokens::EntryType::Grant {
+        let e = zikaron_glue::book::check(bytes).map_err(Fault::entry_refused)?;
+        if e.kind != zikaron_glue::book::Kind::Grant {
             return Err(Fault::known(Known::NotAGrant, e.kind.as_str().to_string()));
         }
     }
@@ -142,7 +142,7 @@ fn failed_of(checked: &Value) -> Vec<String> {
 }
 
 fn hop_read(bytes: &[u8], checked: &Value, input: InputFrom) -> HopRead {
-    let e = zikaron::entry::check(bytes).ok();
+    let e = zikaron_glue::book::check(bytes).ok();
     let body = |k: &str| e.as_ref().and_then(|e| text(&e.body, k)).unwrap_or_default();
     HopRead {
         id: e.as_ref().map(|e| e.id_hex()).unwrap_or_default(),
@@ -180,16 +180,12 @@ pub fn judge(hops: &[Vec<u8>], inputs: &[Option<Value>], froms: &[InputFrom], no
     crate::trace::mark(crate::feature::Feature::P1);
     let from_of = |i: usize| froms.get(i).cloned().unwrap_or(InputFrom::NoLedger);
     if hops.len() == 1 {
-        let checked = zikaron_kit::check::grant_check(&hops[0], inputs.first().and_then(|x| x.as_ref()), now);
-        let read = hop_read(&hops[0], &checked.value, from_of(0));
-        return Judged { verdict: read.verdict.clone(), hops: vec![read], chain: None, value: checked.value };
+        let value = zikaron_glue::book::grant_check(&hops[0], inputs.first().and_then(|x| x.as_ref()), now);
+        let read = hop_read(&hops[0], &value, from_of(0));
+        return Judged { verdict: read.verdict.clone(), hops: vec![read], chain: None, value };
     }
-    let k2: Vec<zikaron_kit::check::Hop> = hops
-        .iter()
-        .enumerate()
-        .map(|(i, g)| zikaron_kit::check::Hop { grant: g, input: inputs.get(i).cloned().flatten() })
-        .collect();
-    let value = zikaron_kit::check::chain_check(&k2, now);
+    let k2: Vec<(Vec<u8>, Option<Value>)> = hops.iter().enumerate().map(|(i, g)| (g.clone(), inputs.get(i).cloned().flatten())).collect();
+    let value = zikaron_glue::book::chain_check(&k2, now);
     let per: Vec<Value> = match member(&value, Key::Hops.as_str()) {
         Some(Value::Arr(a)) => a.clone(),
         _ => Vec::new(),
@@ -567,14 +563,30 @@ pub fn run(
     // Basis senders: the union of every hop's ledger lineage and each hop's author, sorted and deduplicated.
     // Refusal evidence keeps two forms: configuration and validation refusals use `said`, chain queries and
     // scans use `evidence`.
+    // A hop whose issuer's ledger copy is behind the succession book (`readerx::behind_book`) is judged without it.
+    let mut behind: Vec<bool> = vec![false; hops.hops.len()];
     let basis: Result<(Basis, Value, Vec<crate::widex::Missed>), (Fault, bool)> = (|| {
         let mut senders: Vec<String> = Vec::new();
         for p in piles.iter().flatten() {
             senders.extend(crate::auditx::senders_of(p));
         }
         for h in &hops.hops {
-            if let Ok(e) = zikaron::entry::check(h) {
+            if let Ok(e) = zikaron_glue::book::check(h) {
                 senders.push(e.author.clone());
+            }
+        }
+        // Each hop's issuer root (its ledger's, else the grant's `ledger`, else its author) as the succession book
+        // reads it: a key in office the bytes do not name joins the senders (`readerx::senders_with_book`).
+        let main_g = ground.as_ref().ok().filter(|_| !eps.is_empty()).map(|g| (&eps[..], g));
+        let offer = crate::readerx::book_offer(main_g, &shelf.reads);
+        for (i, (h, pile)) in hops.hops.iter().zip(piles.iter()).enumerate() {
+            let root = pile.as_ref().and_then(|p| crate::auditx::root_of(p).ok()).or_else(|| {
+                zikaron_glue::book::check(h).ok().map(|e| e.body.member("ledger").and_then(|v| v.as_str()).map(str::to_string).unwrap_or(e.author))
+            });
+            if let Some(r) = root {
+                let key = crate::readerx::book_key(&r, &offer);
+                behind[i] = pile.as_ref().is_some_and(|p| crate::readerx::behind_book(p, key.as_deref()));
+                senders = crate::readerx::with_key(senders, key.as_deref());
             }
         }
         senders.sort();
@@ -662,6 +674,11 @@ pub fn run(
     // Input, per hop.
     let mut inputs: Vec<Option<Value>> = Vec::new();
     for (i, pile) in piles.iter().enumerate() {
+        if behind.get(i).copied().unwrap_or(false) {
+            froms[i] = InputFrom::Refused(crate::lang::t(crate::lang::Key::LedgerBehindBook).to_string());
+            inputs.push(None);
+            continue;
+        }
         match pile {
             Some(items) => match crate::auditx::input_of(items, &fragment) {
                 Ok(v) => {

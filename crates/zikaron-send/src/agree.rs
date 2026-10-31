@@ -86,17 +86,14 @@ impl Rounds {
     }
 }
 
-/// The endpoints that answered a chain with no records (no anchor, no evidence) while another endpoint answered
+/// The endpoints that answered a chain with no records (no anchor) while another endpoint answered
 /// the same chain with some: each by its URL, once, in run order.
 fn answered_empty(runs: &[(String, Value)], places: &[Vec<(u64, String)>]) -> Vec<String> {
     let count = |v: &Value, chain: u64| -> usize {
-        ["anchors", "evidence"]
-            .iter()
-            .filter_map(|k| match v.member(k) {
-                Some(Value::Arr(a)) => Some(a.iter().filter(|x| matches!(x.member("chainId"), Some(Value::Int(c)) if *c == chain)).count()),
-                _ => None,
-            })
-            .sum()
+        match v.member("anchors") {
+            Some(Value::Arr(a)) => a.iter().filter(|x| matches!(x.member("chainId"), Some(Value::Int(c)) if *c == chain)).count(),
+            _ => 0,
+        }
     };
     let mut out: Vec<String> = Vec::new();
     for (i, (_, v)) in runs.iter().enumerate() {
@@ -192,7 +189,7 @@ fn rounds_over(eps: &[Endpoint], basis_bytes: &[u8], known: &scan::Known) -> Res
                 .map(|(c, h)| (*c, &mut **h as &mut dyn rpc::Endpoint))
                 .collect();
             // Every round reads the same record: one round's new facts never spare another round a question.
-            let got = scan::run_knowing(basis_bytes, &[], &mut handed, known);
+            let got = scan::run_knowing(basis_bytes, &mut handed, known);
             (said, used, Some(got))
         },
         || (Vec::new(), Vec::new(), Some(Err(scan::Refusal::Unanswered { chain: lost_chain, asked: scan::Asked::Short }))),

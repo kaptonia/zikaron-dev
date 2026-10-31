@@ -55,7 +55,11 @@ fn every_writer_asks_the_pen_list_before_an_entry() {
     let code = |krate: &str, file: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(krate).join("src").join(file)).expect("source");
     let shell = code("app", "shell.rs");
     let at = shell.find("pub fn may_write_entries(").expect("the gate");
-    assert!(shell[at..].split("\n    }\n").next().unwrap_or("").contains("zikaron_seal::pens::may_write("), "the desktop's gate");
+    // The desktop's gate asks the home's write gates read from disk, the pen list among them (`zikaron_send::shut::check`).
+    assert!(shell[at..].split("\n    }\n").next().unwrap_or("").contains("sendx::write_gates("), "the desktop's gate");
+    assert!(code("app", "sendx.rs").contains("zikaron_send::shut::check("), "the home's write gates");
+    let shut = code("zikaron-send", "shut.rs");
+    assert!(shut.contains("zikaron_seal::pens::may_write("), "the write gates ask the pen list");
     let firstrun = code("app", "firstrun.rs");
     let at = firstrun.find("pub fn adopt(").expect("adopt");
     let body = firstrun[at..].split("\n}\n").next().unwrap_or("");

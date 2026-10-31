@@ -28,6 +28,9 @@ struct Scene {
     /// The account's nonce: `latest` from blocks, `pending` including the mempool.
     latest: u64,
     pending: u64,
+    /// The chain it says it serves (`eth_chainId`); `None` answers `null`. Serving another chain than the signature
+    /// names, it refuses the broadcast as a node does (`invalid chain id for signer`).
+    serves: Option<u64>,
 }
 
 struct Node {
@@ -87,10 +90,12 @@ fn node() -> Node {
                 a.lock().unwrap().push(method.clone());
                 let scene = sc.lock().unwrap().clone();
                 let result: Result<String, String> = match method.as_str() {
+                    "eth_chainId" => Ok(scene.serves.map(|c| format!("\"0x{c:x}\"")).unwrap_or_else(|| "null".into())),
                     "eth_blockNumber" => Ok("\"0x40\"".into()),
                     "eth_getBlockByNumber" => Ok("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}".into()),
                     "eth_feeHistory" => Ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".into()),
                     "eth_estimateGas" => Ok("\"0x7530\"".into()),
+                    "eth_getLogs" => Ok("[]".into()),
                     "eth_getTransactionCount" => {
                         let n = if params.get(1).and_then(|x| x.as_str()) == Some("latest") { scene.latest } else { scene.pending };
                         Ok(format!("\"0x{n:x}\""))
@@ -99,7 +104,9 @@ fn node() -> Node {
                         let bytes = params.first().and_then(|x| x.as_str()).and_then(zikaron::hexfmt::decode).unwrap_or_default();
                         let h = zikaron::cryptox::keccak256(&bytes);
                         r.lock().unwrap().push(bytes);
-                        if scene.refuse {
+                        if scene.serves.is_some_and(|c| c != 31337) {
+                            Err("{\"code\":-32000,\"message\":\"invalid chain id for signer\"}".into())
+                        } else if scene.refuse {
                             Err("{\"code\":-32000,\"message\":\"insufficient funds for gas * price + value\"}".into())
                         } else {
                             Ok(format!("\"{}\"", zikaron::hexfmt::encode(&h)))
@@ -153,7 +160,7 @@ fn anchor(home: &Path, n: &Node) -> Ran {
 /// `anchor` with the home variable set (or unset) by `set`.
 fn anchor_where(n: &Node, set: impl FnOnce(&mut Command)) -> Ran {
     let mut c = Command::new(BIN);
-    c.args(["anchor", "--endpoint", &format!("31337={}", n.url), "--key", KEY, "--form", "bare", "--hash", &zikaron::hexfmt::encode(&HASH), "--wait-secs", "0"]);
+    c.args(["anchor", "--endpoint", &format!("31337={}", n.url), "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &zikaron::hexfmt::encode(&HASH), "--wait-secs", "0"]);
     set(&mut c);
     let o = c.output().expect("zikaron runs");
     Ran { code: o.status.code().unwrap_or(-1), out: zikaron::json::parse(&o.stdout).unwrap_or(zikaron::json::Value::Null), err: String::from_utf8_lossy(&o.stderr).to_string() }
@@ -164,7 +171,21 @@ fn record(home: &Path) -> PathBuf {
     let key = zikaron::hexfmt::scalar32(KEY).expect("a key");
     let from = zikaron::cryptox::address_of_privkey(&key).expect("an address");
     let (machine, _) = zikaron_os::machine::of(home).expect("the machine folder");
-    zikaron_cli::sent::place(&machine, 31337, &from, &from, &HASH)
+    // The registry form: the transaction goes to the registry, its calldata built by the anchor's own builder.
+    let registry = zikaron::hexfmt::decode("0x5fbdb2315678afecb367f032d93f642f64180aa3").and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok()).expect("a registry");
+    let (to, data) = zikaron_anchor::send::target(zikaron_anchor::send::Form::Registry, Some(registry), &[HASH], None, from).expect("the calldata");
+    zikaron_cli::sent::place(&machine, 31337, &from, &to, &data)
+}
+
+/// The record's sealing key: derived from the sending key and the record's folder, as the command derives it.
+fn seal_of(at: &Path) -> zikaron_cli::sent::Seal {
+    zikaron_cli::sent::Seal::of(&zikaron::hexfmt::scalar32(KEY).expect("a key"), at)
+}
+
+/// The record of the test's anchoring, read with its key.
+fn read_record(home: &Path) -> Result<Vec<(u64, [u8; 32])>, String> {
+    let at = record(home);
+    zikaron_cli::sent::read(&at, &seal_of(&at))
 }
 
 fn hex(raw: &[u8]) -> String {
@@ -181,7 +202,7 @@ fn a_rerun_asks_about_what_was_sent_before_signing_anything_new() {
     assert_eq!((r.code, r.text("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.err);
     let first = hex(&n.raws.lock().unwrap()[0]);
     assert_eq!(r.text("tx"), first, "the broadcast's trouble carries the hash");
-    assert_eq!(zikaron_cli::sent::read(&record(&h)).expect("the record").len(), 1, "landed");
+    assert_eq!(read_record(&h).expect("the record").len(), 1, "landed");
     // Known to the node, no receipt: in flight, with that hash; nothing new signed or sent.
     n.set(Scene { holds: true, ..Scene::default() });
     let r = anchor(&h, &n);
@@ -203,7 +224,7 @@ fn a_rerun_asks_about_what_was_sent_before_signing_anything_new() {
     let r = anchor(&h, &n);
     assert_eq!((r.code, r.text("reason"), r.text("tx")), (1, "E_TX_VOID".to_string(), first.clone()), "void: {}", r.err);
     assert_eq!(n.broadcasts(), 1, "void: nothing sent now");
-    assert_eq!(zikaron_cli::sent::read(&record(&h)).expect("the record"), vec![], "the void one no longer waited on");
+    assert_eq!(read_record(&h).expect("the record"), vec![], "the void one no longer waited on");
     // Rerun after the void: sent afresh at the current nonce, answered with the new hash.
     n.set(Scene { latest: 1, pending: 1, ..Scene::default() });
     let r = anchor(&h, &n);
@@ -213,7 +234,7 @@ fn a_rerun_asks_about_what_was_sent_before_signing_anything_new() {
     assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_TX_NOT_YET".to_string(), second.clone()));
     let mut tx2 = [0u8; 32];
     tx2.copy_from_slice(&zikaron::hexfmt::decode(&second).unwrap());
-    assert_eq!(zikaron_cli::sent::read(&record(&h)).expect("the record"), vec![(1, tx2)], "the new one at the nonce now");
+    assert_eq!(read_record(&h).expect("the record"), vec![(1, tx2)], "the new one at the nonce now");
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -230,7 +251,7 @@ fn a_void_then_a_send_refused_again_answers_with_the_new_hash() {
     let r = anchor(&h, &n);
     let second = hex(&n.raws.lock().unwrap()[1]);
     assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), second), "{}", r.err);
-    assert_eq!(zikaron_cli::sent::read(&record(&h)).expect("the record").len(), 1);
+    assert_eq!(read_record(&h).expect("the record").len(), 1);
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -244,7 +265,7 @@ fn of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer() {
     let _ = anchor(&h, &n);
     n.set(Scene { latest: 0, pending: 0, ..Scene::default() });
     let _ = anchor(&h, &n);
-    assert_eq!(zikaron_cli::sent::read(&record(&h)).expect("the record").len(), 2);
+    assert_eq!(read_record(&h).expect("the record").len(), 2);
     n.set(Scene { receipt: Some("{\"blockNumber\":\"0x7\",\"status\":\"0x1\"}".into()), latest: 1, pending: 1, ..Scene::default() });
     let r = anchor(&h, &n);
     let first = hex(&n.raws.lock().unwrap()[0]);
@@ -264,7 +285,7 @@ fn held_by_no_node_with_its_nonce_unused_it_is_signed_again_at_that_nonce() {
     n.set(Scene { latest: 0, pending: 5, ..Scene::default() });
     let r = anchor(&h, &n);
     assert_eq!(n.broadcasts(), 2, "{}", r.err);
-    let got = zikaron_cli::sent::read(&record(&h)).expect("the record");
+    let got = read_record(&h).expect("the record");
     assert_eq!(got.iter().map(|(nonce, _)| *nonce).collect::<Vec<_>>(), vec![0, 0], "both at nonce zero");
     let _ = std::fs::remove_dir_all(&h);
 }
@@ -323,9 +344,32 @@ fn a_machine_folder_that_does_not_read_signs_nothing() {
 fn a_record_keeps_any_nonce() {
     let h = home("nonces");
     let at = h.join("record");
-    zikaron_cli::sent::land(&at, 0, &[1u8; 32]).expect("landed");
-    zikaron_cli::sent::land(&at, u64::MAX, &[2u8; 32]).expect("landed");
-    assert_eq!(zikaron_cli::sent::read(&at).expect("read"), vec![(0, [1u8; 32]), (u64::MAX, [2u8; 32])]);
+    zikaron_cli::sent::land(&at, &seal_of(&at), 0, &[1u8; 32]).expect("landed");
+    zikaron_cli::sent::land(&at, &seal_of(&at), u64::MAX, &[2u8; 32]).expect("landed");
+    assert_eq!(zikaron_cli::sent::read(&at, &seal_of(&at)).expect("read"), vec![(0, [1u8; 32]), (u64::MAX, [2u8; 32])]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// What the record keeps is sealed: no file holds its transaction's hash in the clear, another sending key reads
+/// none of it, and a record 0.1.x left in the clear still reads. Victim: whoever's machine folder is read by
+/// someone else, who would look the hash up on chain and find the sending address.
+#[test]
+fn the_record_is_sealed_to_the_sending_key() {
+    let h = home("sealed");
+    let at = h.join("record");
+    let tx = [0xabu8; 32];
+    zikaron_cli::sent::land(&at, &seal_of(&at), 7, &tx).expect("landed");
+    let hex_tx = zikaron::hexfmt::encode(&tx);
+    for e in std::fs::read_dir(&at).expect("the folder") {
+        let bytes = std::fs::read(e.expect("an item").path()).expect("reads");
+        assert!(!bytes.windows(hex_tx.len() - 2).any(|w| w == hex_tx[2..].as_bytes()), "no hash in the clear");
+    }
+    let other = zikaron_cli::sent::Seal::of(&[0x11u8; 32], &at);
+    assert!(zikaron_cli::sent::read(&at, &other).is_err(), "another key reads nothing");
+    let plain = h.join("plain");
+    std::fs::create_dir_all(&plain).expect("a folder");
+    std::fs::write(plain.join("0"), format!("{{\"nonce\":\"0x3\",\"tx\":\"{hex_tx}\"}}")).expect("written");
+    assert_eq!(zikaron_cli::sent::read(&plain, &seal_of(&plain)).expect("read"), vec![(3, tx)], "a 0.1.x record still reads");
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -342,7 +386,7 @@ fn a_reverted_inclusion_is_said_once_and_the_next_run_sends_afresh() {
     let r = anchor(&h, &n);
     assert_eq!((r.code, r.text("reason"), r.text("tx")), (1, "E_TX_STATUS".to_string(), first), "{}", r.err);
     assert_eq!(n.broadcasts(), 1, "nothing sent on the run that found it");
-    assert!(zikaron_cli::sent::read(&record(&h)).expect("the record").is_empty(), "marked void");
+    assert!(read_record(&h).expect("the record").is_empty(), "marked void");
     n.set(Scene { latest: 1, pending: 1, ..Scene::default() });
     let r = anchor(&h, &n);
     assert_eq!(n.broadcasts(), 2, "sent afresh: {}", r.err);
@@ -361,7 +405,7 @@ fn a_hidden_file_beside_the_record_is_not_a_record() {
     n.set(Scene { refuse: true, ..Scene::default() });
     let r = anchor(&h, &n);
     assert_eq!(n.broadcasts(), 1, "signed and sent: {}", r.err);
-    assert_eq!(zikaron_cli::sent::read(&at).expect("the record reads").len(), 1);
+    assert_eq!(zikaron_cli::sent::read(&at, &seal_of(&at)).expect("the record reads").len(), 1);
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -375,7 +419,7 @@ fn a_home_handed_through_the_systems_variable_keeps_its_record_apart() {
     n.set(Scene { refuse: true, ..Scene::default() });
     let r = anchor(&fresh, &n);
     assert_eq!(n.broadcasts(), 1, "signed and sent: {}", r.err);
-    assert_eq!(zikaron_cli::sent::read(&record(&fresh)).expect("the record reads").len(), 1, "recorded under the home it was handed");
+    assert_eq!(read_record(&fresh).expect("the record reads").len(), 1, "recorded under the home it was handed");
     let other = home("apart-other");
     assert!(!record(&other).exists(), "nothing under another home");
     let r = anchor(&other, &n);
@@ -421,4 +465,27 @@ fn no_home_sends_nothing() {
         assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), String::new()), "{form}: {}", r.err);
     }
     assert_eq!(n.broadcasts(), 0, "nothing broadcast");
+}
+
+/// A node of another chain than `--endpoint` names (p16 of the campaign: the second chain's node given for the first):
+/// refused by name before anything is signed (`E_UNREACHABLE`, `token` `E_CHAIN_ID` as `scan` names it, `detail` the
+/// chain given and the chain served), exit 4, nothing broadcast, no estimate or nonce asked, no record kept. The same
+/// node saying the given chain, or saying nothing readable, is sent to as before. Guards: whoever gives the wrong
+/// endpoint (told "unreachable" with a transaction hash that can never land, and asked about it on every rerun).
+#[test]
+fn a_node_of_another_chain_is_refused_before_anything_is_signed() {
+    let h = home("other-chain");
+    let n = node();
+    n.set(Scene { serves: Some(31338), ..Scene::default() });
+    let r = anchor(&h, &n);
+    assert_eq!((r.code, r.text("reason"), r.text("token")), (4, "E_UNREACHABLE".to_string(), "E_CHAIN_ID".to_string()), "{}", r.err);
+    assert_eq!(r.text("detail"), "chain 31337 eth_chainId \"0x7a6a\"", "the chain given and the chain served");
+    assert_eq!(r.text("tx"), "", "nothing signed: no hash");
+    assert_eq!((n.broadcasts(), n.asked("eth_estimateGas"), n.asked("eth_getTransactionCount"), n.asked("eth_getLogs")), (0, 0, 0, 0), "nothing asked past the chain");
+    assert!(!record(&h).exists(), "no record kept");
+    // The given chain: sent as before.
+    n.set(Scene { serves: Some(31337), ..Scene::default() });
+    let r = anchor(&h, &n);
+    assert_eq!((r.code, r.text("reason"), n.broadcasts()), (4, "E_TX_NOT_YET".to_string(), 1), "{}", r.err);
+    let _ = std::fs::remove_dir_all(&h);
 }

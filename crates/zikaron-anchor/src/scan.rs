@@ -1,10 +1,10 @@
 //! Scan: read the part of the chain a basis declares into §9.2 records, by the §9.4 completeness rule.
 //!
-//! This layer draws no audit conclusion. Whether a basis is a `zikaron/1` basis is answered by the core
+//! This layer draws no audit conclusion. Whether a basis is a `zikaron/2` basis is answered by the core
 //! ([`ask_core_about_basis`]) through an empty-pile audit input; no second basis check is written here.
 //!
-//! Completeness means an incomplete read gives no report. An unreadable block range, a `bareTx` that cannot
-//! be fetched, a chain that does not answer are each a scan failure, never an empty result. Failures are a
+//! Completeness means an incomplete read gives no report. An unreadable block range or a chain that does not
+//! answer is a scan failure, never an empty result. Failures are a
 //! named [`Refusal`]: an anchor set missing records looks complete downstream and gets a different label.
 //!
 //! Query order follows decision order: wherever the answer is already known, stop without asking. A malformed
@@ -134,7 +134,23 @@ impl Refusal {
 ///
 /// Another chain's answer is the answer to another question, so only byte equality continues.
 pub fn endpoint_serves(served: &W, declared: u64) -> bool {
-    tx::hex_qty(served) == Some(declared)
+    chain_served(served) == Some(declared)
+}
+
+/// The chain a node says it serves: its `eth_chainId` answer read as a `0x` quantity of at most 64 bits. `None` for
+/// any other answer. Every reading of that answer comes here (this scan, the fingerprint gate, the desk's sends, the
+/// command line's direct `anchor`).
+pub fn chain_served(served: &W) -> Option<u64> {
+    tx::hex_qty(served)
+}
+
+/// Whether a node is known to serve another chain than `given`: the chain it serves ([`chain_served`]) when that
+/// is not `given`. `None` when it serves `given`, and when its answer did not come or did not read: not known to be
+/// wrong, what it says next shows. The one judgement a sender takes before it signs (the desk's sends,
+/// `zikaron_send::node::serving`, and the command line's direct `anchor`); a node it names is refused, never sent
+/// to. The scan is stricter: it continues only on [`endpoint_serves`].
+pub fn serves_another(served: Option<u64>, given: u64) -> Option<u64> {
+    served.filter(|s| *s != given)
 }
 
 /// One `chains` window.
@@ -147,13 +163,11 @@ pub struct Window {
     pub senders: Vec<[u8; 20]>,
 }
 
-/// The basis as read. The core owns the shape check; this only reads bytes that already passed into a
-/// structure.
+/// The basis as read (law §9.4: `chains` and nothing else). The core owns the shape check; this only reads bytes
+/// that already passed into a structure.
 #[derive(Clone, Debug)]
 pub struct Basis {
     pub windows: Vec<Window>,
-    pub bare: Vec<(u64, [u8; 32])>,
-    pub adoption_chains: Vec<(u64, u64)>,
     pub value: Value,
 }
 
@@ -169,36 +183,29 @@ pub struct AnchorRec {
     pub verdict: Verdict,
 }
 
-/// A §9.2 adoption evidence record.
-#[derive(Clone, Debug)]
-pub struct EvidenceRec {
-    pub chain_id: u64,
-    pub tx: [u8; 32],
-    pub sender: [u8; 20],
-    pub calldata: Vec<u8>,
-}
-
 /// What one scan produces.
 pub struct Scanned {
     pub anchors: Vec<AnchorRec>,
-    pub evidence: Vec<EvidenceRec>,
     pub basis: Value,
 }
 
-/// Ask the core whether these bytes are a `zikaron/1` basis.
+/// Ask the core whether these bytes are a `zikaron/2` basis (law §9.4).
 ///
-/// With an empty pile, anchor set and evidence set, the basis is the only thing left that can be wrong, so no
-/// label from the core means no. No basis check is written here.
+/// With an empty pile and anchor set, the basis is the only thing left that can be wrong, so no label from the
+/// core means no. No basis check is written here.
 pub fn ask_core_about_basis(basis_bytes: &[u8]) -> Option<Value> {
     let mut doc = Vec::new();
     doc.extend_from_slice(b"{\"anchors\":[],\"basis\":");
     doc.extend_from_slice(basis_bytes);
-    doc.extend_from_slice(
-        b",\"evidence\":[],\"pile\":[],\"root\":\"0x0000000000000000000000000000000000000000\",\"unavailable\":[]}",
-    );
+    doc.extend_from_slice(b",\"pile\":[],\"root\":\"0x0000000000000000000000000000000000000000\"}");
     let v = zikaron::json::parse_tests_1_3(&doc).ok()?;
-    zikaron::audit::audit_full(&v)?;
+    zikaron::v2::audit::audit_full(&v)?;
     Some(v.member("basis")?.clone())
+}
+
+/// The no-label value of law §8.6, the one byte shape a refused basis gets.
+pub fn no_label() -> Value {
+    zikaron::v2::audit::no_label()
 }
 
 fn addr_of(v: &Value) -> Option<[u8; 20]> {
@@ -207,16 +214,6 @@ fn addr_of(v: &Value) -> Option<[u8; 20]> {
         return None;
     }
     let mut a = [0u8; 20];
-    a.copy_from_slice(&b);
-    Some(a)
-}
-
-fn h32_core(v: &Value) -> Option<[u8; 32]> {
-    let b = hexfmt::decode(v.as_str()?)?;
-    if b.len() != 32 {
-        return None;
-    }
-    let mut a = [0u8; 32];
     a.copy_from_slice(&b);
     Some(a)
 }
@@ -243,15 +240,7 @@ pub fn read_basis(basis: &Value) -> Option<Basis> {
             senders: c.member("senders")?.as_arr()?.iter().map(addr_of).collect::<Option<_>>()?,
         });
     }
-    let mut bare = Vec::new();
-    for b in basis.member("bareTx")?.as_arr()? {
-        bare.push((b.member("chainId")?.as_int()?, h32_core(b.member("tx")?)?));
-    }
-    let mut adoption_chains = Vec::new();
-    for a in basis.member("adoptionChains")?.as_arr()? {
-        adoption_chains.push((a.member("chainId")?.as_int()?, a.member("throughBlock")?.as_int()?));
-    }
-    Some(Basis { windows, bare, adoption_chains, value: basis.clone() })
+    Some(Basis { windows, value: basis.clone() })
 }
 
 /// Hex quantity spelling the nodes accept (no leading zeros, zero as `0x0`). The only place it is spelled.
@@ -388,11 +377,10 @@ pub fn code_at(ep: &mut dyn Endpoint, chain: u64, who: &[u8; 20], block: u64) ->
 /// scan.
 pub fn run(
     basis_bytes: &[u8],
-    adoptions: &[(u64, [u8; 32])],
     endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
 ) -> Result<Result<Scanned, Value>, Refusal> {
     crate::seam();
-    noting(basis_bytes, adoptions, endpoints, &Known::default()).map(|r| r.map(|(s, _, _)| s))
+    noting(basis_bytes, endpoints, &Known::default()).map(|r| r.map(|(s, _, _)| s))
 }
 
 /// The §9.4 deduplication key of a record: `(chainId, blockNumber, tx, hash)`.
@@ -440,7 +428,7 @@ fn fact_key(chain: u64, log: &W, tx: &[u8; 32]) -> Option<FactKey> {
 
 /// Which registry contracts emitted the logs each registry-form record was read from: a side reading, never
 /// part of the record or of the scan's canonical bytes. One key may have several (one transaction calling two
-/// registries of a window); bare-form records have none.
+/// registries of a window).
 pub type Emitters = std::collections::BTreeMap<RecordKey, std::collections::BTreeSet<[u8; 20]>>;
 
 /// The key a record is deduplicated by.
@@ -452,46 +440,40 @@ pub fn record_key(a: &AnchorRec) -> RecordKey {
 /// the log already read: no question is asked for it, so the query order is [`run`]'s.
 pub fn run_noting(
     basis_bytes: &[u8],
-    adoptions: &[(u64, [u8; 32])],
     endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
 ) -> Result<Result<(Scanned, Emitters), Value>, Refusal> {
     crate::seam();
-    noting(basis_bytes, adoptions, endpoints, &Known::default()).map(|r| r.map(|(s, e, _)| (s, e)))
+    noting(basis_bytes, endpoints, &Known::default()).map(|r| r.map(|(s, e, _)| (s, e)))
 }
 
 /// [`run_noting`] with facts already checked ([`Known`]), handing back as well the facts this scan read
 /// afresh ([`Sightings`]). With an empty table it asks exactly what [`run`] asks.
 pub fn run_knowing(
     basis_bytes: &[u8],
-    adoptions: &[(u64, [u8; 32])],
     endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
     known: &Known,
 ) -> Result<Result<(Scanned, Emitters, Sightings), Value>, Refusal> {
     crate::seam();
-    noting(basis_bytes, adoptions, endpoints, known)
+    noting(basis_bytes, endpoints, known)
 }
 
 /// The scan every public entry runs (each marks the trace once, then comes here).
 fn noting(
     basis_bytes: &[u8],
-    adoptions: &[(u64, [u8; 32])],
     endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
     known: &Known,
 ) -> Result<Result<(Scanned, Emitters, Sightings), Value>, Refusal> {
     let Some(basis_value) = ask_core_about_basis(basis_bytes) else {
         // The core says this is not a zikaron/1 basis; its no-label value is the only byte shape.
-        return Ok(Err(zikaron::audit::no_label()));
+        return Ok(Err(no_label()));
     };
     let basis = read_basis(&basis_value).ok_or(Refusal::Malformed(Shape::Basis))?;
 
     let mut chains: Vec<u64> = basis.windows.iter().map(|w| w.chain_id).collect();
-    chains.extend(basis.bare.iter().map(|b| b.0));
-    chains.extend(basis.adoption_chains.iter().map(|a| a.0));
     chains.sort_unstable();
     chains.dedup();
 
     let mut anchors: Vec<AnchorRec> = Vec::new();
-    let mut evidence: Vec<EvidenceRec> = Vec::new();
     let mut emitters = Emitters::new();
     let mut seen = Sightings::new();
     let t0 = topic0();
@@ -525,35 +507,15 @@ fn noting(
                 anchors.push(rec);
             }
         }
-
-        // Bare form.
-        for (_, h) in basis.bare.iter().filter(|b| b.0 == id) {
-            bare_records(&mut chain, h, &mut anchors)?;
-        }
-
-        // Adoption evidence.
-        if let Some((_, through)) = basis.adoption_chains.iter().find(|a| a.0 == id) {
-            let mut seen: Vec<[u8; 32]> = Vec::new();
-            for (_, h) in adoptions.iter().filter(|e| e.0 == id) {
-                if seen.contains(h) {
-                    continue;
-                }
-                seen.push(*h);
-                if let Some(rec) = evidence_record(&mut chain, h, *through)? {
-                    evidence.push(rec);
-                }
-            }
-        }
     }
 
-    // The §9.4 deduplication key and both tables' order; sorting goes through the core's `ordered` only.
+    // The §9.4 deduplication key and order; sorting goes through the core's `ordered` only.
     let anchors = zikaron::audit::ordered(anchors, |a, b| {
         (a.chain_id, a.block_number, a.tx, a.hash).cmp(&(b.chain_id, b.block_number, b.tx, b.hash))
     });
     let deduped = dedupe(anchors);
-    let evidence = zikaron::audit::ordered(evidence, |a, b| (a.chain_id, a.tx).cmp(&(b.chain_id, b.tx)));
 
-    Ok(Ok((Scanned { anchors: deduped, evidence, basis: basis_value }, emitters, seen)))
+    Ok(Ok((Scanned { anchors: deduped, basis: basis_value }, emitters, seen)))
 }
 
 /// The contract that emitted a log (its `address`), as twenty bytes.
@@ -759,9 +721,9 @@ pub fn logs_over_window(ep: &mut dyn Endpoint, chain: u64, filter: &LogFilter, f
 /// Logs of one window, fetched in ranges the node accepts.
 ///
 /// Ask for the whole range first: when the node accepts, the query is byte-identical to a single-range scan
-/// (so recordings still replay). A refused question is asked again as it was, up to [`TRIES`] times in all;
-/// refused that many times, the span shrinks and the next question starts from the same block, using the
-/// node's reported limit or halving, and that question too has [`TRIES`] tries. Asking again counts toward
+/// (so recordings still replay). A refusal that states the node's range shrinks the span to it at once; any other
+/// refused question is asked again as it was, up to [`TRIES`] times in all, and refused that many times the span
+/// halves. The next question starts from the same block, and it too has [`TRIES`] tries. Asking again counts toward
 /// [`MAX_ASKS`], never toward [`MAX_SHRINKS`]; if one block is still refused, pass the node's sentence on (a
 /// refusal is not "zero logs").
 ///
@@ -815,20 +777,22 @@ fn paged(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64) -> Result<Ve
                 }
             }
             Err((e, false)) => {
+                // The range limit is read from the node's own words only, never from a sentence made here. A refusal
+                // that states it is the node's answer and is acted on at once; one that does not is asked again.
+                let said = match &e {
+                    Refusal::Unanswered { asked: Asked::Declined { said, .. }, .. } => said.clone(),
+                    _ => String::new(),
+                };
+                let stated = said_limit(&said, span);
                 refused += 1;
-                if refused < TRIES {
+                if stated.is_none() && refused < TRIES {
                     continue;
                 }
                 refused = 0;
                 if span <= MIN_SPAN || shrinks >= MAX_SHRINKS {
                     return Err(e);
                 }
-                // The range limit is read from the node's own words only, never from a sentence made here.
-                let said = match &e {
-                    Refusal::Unanswered { asked: Asked::Declined { said, .. }, .. } => said.clone(),
-                    _ => String::new(),
-                };
-                span = said_limit(&said, span).unwrap_or(span / 2).max(MIN_SPAN);
+                span = stated.unwrap_or(span / 2).max(MIN_SPAN);
                 shrinks += 1;
             }
         }
@@ -980,60 +944,6 @@ fn registry_record(
     }))
 }
 
-/// Read a transaction named by a `bareTx` into zero or more records.
-fn bare_records(chain: &mut Chain, h: &[u8; 32], out: &mut Vec<AnchorRec>) -> Result<(), Refusal> {
-    let Some(t) = chain.tx_by_hash(h)? else { return Ok(()) };
-    let Some(bn) = t.block_number else { return Ok(()) };
-    // The recipient is the sender itself; a contract creation has no recipient.
-    let Some(to) = t.to else { return Ok(()) };
-    if let Some(s) = t.sender {
-        if s != to {
-            return Ok(());
-        }
-    }
-    if !chain.status_one(h)? {
-        return Ok(());
-    }
-    if t.input.is_empty() || t.input.len() % 32 != 0 {
-        return Ok(());
-    }
-    let block_timestamp = chain.block_timestamp(bn)?;
-    let verdict = chain.verdict_at(&to, bn)?;
-    if t.sender != Some(to) || t.chain_id != Some(chain.id) {
-        return Ok(());
-    }
-    for word in t.input.chunks(32) {
-        let mut hash = [0u8; 32];
-        hash.copy_from_slice(word);
-        out.push(AnchorRec {
-            chain_id: chain.id,
-            block_number: bn,
-            block_timestamp,
-            tx: *h,
-            sender: to,
-            hash,
-            verdict,
-        });
-    }
-    Ok(())
-}
-
-/// Read a transaction named by an adoption element into zero or one evidence record.
-fn evidence_record(chain: &mut Chain, h: &[u8; 32], through: u64) -> Result<Option<EvidenceRec>, Refusal> {
-    let Some(t) = chain.tx_by_hash(h)? else { return Ok(None) };
-    let Some(bn) = t.block_number else { return Ok(None) };
-    if bn > through {
-        return Ok(None);
-    }
-    let (Some(sender), Some(cid)) = (t.sender, t.chain_id) else { return Ok(None) };
-    if cid != chain.id {
-        return Ok(None);
-    }
-    // §9.2: a creation's record carries empty calldata; its init code proves no element.
-    let calldata = if t.to.is_none() { Vec::new() } else { t.input };
-    Ok(Some(EvidenceRec { chain_id: chain.id, tx: *h, sender, calldata }))
-}
-
 /// The §9.4 deduplication key: at most one record per `(chainId, blockNumber, tx, hash)`.
 ///
 /// The same hash twice in one `anchorMany` is two logs on chain and one record here; one record and two
@@ -1050,7 +960,7 @@ pub fn dedupe(anchors: Vec<AnchorRec>) -> Vec<AnchorRec> {
     out
 }
 
-/// The scan output as canonical bytes: `{"anchors":[...],"basis":{...},"evidence":[...]}`.
+/// The scan output as canonical bytes: `{"anchors":[...],"basis":{...}}`.
 pub fn fragment(s: &Scanned) -> Value {
     crate::seam();
     let anchors = s
@@ -1068,22 +978,9 @@ pub fn fragment(s: &Scanned) -> Value {
             ])
         })
         .collect();
-    let evidence = s
-        .evidence
-        .iter()
-        .map(|e| {
-            Value::Obj(vec![
-                ("calldata".into(), Value::Str(hexfmt::encode(&e.calldata))),
-                ("chainId".into(), Value::Int(e.chain_id)),
-                ("sender".into(), Value::Str(hex20(&e.sender))),
-                ("tx".into(), Value::Str(hexfmt::encode(&e.tx))),
-            ])
-        })
-        .collect();
     Value::Obj(vec![
         ("anchors".into(), Value::Arr(anchors)),
         ("basis".into(), s.basis.clone()),
-        ("evidence".into(), Value::Arr(evidence)),
     ])
 }
 
@@ -1219,13 +1116,13 @@ mod window_tests {
         assert_eq!(node.asked, vec![(1, 1000); 3]);
     }
 
-    /// Refused three times, the range shrinks to the limit the node states, else by half; one block still refused
+    /// A refusal stating the node's limit shrinks the range to it at once; refused three times without one, by half; one block still refused
     /// passes the node's words on; the shrinks are bounded.
     #[test]
     fn a_range_shrinks_to_the_stated_limit_or_by_half() {
         let mut node = logs(|f, t, _| if t - f + 1 > 50 { Err(node_says(-32000, "maximum block range: 50")) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 100)).is_ok());
-        assert_eq!(&node.asked[3..], &[(1, 50), (51, 100)]);
+        assert_eq!(&node.asked[1..], &[(1, 50), (51, 100)], "a stated limit: at once");
         let mut node = logs(|f, t, _| if t - f + 1 > 25 { Err(node_says(-32000, "try a smaller range")) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 100)).is_ok());
         assert_eq!(node.asked[3], (1, 50), "no number: half");
@@ -1241,8 +1138,18 @@ mod window_tests {
         assert_eq!(node.asked.len(), TRIES * (MAX_SHRINKS + 1), "the shrinks are bounded");
     }
 
+    /// A refusal that states the node's range is the node's answer: the range shrinks to it at once, never after
+    /// asking the same question again (a public node refuses the same range every time). Guards: a scan on a public
+    /// node, and the two products that take this reader, losing three questions per endpoint per run.
+    #[test]
+    fn a_stated_limit_shrinks_the_range_at_once() {
+        let mut node = logs(|f, t, _| if t - f + 1 > 50 { Err(node_says(-32000, "maximum block range: 50")) } else { empty() });
+        assert!(scan_window(&mut node, &window(1, 100)).is_ok());
+        assert_eq!(node.asked, vec![(1, 100), (1, 50), (51, 100)]);
+    }
+
     /// A node's range cut once is remembered for the life of the process, by node: the next window at that node
-    /// starts at the cut range (no three refusals and a shrink again); another node starts whole.
+    /// starts at the cut range (no refusal and a shrink again); another node starts whole.
     #[test]
     fn a_nodes_cut_range_is_remembered_for_the_next_window() {
         let rule = |f: u64, t: u64, _| if t - f + 1 > 50 { Err(node_says(-32000, "maximum block range: 50")) } else { empty() };
@@ -1337,18 +1244,18 @@ mod window_tests {
         // "more than 10000 results" with -32005 names results: a range refusal, split as one.
         let mut node = logs(|f, t, _| if t - f + 1 > 500 { Err(node_says(-32005, "query returned more than 10000 results")) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 1000)).is_ok());
-        assert_eq!(node.asked[TRIES], (1, 500));
+        assert_eq!(node.asked[TRIES], (1, 500), "10000 is past the range asked: no limit stated, asked again, then half");
         // The rate-limit code without rate-limit words is not waited out: asked again at once, then split.
         let mut node = logs(|_, _, _| Err(node_says(-32005, "query timeout exceeded")));
         assert!(scan_window(&mut node, &window(1, 1 << 10)).is_err());
         assert_eq!(node.asked.len(), TRIES * (MAX_SHRINKS + 1));
         let mut node = logs(|f, t, _| if t > f { Err(node_says(-32005, "maximum 1 block per query")) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 3)).is_ok());
-        assert_eq!(node.asked[TRIES], (1, 1));
+        assert_eq!(node.asked[1], (1, 1));
         // A limit exceeded on the range is the range's.
         let mut node = logs(|f, t, _| if t - f + 1 > 500 { Err(node_says(-32000, "block range limit exceeded")) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 1000)).is_ok());
-        assert_eq!(node.asked[TRIES], (1, 500));
+        assert_eq!(node.asked[TRIES], (1, 500), "no number stated: asked again, then half");
     }
 
     /// Arbitrum's official node and Sepolia's ethpandaops node, their refusals as they were returned
@@ -1358,13 +1265,13 @@ mod window_tests {
         let arbitrum = "{\"code\":-32602,\"message\":\"query spans 268435456 blocks (1 to 268435456), but only 10000000 are allowed for this request; narrow the block range\"}";
         let mut node = logs(|f, t, _| if t - f + 1 > 10_000_000 { Err(Trouble::Node(arbitrum.into())) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 30_000_000)).is_ok());
-        assert_eq!(&node.asked[TRIES..], &[(1, 10_000_000), (10_000_001, 20_000_000), (20_000_001, 30_000_000)]);
+        assert_eq!(&node.asked[1..], &[(1, 10_000_000), (10_000_001, 20_000_000), (20_000_001, 30_000_000)]);
         let arbitrum_wide = "{\"code\":-32602,\"message\":\"query spans 16777216 blocks (1 to 16777216), but only 30000 are allowed for this request; narrow the block range, or add an address filter\"}";
         assert_eq!(said_limit(arbitrum_wide, 16_777_216), Some(30_000));
         let sepolia = "{\"data\":{\"code\":\"ErrGetLogsExceededMaxAllowedRange\",\"message\":\"getLogs request exceeded max allowed range\",\"details\":{\"requestRange\":1048576,\"maxAllowedRange\":30000}},\"code\":-32012,\"message\":\"getLogs request exceeded max allowed range\"}";
         let mut node = logs(|f, t, _| if t - f + 1 > 30_000 { Err(Trouble::Node(sepolia.into())) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 60_000)).is_ok());
-        assert_eq!(&node.asked[TRIES..], &[(1, 30_000), (30_001, 60_000)]);
+        assert_eq!(&node.asked[1..], &[(1, 30_000), (30_001, 60_000)]);
     }
 
     /// The range a node takes is read from its own words only (its error as it sent it), never from what this
@@ -1379,7 +1286,7 @@ mod window_tests {
         assert_eq!(node.asked[TRIES], (1, 50), "the transport's words are not the node's: half, not 50");
         let mut node = logs(|f, t, _| if t - f + 1 > 40 { Err(node_says(-32000, "limited to 40 blocks")) } else { empty() });
         assert!(scan_window(&mut node, &window(1, 100)).is_ok());
-        assert_eq!(node.asked[TRIES], (1, 40), "the node's own words: at its limit");
+        assert_eq!(node.asked[1], (1, 40), "the node's own words: at its limit, at once");
     }
 
     /// Every refusal's evidence is in machine form, in no language: the method, codes, numbers, and the node's or

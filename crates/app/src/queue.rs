@@ -9,7 +9,13 @@
 
 use crate::fault::{Fault, Known};
 use crate::home::{Home, Slot};
-pub use zikaron_seal::queue::{member, state, Block, Pushed, Queue, Queued, Shape, Step, FILE, RESENDS_MAX};
+pub use zikaron_seal::queue::{member, state, Block, Place, Pushed, Queue, Queued, Shape, Step, FILE, RESENDS_MAX};
+
+/// Each queued entry's place in its ledger (`Queue::take_ids`), read off the table in hand: an entry the table
+/// does not hold (none read yet) is not placed, and goes alone.
+pub fn place_in(rows: Option<&[crate::ledgerx::Row]>) -> impl Fn(&str) -> Option<Place> + '_ {
+    move |id: &str| rows?.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| Place { law: r.law, seq: r.seq, alone: r.kind.goes_alone() })
+}
 
 /// The queue file on disk: read and written here, its bytes the sealed layer's.
 pub trait Kept: Sized {
@@ -25,10 +31,13 @@ impl Kept for Queue {
         let p = home.dir(Slot::Settings).join(FILE);
         // Sealed (`local::Doc::Queue`). Locked or unreadable is an error, never treated as empty, or the next
         // write would drop queued entries.
+        // The anchoring chain, from the home's settings: what a row names no chain of its own goes on (a file written
+        // before rows named their chain, when the home had that one chain).
+        let chain = crate::settings::Settings::read(home)?.chain_id.unwrap_or(0);
         let Some(bytes) = crate::local::read(&p, crate::local::Doc::Queue)? else {
-            return Ok(Queue::default());
+            return Ok(Queue { chain, ..Queue::default() });
         };
-        Queue::parse(&bytes).map_err(|s| unparsed(&p, s))
+        Queue::parse(&bytes, chain).map_err(|s| unparsed(&p, s))
     }
 
     fn write(&self, home: &Home) -> Result<(), Fault> {
@@ -65,8 +74,8 @@ pub fn settle(home: &Home, ids: &[String], anchored: bool, at: Option<&Inclusion
 }
 
 /// The queue follows the ledger and the chain (`zikaron_send::keep::follow`).
-pub fn follow(home: &Home, on_chain: &[String], owed: &[String], at: u64) -> Result<Queue, Fault> {
-    zikaron_send::keep::follow(&crate::sendx::Desk::of(home), on_chain, owed, at)
+pub fn follow(home: &Home, on_chain: &[(String, u64)], owed: &[(String, bool)], others: &[u64], at: u64) -> Result<Queue, Fault> {
+    zikaron_send::keep::follow(&crate::sendx::Desk::of(home), on_chain, owed, others, at)
 }
 
 /// The numbers in the anchoring density note at the top of the page. Anchoring seq N transitively covers every

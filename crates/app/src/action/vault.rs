@@ -192,7 +192,9 @@ pub(super) fn review(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> 
             Ok(crate::vaultx::LineageRead { fragment: crate::widex::with_unread_windows(&w.fragment, &w.missed, senders), anchors: w.anchors, missed: w.missed })
         };
         let read: Option<&mut dyn FnMut(&[String]) -> Result<crate::vaultx::LineageRead, String>> = if main.is_some() || !nets.is_empty() { Some(&mut scan) } else { None };
-        let mut cards = crate::vaultx::review_all(&items, now, read);
+        let offer = crate::readerx::book_offer(main, &nets);
+        let book = |root: &str| crate::readerx::book_key(root, &offer);
+        let mut cards = crate::vaultx::review_all(&items, now, read, Some(&book));
         for (card, ((level, miss), (_, up))) in cards.iter_mut().zip(from.into_iter().zip(items.iter())) {
             card.from = level;
             if card.said.is_empty() && up.is_empty() {

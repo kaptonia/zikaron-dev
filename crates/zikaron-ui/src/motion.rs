@@ -534,9 +534,32 @@ pub fn stagger<R>(ui: &mut egui::Ui, id: Id, key: u64, index: usize, add: impl F
     shifted(ui, egui::vec2(0.0, 6.0 * (1.0 - p)), p, key, add)
 }
 
-/// A block swapped in with new content: fades in from 6 below over 200 ms whenever `key` changes.
+/// Seconds since `key` changed at `id`: unlike [`age`], a pass not drawn is no change, and the first sight of `id` is
+/// long since (what comes with its page enters with the page's own entrance, never again inside it).
+pub fn changed_age(ctx: &Context, id: Id, key: u64) -> f32 {
+    let t = now(ctx);
+    let pass = crate::motion::pass(ctx);
+    ctx.data_mut(|d| {
+        let s = d.get_temp_mut_or_insert_with(id, || Seen { key, t0: t - 3600.0, pass });
+        if s.key != key {
+            *s = Seen { key, t0: t, pass };
+        } else if t < s.t0 {
+            s.t0 = t - 3600.0;
+        }
+        s.pass = pass;
+        (t - s.t0) as f32
+    })
+}
+
+/// A block swapped in with new content: fades in from 6 below over 200 ms when `key` changes, and only then (a block
+/// that comes with its page, or comes back after a pass not drawn, does not swap in again: [`changed_age`]).
 pub fn swap<R>(ui: &mut egui::Ui, id: Id, key: u64, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    stagger(ui, id, key, 0, add)
+    let p = (changed_age(ui.ctx(), id, key) / tokens::MID).clamp(0.0, 1.0);
+    if p < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let p = Curve::Ease.at(p);
+    shifted(ui, egui::vec2(0.0, 6.0 * (1.0 - p)), p, key, add)
 }
 
 /// A key for a piece of text or any hashable value (entrance keys).

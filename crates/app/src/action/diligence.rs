@@ -18,6 +18,7 @@ pub(super) fn ground_bare(shell: &Shell) -> Result<crate::auditx::Ground, crate:
         from_block: shell.settings.from_block,
         to_block: shell.settings.from_block,
         senders: Vec::new(),
+        earlier: Vec::new(),
     })
 }
 
@@ -44,7 +45,7 @@ pub(super) fn diligence(
     let dir = one_place(dir)?;
     let work = work.trim().to_string();
     if !work.is_empty() {
-        crate::depthx::work_of(&work)?;
+        crate::verifyx::work_of(&work)?;
     }
     let window = window_of(from, to)?;
     let g = ground_bare(shell)?;

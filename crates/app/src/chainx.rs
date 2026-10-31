@@ -13,6 +13,14 @@ use zikaron::json::Value;
 use zikaron_anchor::rpc;
 use zikaron_send::Why;
 
+pub use zikaron_send::batch::{fence, Fenced, FENCE_PAUSES};
+/// The family's succession book read on a chain (its code against the lock, its views), for whoever reads it beside the
+/// product's own steps (the door).
+pub use zikaron_send::book;
+/// One transaction of the desktop's own (a book call, a transfer of gas): its estimate and its sending.
+pub use zikaron_send::one;
+/// One chain of a home's basis as a batch's fence reads it.
+pub use zikaron_send::batch::Lane;
 pub use zikaron_send::node::{forget_serving, refusal_of, route_of, said, wei, Endpoint, Got, Https, Layer, NodeAddr, Refusal, Said, Wire, FEE_FACTS, MAX_HEAD_LAG, SEND_BACKOFF, TIP_FACTS, TX_FACTS};
 
 /// This desktop's words for a connection layer's failure (the node in its safe form, the system's detail),
@@ -81,6 +89,8 @@ pub fn said_of(w: &Why) -> String {
         Why::NoAddress => t(Key::Tail013).to_string(),
         Why::Funds { need, have } => crate::action::funds_tail(*need, *have),
         Why::OnChain { names, tx, block } => format!("{} · {tx} · {block}", names.join(" ")),
+        // Machine form, as the command line's `E_TOO_EARLY` carries it in `detail` through the door.
+        Why::TooEarly { chain, head_time, after } => format!("chainId={chain} headTime={head_time} after={after}"),
         Why::NoNodes => t(Key::Tail084).to_string(),
         Why::NonceUnread { node } => filln(Key::TailNonceUnread, &[node]),
         Why::Scan { unanswered, .. } => unanswered.iter().map(said_of).collect::<Vec<_>>().join(" · "),
@@ -203,13 +213,29 @@ pub fn recipient_key(nets: &[RecipientNet], author: &[u8; 20]) -> zikaron_send::
 }
 
 /// One network a recipient's key is looked for on.
-pub use zikaron_send::recipient::{Found as RecipientFound, Net as RecipientNet};
+pub use zikaron_send::recipient::{held as held_in, Found as RecipientFound, Net as RecipientNet};
 
-/// The key behind an address for sealing a package to it, the sender's one judgement for both ends
-/// (`zikaron_send::recipient::key_for`), this desktop's words for the connection layers said first.
-pub fn key_for_sealing(address: &[u8; 20], nets: Vec<RecipientNet>, readonly: &[RecipientNet], unread: Vec<String>, pinned: &str) -> zikaron_send::recipient::KeyFor {
+/// The key a package addressed to the ledger root `root` is sealed to, the sender's one judgement for both ends
+/// (`zikaron_send::recipient::key_for_root`: the key in office as a held ledger says it, else as the succession book
+/// says it, else the root, then looked for on chain), this desktop's words for the connection layers said first.
+pub fn key_for_root(
+    root: &[u8; 20],
+    held: Option<[u8; 20]>,
+    nets: Vec<RecipientNet>,
+    readonly: &[RecipientNet],
+    unread: Vec<String>,
+    pinned: &str,
+) -> Result<([u8; 33], zikaron_send::recipient::From), (zikaron_seal::addressed::Why, String)> {
     speak();
-    zikaron_send::recipient::key_for(address, nets, readonly, unread, pinned)
+    zikaron_send::recipient::key_for_root(root, held, nets, readonly, unread, pinned)
+}
+
+/// The key in office the succession book names for `root` on the first network on offer that reads it, the
+/// sender's one reading of the book (`zikaron_send::recipient::book_current`), this desktop's words for the
+/// connection layers said first.
+pub fn book_current(root: &[u8; 20], offer: &[RecipientNet]) -> Option<[u8; 20]> {
+    speak();
+    zikaron_send::recipient::book_current(root, offer).0
 }
 
 /// A read-only network's fingerprint gate, the sender's one gate for both ends (`zikaron_send::fingerprint`), this

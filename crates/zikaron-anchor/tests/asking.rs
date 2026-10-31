@@ -219,6 +219,34 @@ fn not_yet_against_has_is_neither_a_difference_nor_a_reading() {
     assert_eq!(judge::not_yet_pauses(), vec![Duration::ZERO; judge::NOT_YET_PAUSES.len()]);
 }
 
+/// A transaction one node holds in a block and another holds unmined (its `blockNumber` empty) is "not yet" on the
+/// second, as an answer of `null` is: asked again, never a difference. Guards: a person who just sent an anchor and
+/// asks where it stands, told the nodes disagree when one is only a block behind.
+#[test]
+fn an_unmined_transaction_is_not_yet_as_null_is() {
+    let q = Value::Arr(vec![Value::Str("0xab".into())]);
+    let mined = "{\"blockNumber\":\"0x1\",\"from\":\"0x2\",\"input\":\"0x\"}";
+    let unmined = "{\"blockNumber\":null,\"from\":\"0x2\",\"input\":\"0x\"}";
+    match judge::judge("eth_getTransactionByHash", &q, answers(&[("http://a", Ok(mined)), ("http://b", Ok(unmined))])) {
+        Err(NoReading::NotYet { has, not_yet }) => assert_eq!((has, not_yet), (vec!["http://a".to_string()], vec!["http://b".to_string()])),
+        x => panic!("{x:?}"),
+    }
+    // Unmined on one node and unknown on another: not yet on both, read as not yet.
+    let j = judge::judge("eth_getTransactionByHash", &q, answers(&[("http://a", Ok(unmined)), ("http://b", Ok("null"))])).unwrap();
+    assert_eq!(j.value, Value::Null);
+    // Unmined alike on both: that is the reading.
+    let j = judge::judge("eth_getTransactionByHash", &q, answers(&[("http://a", Ok(unmined)), ("http://b", Ok(unmined))])).unwrap();
+    assert_eq!(j.value.member("blockNumber"), Some(&Value::Null));
+}
+
+/// "Not yet" on some nodes is asked again for at least one block's interval (twelve seconds on the shipped
+/// chains with the longest blocks) before it is refused as split. Guards: a send judged failed because one node
+/// is a block behind.
+#[test]
+fn not_yet_is_waited_for_at_least_a_block() {
+    assert!(judge::NOT_YET_PAUSES.iter().sum::<Duration>() >= Duration::from_secs(12), "{:?}", judge::NOT_YET_PAUSES);
+}
+
 fn boxed(n: Node) -> (String, Box<dyn Endpoint + Send>) {
     (n.name.clone(), Box::new(n))
 }

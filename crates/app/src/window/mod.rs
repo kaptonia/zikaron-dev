@@ -15,7 +15,6 @@
 //! colors themselves.
 
 use crate::action::{apply, Action, Applied};
-use crate::auditx::Pen;
 use backup::{Bk, BkStep, RestoreFrom};
 use crate::firstrun::{Author, Grantee};
 use crate::lang::{fill1, fill2, fill3, t, Key};
@@ -31,7 +30,7 @@ use zikaron_ui::mark::Mark;
 use zikaron_ui::palette::{c, Tone as PillTone, C};
 use zikaron_ui::toast::{Toasts, Tone};
 use zikaron_ui::tokens::{self as tk, Type};
-use zikaron_ui::{card, datepick, drop, fields, fold, full, input, kv, mark, menu, motion, page, paint, pick, pin, rail, seg, sheet, skin, states, table, toggle, width};
+use zikaron_ui::{card, datepick, drop, fields, fold, full, input, mark, menu, motion, page, paint, pick, pin, rail, seg, sheet, skin, states, table, toggle, width};
 
 /// Initial window size.
 pub const W: f32 = 1180.0;
@@ -84,6 +83,11 @@ struct Typed {
     g_terms: String,
     /// Grant file location (empty means the home's kits).
     gf_out: String,
+    /// The grant package's two forms: with the original the index lists for the grant's work (its path, empty for
+    /// none listed), and sealed to the grantee.
+    gf_original: bool,
+    gf_listed: String,
+    gf_sealed: bool,
     /// The settings publication address, and the local kit the publication check compares with.
     publish: String,
     publish_local: String,
@@ -98,13 +102,7 @@ struct Typed {
     g_scope: String,
     g_upstream: String,
     g_exclusive: bool,
-    // Revocation, adoption, succession and others' ledgers.
-    ad_rows: String,
-    ad_sig: String,
-    /// Import existing anchors: the key address field (empty means this key).
-    ad_key: String,
-    /// Attest for someone: the pasted claim text.
-    at_text: String,
+    // Revocation, succession and others' ledgers.
     sc_to: String,
     sc_kind: String,
     sc_statement: String,
@@ -482,14 +480,13 @@ fn task_key(k: crate::task::Kind) -> Key {
         Kind::Archive => Key::TaskArchive,
         Kind::Chain => Key::TaskChain,
         Kind::ChainTime => Key::TaskChainTime,
+        Kind::Rotate => Key::TaskRotate,
         Kind::Reconcile => Key::TaskReconcile,
         Kind::Audit => Key::TaskAudit,
         Kind::Ledger => Key::TaskLedger,
         Kind::Anchor => Key::TaskAnchor,
-        Kind::Depth => Key::TaskDepth,
         Kind::Kit => Key::TaskKit,
         Kind::Grants => Key::TaskGrants,
-        Kind::Adopt => Key::TaskAdopt,
         Kind::Sighting => Key::TaskSighting,
         Kind::Book => Key::TaskBook,
         Kind::Diligence => Key::TaskDiligence,
@@ -516,6 +513,8 @@ fn task_key(k: crate::task::Kind) -> Key {
         Kind::CliPath => Key::TaskCliPath,
         Kind::Seat => Key::TaskSeat,
         Kind::Extract => Key::DoExtract,
+        Kind::CleanList => Key::TaskCleanList,
+        Kind::Clean => Key::CleanTitle,
     }
 }
 
@@ -559,20 +558,6 @@ impl Win {
             .as_ref()
             .and_then(|(rows, _)| rows.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(human_summary))
             .unwrap_or_else(|| crate::ledgerx::short(id))
-    }
-
-    /// A record named by its content fingerprint: its name when this ledger anchored it (a toast names things in
-    /// words, never by sequence number).
-    fn work_seq_say(&self, work: &str) -> String {
-        self.shell
-            .rows
-            .as_ref()
-            .and_then(|(rows, _)| {
-                rows.iter()
-                    .find(|r| r.kind == zikaron::tokens::EntryType::History && r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
-                    .map(human_summary)
-            })
-            .unwrap_or_else(|| t(Key::UnnamedRecord).to_string())
     }
 
     /// An identity's name as shown (its label, or "unnamed").
@@ -738,10 +723,10 @@ impl Win {
                 self.ux.u4.relicense_signed = true;
                 (fill1(Key::SaidGranted, &queued.to_string()), Tone::Note)
             }
-            Applied::GrantFileExported { path, why, hops, terms, .. } => {
+            Applied::GrantFileExported { path, why, .. } => {
                 // When the location differs from the choice, a second sentence says where it went.
                 let second = why.say().map(|k| fill1(k, &width::file_name(&path))).unwrap_or_default();
-                self.toasts.say_full(fill3(Key::SaidGrantFile, &folder_of(&path), &hops.to_string(), &terms.to_string()), &second, "", Tone::Note, now);
+                self.toasts.say_full(fill1(Key::SaidGrantFile, &folder_of(&path)), &second, "", Tone::Note, now);
                 (String::new(), Tone::Note)
             }
             // The read-only network table changed: the list shows it, no toast.
@@ -761,17 +746,27 @@ impl Win {
                 (fill1(Key::SaidRevoked, &queued.to_string()), Tone::Note)
             }
             Applied::Storied { grant: _, revocations } => (fill1(Key::SaidStoried, &revocations.to_string()), Tone::Note),
-            // A claim was read or signed: the result is on the sheet.
-            Applied::ClaimRead => (String::new(), Tone::Note),
-            Applied::Attested { .. } => (t(Key::SaidAttestedPlain).to_string(), Tone::Note),
-            Applied::Cosigned { .. } => (t(Key::SaidCosignedPlain).to_string(), Tone::Note),
-            Applied::Adopted { cosigned, .. } => {
-                self.shell.stale_rows();
-                (fill1(Key::SaidAdopted2, t(if cosigned { Key::Yes } else { Key::NotYet })), Tone::Note)
-            }
             Applied::Succeeded { queued, .. } => {
                 self.shell.stale_rows();
                 (fill1(Key::SaidSucceededPlain, &queued.to_string()), Tone::Note)
+            }
+            // The key change's sheet says where it stands.
+            Applied::Rotated { .. } => (String::new(), Tone::Note),
+            Applied::Moved { queued, left_out } => {
+                self.shell.stale_rows();
+                (
+                    if left_out {
+                        format!("{} · {} · {}", t(Key::ChainMoveTitle), fill1(Key::CountN, &queued.to_string()), t(Key::ChainOldUnread))
+                    } else {
+                        format!("{} · {}", t(Key::ChainMoveTitle), fill1(Key::CountN, &queued.to_string()))
+                    },
+                    Tone::Note,
+                )
+            }
+            // The sheet says where the upgrade stands; the table is read again for it.
+            Applied::Upgraded { .. } => {
+                self.shell.stale_rows();
+                (String::new(), Tone::Note)
             }
             Applied::Snapshot { path, .. } => (fill1(Key::SaidSnapshotPlain, &folder_of(&path)), Tone::Note),
             Applied::HeldPartly { ids, refused } => {
@@ -828,8 +823,8 @@ impl Win {
             | Applied::Queued { next, .. }
             | Applied::Granted { next, .. }
             | Applied::Revoked { next, .. }
-            | Applied::Adopted { next, .. }
             | Applied::Succeeded { next, .. }
+            | Applied::Upgraded { next, .. }
             | Applied::Retracted { next, .. } => Some(*next),
             _ => None,
         };
@@ -853,7 +848,7 @@ impl Win {
             }
         }
         if next == Some(crate::action::Next::Send) {
-            let n = self.shell.queue.sendable();
+            let n = self.shell.sendable_now();
             self.u3_open_confirm(U3Confirm::Send { count: n });
         }
         // While an identity sheet is open, the refusal's two sentences stay on the sheet.
@@ -945,17 +940,6 @@ impl Win {
                 Applied::Trouble(f) => {
                     self.ux.pin_shake = Some(now);
                     self.ux.cli_trouble = Some(f);
-                }
-                _ => {}
-            },
-            VaultSite::Attest => match r {
-                Applied::Attested { .. } => {
-                    self.ux.pin_shake = None;
-                    self.ux.u3.attest_trouble = None;
-                }
-                Applied::Trouble(f) => {
-                    self.ux.pin_shake = Some(now);
-                    self.ux.u3.attest_trouble = Some(f);
                 }
                 _ => {}
             },
@@ -1093,7 +1077,6 @@ fn task_of(a: &Action) -> Option<crate::task::Kind> {
         Action::ReadReadNetwork { .. } => Kind::ReadNet,
         Action::SelfCheck => Kind::SelfCheck,
         Action::CheckPublished { .. } => Kind::Publish,
-        Action::ReadDepth { .. } => Kind::Depth,
         Action::SendBatch { .. } | Action::BumpFee { .. } => Kind::Anchor,
         Action::FetchLedger { .. } => Kind::Fetch,
         Action::FetchAside { .. } => Kind::Fetch,
@@ -1219,6 +1202,30 @@ struct Ux {
     /// The sheet that adopts an existing ledger at the step that creates one, and the folder chosen in it.
     confirm_adopt: bool,
     wiz_adopt: String,
+    /// The upgrade sheet (`upgradex`): open, and whether it was put away this start (it comes up by itself once
+    /// per start while the seat's ledger waits to move; the ledger page reopens it).
+    upgrade_open: bool,
+    upgrade_put_away: bool,
+    /// The upgrade was confirmed once: it walks itself to the end (each write, each estimate and send), until done or a
+    /// refusal other than a fence not yet passed. Never set but by that confirmation; not kept across starts.
+    upgrade_auto: bool,
+    upgrade_read_at: f64,
+    /// The key change sheet (`rotatex`): open, put away this start (it comes up by itself while a change is under way),
+    /// and, for new recovery words, the words' step (0 none, 1 shown, 2 copied back), their veil and the three cells.
+    rotate_open: bool,
+    rotate_put_away: bool,
+    rot_words: u8,
+    rot_words_open: bool,
+    /// A change to new recovery words is under way for this identity and its old words still hold a seat (read as the
+    /// key change sheet opens and after each of its steps).
+    rot_pending: bool,
+    /// Whether a seat of the identity holds no ledger (read with `rot_pending`).
+    rot_unhomed: bool,
+    rot_confirm: [crate::secret::Secret; 3],
+    /// The sheet that moves the home's anchoring to another chain, and its four cells (chain, registry, start block,
+    /// nodes).
+    move_open: bool,
+    move_cells: [String; 4],
     /// Whether the language from settings has been applied.
     lang_applied: bool,
     /// The shell's page the window last followed or set itself (`chrome` follows a change to it; `entered`
@@ -1365,6 +1372,8 @@ struct Ux {
     out_sheet: Option<grants::OutSheet>,
     /// That sheet's long action is running; the sheet closes when it lands.
     out_waiting: bool,
+    /// The clean-up sheet of plain exports is up.
+    clean_sheet: bool,
 }
 
 /// Where a passcode task started. When it lands, the answer returns to that place.
@@ -1380,8 +1389,6 @@ enum VaultSite {
     Words,
     /// Identity sheets (delete identity, export key file).
     Id,
-    /// The attest-for-someone sheet.
-    Attest,
     /// The whole-machine backup sheets.
     Backup,
     /// The "write alone" sheet (the command line's credential).
@@ -1513,12 +1520,9 @@ enum U3Confirm {
 /// The sheets under the ledger's "more".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum U3Form {
-    Adopt,
     /// Key rotation or handover: the form, then its confirmation step.
     Succeed,
     Annotate,
-    /// Attest for someone.
-    Attest,
 }
 
 /// Interface state of the author pages. Lives only on the interface side.
@@ -1577,6 +1581,8 @@ struct U3 {
     kit_folder: bool,
     /// Encrypt the package to one recipient (one file only: the folder switch is off while this is on).
     kit_addressed: bool,
+    /// The record package goes without its `zikaron.kit/1` companion (it goes with one unless switched off).
+    kit_no_companion: bool,
     /// The keys page's details are open (held here, as a click leaves them).
     keys_details: bool,
     /// This pick's originals gate (same key as the list).
@@ -1585,20 +1591,8 @@ struct U3 {
     kit_pick: Option<KitPick>,
     /// A new grant's "choose a record" sheet is up.
     work_pick: bool,
-    /// Adoption: which text the per-row check ran against.
-    adopt_checked: Option<String>,
     /// Key rotation or handover: the address already scanned automatically.
     sighting_asked: Option<String>,
-    /// Import existing anchors: the key already listed (empty means this key).
-    adopt_asked: Option<String>,
-    /// Import existing anchors: rows the user switched off (tx|digest); all on by default.
-    adopt_off: std::collections::BTreeSet<String>,
-    /// Import existing anchors: paste was pressed; the next frame's paste event goes into the signature field.
-    sig_paste: bool,
-    /// Attest for someone: the claim text already read.
-    at_read: Option<String>,
-    /// Attest for someone: the refusal when the text could not be read or signing was refused.
-    attest_trouble: Option<crate::fault::Fault>,
     /// The terms file of a new grant (dropped or chosen; its fingerprint fills the advanced field).
     terms: Option<TermsFile>,
 }

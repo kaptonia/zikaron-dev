@@ -217,7 +217,6 @@ impl Win {
     pub(super) fn arrive(&mut self, p: Page) {
         match p {
             Page::Audit => self.ux.u3.audit_open = true,
-            Page::Adopt => self.u3_form_open(U3Form::Adopt),
             Page::Succeed => self.u3_form_open(U3Form::Succeed),
             Page::Upstreams => self.ux.u4.vault_by_issuer = true,
             Page::FirstRun => {
@@ -232,7 +231,6 @@ impl Win {
             | Page::Revoke
             | Page::FirstWindow
             | Page::Kit
-            | Page::Depth
             | Page::Reader
             | Page::Check
             | Page::Watch
@@ -284,7 +282,7 @@ impl Win {
     /// The toolbar title of a route.
     pub(super) fn title_of(&self, route: &Route) -> String {
         let rows: &[crate::ledgerx::Row] = self.shell.rows.as_ref().map(|(r, _)| r.as_slice()).unwrap_or(&[]);
-        let entry_title = |id: &str| rows.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| format!("#{} \u{b7} {}", r.seq, t(user_kind_key(r.kind))));
+        let entry_title = |id: &str| rows.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| format!("#{} \u{b7} {}", r.seq, t(row_kind_key(r))));
         match route {
             Route::Root(Place::Home) | Route::Root(Place::Page(_)) => t(Key::NavHome).to_string(),
             Route::Root(Place::SettingsHome) | Route::Root(Place::Settings(_)) => t(Key::NavSettings).to_string(),

@@ -88,7 +88,7 @@ pub(super) fn check_payload(
                 if eps.is_empty() { String::new() } else { crate::lang::t(crate::lang::Key::Tail067).to_string() },
             )
         })?;
-        Ok(crate::auditx::Ground { chain, registry: reg, from_block: from, to_block: from, senders: Vec::new() })
+        Ok(crate::auditx::Ground { chain, registry: reg, from_block: from, to_block: from, senders: Vec::new(), earlier: Vec::new() })
     })();
     shell.checked = None;
     Ok(shell.tasks.spawn(Kind::Check, move || {

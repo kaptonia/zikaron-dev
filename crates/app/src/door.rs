@@ -22,10 +22,13 @@
 use crate::action::{Action, Applied};
 use crate::fault::{Fault, Known};
 use crate::shell::Shell;
-use crate::task::{Done, Kind, Outcome};
+use crate::task::{Done, Kind, Outcome, Spawned};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use zikaron_glue::door::{Reply, Request};
+
+/// The `--originals` word that delivers a grant package's original through the door (the command line's word).
+pub const ORIGINALS_ALL: &str = "all";
 
 /// How long the listener waits for a connected client's request before dropping it, so a silent client
 /// cannot hold up the next one.
@@ -65,19 +68,13 @@ const ROWS: [Row; 11] = [
                 to: one(q, "window-to"),
                 scope_md: one(q, "scope"),
                 upstream: one(q, "upstream"),
+                ledger: String::new(),
             }),
             exclusive: false,
             terms_file: None,
         },
     },
     Row { flags: &["grant", "case"], make: |q| Action::Revoke { grant: one(q, "grant"), case: one(q, "case") } },
-    // Adopting anchors: the command line passes the `--anchors` file's JSON unchanged; it is turned into the
-    // adoption page's rows here ([`anchor_rows`]) and validated by the page's own parser.
-    Row {
-        flags: &["anchors", "attestor", "attestation"],
-        make: |q| Action::AdoptAnchors { rows: anchor_rows(&one(q, "anchors")), attestor: one(q, "attestor"), attestation: one(q, "attestation") },
-    },
-    Row { flags: &[], make: |_| Action::AttestFor { text: String::new(), pin: crate::secret::Secret::default() } },
     Row { flags: &["subject", "note"], make: |q| Action::Annotate { subject: one(q, "subject"), note_md: one(q, "note") } },
     Row { flags: &["subject", "note"], make: |q| Action::Retract { subject: one(q, "subject"), note_md: one(q, "note") } },
     // Sending the queue: whether it is sent or left for the user depends on the setting ([`turn_of`]).
@@ -98,43 +95,24 @@ const ROWS: [Row; 11] = [
             form: one(q, "as"),
             recipient: one(q, "to"),
             recipient_key: one(q, "to-key"),
-            originals: one(q, "originals"),
+            originals: one(q, "originals"), companion: false
         },
     },
     // Verifying a record package on this desktop's networks, as the verify page does (a package addressed to one of
     // its identities opened with it first); `--originals-to`: the originals then taken out there, as the page's
     // "take out originals" does, once the verification has landed ([`Shell::door_step`]).
     Row { flags: &["kit", "originals-to"], make: |q| Action::VerifyWork { path: one(q, "kit"), work: String::new(), then_to: one(q, "originals-to") } },
+    // A grant package of a grant in this ledger, into the folder `--out`, as the grant page's export does:
+    // `--originals all` delivers the grant's work as this machine's index lists it ([`turn_of`]); `--to` seals it to
+    // that root's key in office, found as the page finds the grantee's.
+    Row {
+        flags: &["grant", "originals", "to", "out"],
+        make: |q| Action::ExportGrantFile { id: one(q, "grant"), to: one(q, "out"), original: one(q, "originals"), seal_to: one(q, "to"), key: None },
+    },
+    // Judging this machine's plain exports, and with `--yes` removing what is still as written, as the clean-up
+    // sheet does.
+    Row { flags: &["yes"], make: |q| Action::CleanExports { yes: one(q, "yes") } },
 ];
-
-/// Converts the JSON array from a `--anchors` file into the adoption page's rows, one line per element:
-/// chain id, transaction, payload kind and content, space-separated. Nothing is validated or reshaped here. An
-/// element becomes a line only when it has exactly those four members, an integer chain id and non-empty
-/// strings without white space, so the line reads back as the same four values. Any other element becomes
-/// `-`, which the page's parser (`adoptx::rows_of`) refuses by its line number. Text that is not an array
-/// becomes a single `-`; empty text gives no rows.
-fn anchor_rows(text: &str) -> String {
-    use zikaron::json::Value;
-    const MEMBERS: [&str; 4] = ["chainId", "tx", "payloadKind", "content"];
-    if text.trim().is_empty() {
-        return String::new();
-    }
-    let Ok(Value::Arr(items)) = zikaron::json::parse(text.as_bytes()) else { return "-".to_string() };
-    let word = |v: &Value, k: &str| match (k, v.member(k)?) {
-        ("chainId", Value::Int(n)) => Some(n.to_string()),
-        ("chainId", _) => None,
-        (_, Value::Str(x)) if !x.is_empty() && !x.chars().any(char::is_whitespace) => Some(x.clone()),
-        _ => None,
-    };
-    let line = |e: &Value| -> Option<String> {
-        let Value::Obj(members) = e else { return None };
-        if members.len() != MEMBERS.len() {
-            return None;
-        }
-        MEMBERS.iter().map(|k| word(e, k)).collect::<Option<Vec<_>>>().map(|w| w.join(" "))
-    };
-    items.iter().map(|e| line(e).unwrap_or_else(|| "-".to_string())).collect::<Vec<_>>().join("\n")
-}
 
 /// A row's verb: the one its action names (`Action::verb`).
 fn verb_of(r: &Row) -> &'static str {
@@ -236,6 +214,10 @@ pub enum Doing {
     /// The sending, then the receipt wait it starts (`Kind::Anchor`): `serial` is the one awaited now. Answered
     /// at the receipt.
     Send { answer: Sender<Reply>, serial: u64 },
+    /// An export behind the exit gate (`Kind::Gate`): answered with what the export said when the gate landed.
+    Gate { answer: Sender<Reply>, serial: u64 },
+    /// A clean-up of plain exports, listed (`Kind::CleanList`) or done (`Kind::Clean`).
+    Clean { answer: Sender<Reply>, serial: u64 },
 }
 
 /// What a request turns into in this shell.
@@ -244,6 +226,9 @@ pub enum Turn {
     Act(Action),
     /// Sending what the queue holds, as the queue page's send key does: the estimate first, then the batch.
     Send { count: usize },
+    /// Nothing goes now: the batch out is awaited, and signed again where the switch's one judgement says so
+    /// (`crate::action::await_out`, as the credential road does).
+    Await,
 }
 
 /// Wakes the frame when a request arrives (in the window: a repaint, even when minimized or covered); the
@@ -260,11 +245,16 @@ pub fn turn_of(shell: &Shell, q: &Request) -> Result<Turn, Fault> {
     // Send everything sendable in the queue, as the queue page's send key does, by the switch's one judgement
     // (`zikaron_seal::machine::turn`, the credential road's too). Left queued, and an empty queue, are reported
     // by the action's own rule.
+    // A grant package's original (`all`: the grant's work as this machine's index lists it; `none`, or nothing: none)
+    // goes on as given, taken by the action layer by the one rule every road takes it by.
     if let Action::SendBatch { .. } = act {
+        // The next batch, in ledger order (`Shell::sendable_now`); what waits behind it goes on a later run.
+        let next = shell.sendable_now();
         let count = shell.queue.sendable();
-        return Ok(match zikaron_seal::machine::turn(shell.machine.cli_anchor, count) {
-            zikaron_seal::machine::Turn::Send => Turn::Send { count },
-            zikaron_seal::machine::Turn::Leave | zikaron_seal::machine::Turn::Nothing => Turn::Act(Action::SendAsked { count }),
+        return Ok(match zikaron_seal::machine::turn(shell.machine.cli_anchor, next) {
+            zikaron_seal::machine::Turn::Send => Turn::Send { count: next },
+            zikaron_seal::machine::Turn::Nothing => Turn::Await,
+            zikaron_seal::machine::Turn::Leave => Turn::Act(Action::SendAsked { count }),
         });
     }
     Ok(Turn::Act(act))
@@ -442,6 +432,18 @@ impl Shell {
                     (other, _) => self.door_answer(answer, other),
                 }
             }
+            Turn::Await => {
+                // A receipt wait already running (the start-up resume, say) is the one awaited.
+                if let (true, Some(serial)) = (self.tasks.in_flight(Kind::Anchor), self.tasks.serial_of(Kind::Anchor)) {
+                    self.door_doing = Some(Doing::Send { answer, serial });
+                    return;
+                }
+                match (crate::action::await_out(self), self.tasks.serial_of(Kind::Anchor)) {
+                    (Ok(Spawned::Started), Some(serial)) => self.door_doing = Some(Doing::Send { answer, serial }),
+                    (Ok(_), _) => self.door_send(&answer, refused(&Fault::known(Known::InFlight, Kind::Anchor.as_str().to_string()))),
+                    (Err(f), _) => self.door_send(&answer, refused(&f)),
+                }
+            }
             Turn::Act(act) => {
                 // The passcode is asked only on the desktop, per the action layer's own table.
                 if act.pin_asked().is_some() {
@@ -453,11 +455,14 @@ impl Shell {
                     _ => String::new(),
                 };
                 let got = crate::action::apply(self, act);
-                match (got, self.tasks.serial_of(Kind::Record), self.tasks.serial_of(Kind::Kit), self.tasks.serial_of(Kind::Verify)) {
-                    (Applied::Started(Kind::Record), Some(serial), _, _) => self.door_doing = Some(Doing::Record { answer, serial }),
-                    (Applied::Started(Kind::Kit), _, Some(serial), _) => self.door_doing = Some(Doing::Kit { answer, serial }),
-                    (Applied::Started(Kind::Verify), _, _, Some(serial)) => self.door_doing = Some(Doing::Verify { answer, serial, then_to }),
-                    (other, _, _, _) => self.door_answer(answer, other),
+                let serial_of = |k: Kind| self.tasks.serial_of(k);
+                match got {
+                    Applied::Started(Kind::Record) if serial_of(Kind::Record).is_some() => self.door_doing = serial_of(Kind::Record).map(|serial| Doing::Record { answer, serial }),
+                    Applied::Started(Kind::Kit) if serial_of(Kind::Kit).is_some() => self.door_doing = serial_of(Kind::Kit).map(|serial| Doing::Kit { answer, serial }),
+                    Applied::Started(Kind::Verify) if serial_of(Kind::Verify).is_some() => self.door_doing = serial_of(Kind::Verify).map(|serial| Doing::Verify { answer, serial, then_to }),
+                    Applied::Started(Kind::Gate) if serial_of(Kind::Gate).is_some() => self.door_doing = serial_of(Kind::Gate).map(|serial| Doing::Gate { answer, serial }),
+                    Applied::Started(k @ (Kind::CleanList | Kind::Clean)) if serial_of(k).is_some() => self.door_doing = serial_of(k).map(|serial| Doing::Clean { answer, serial }),
+                    other => self.door_answer(answer, other),
                 }
             }
         }
@@ -489,14 +494,14 @@ impl Shell {
             | Applied::Retracted { id, .. }
             | Applied::Recorded { id, .. }
             | Applied::Granted { id, .. }
-            | Applied::Revoked { id, .. }
-            | Applied::Adopted { id, .. } => wrote(id),
+            | Applied::Revoked { id, .. } => wrote(id),
             Applied::RecordedBatch { ids, stopped, .. } => match (ids.first(), stopped) {
                 (Some(id), _) => wrote(id),
                 (None, Some((_, _, f))) => refused(f),
                 (None, None) => refused(&Fault::known(Known::OutcomeLost, crate::lang::t(crate::lang::Key::TailDoorNothingCame).to_string())),
             },
             Applied::SendAsked { count } => Reply::Queued { count: *count as u64 },
+            Applied::GrantFileExported { path, files, kit_id, taken, left_out, sealed, .. } => Reply::GrantPackage { path: path.clone(), kit_id: kit_id.clone(), files: *files as u64, originals: taken.clone(), left_out: left_out.clone(), sealed: *sealed },
             Applied::Trouble(f) => refused(f),
             Applied::Refused(k) => refused(&Fault::known(Known::InFlight, k.as_str().to_string())),
             other => refused(&Fault::known(Known::OutcomeLost, format!("{other:?}"))),
@@ -608,6 +613,26 @@ impl Shell {
                 }
                 None
             }
+            Doing::Gate { answer, serial } => {
+                let Some(o) = mine(serial) else { return Some(Doing::Gate { answer, serial }) };
+                // The gate passed: the export ran where it landed and its answer is in `gate_said`; refused: its fault.
+                match (&o.result, self.gate_said.take()) {
+                    (Err(f), _) => self.door_send(&answer, refused(f)),
+                    (Ok(_), Some(got)) => self.door_answer(answer, got),
+                    (Ok(_), None) => self.door_send(&answer, Reply::Closed),
+                }
+                None
+            }
+            Doing::Clean { answer, serial } => {
+                let Some(o) = mine(serial) else { return Some(Doing::Clean { answer, serial }) };
+                let reply = match &o.result {
+                    Ok(Done::Cleaned { plan, done }) => cleaned_reply(plan, *done),
+                    Ok(_) => unexpected(Kind::Clean),
+                    Err(f) => refused(f),
+                };
+                self.door_send(&answer, reply);
+                None
+            }
             Doing::Send { answer, serial } => {
                 let Some(o) = mine(serial) else { return Some(Doing::Send { answer, serial }) };
                 let reply = match &o.result {
@@ -653,6 +678,12 @@ fn verified_reply(v: &crate::verifyx::Verified) -> Reply {
     }
 }
 
+/// The door's facts of a clean-up as it landed: what went (or would), what stays and why (`zikaron_seal::exports`).
+pub fn cleaned_reply(plan: &zikaron_seal::exports::Plan, done: bool) -> Reply {
+    let row = |i: &zikaron_seal::exports::Item, why: Option<&zikaron_seal::exports::Why>| zikaron_glue::door::Cleared { kind: i.kind.word().to_string(), path: i.path.clone(), link: i.link.clone(), why: why.map(|w| w.word().to_string()) };
+    Reply::Cleaned { done, removed: plan.remove.iter().map(|i| row(i, None)).collect(), kept: plan.keep.iter().map(|(i, w)| row(i, Some(w))).collect() }
+}
+
 impl Doing {
     fn answer(&self) -> &Sender<Reply> {
         match self {
@@ -661,6 +692,8 @@ impl Doing {
             | Doing::Verify { answer, .. }
             | Doing::Extract { answer, .. }
             | Doing::Estimate { answer, .. }
+            | Doing::Gate { answer, .. }
+            | Doing::Clean { answer, .. }
             | Doing::Send { answer, .. } => answer,
         }
     }

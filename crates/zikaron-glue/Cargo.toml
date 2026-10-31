@@ -1,6 +1,6 @@
 [package]
 name = "zikaron-glue"
-version = "0.1.5"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 
@@ -10,6 +10,9 @@ license = "MIT"
 zikaron = { path = "../zikaron" }
 zikaron-kit = { path = "../zikaron-kit" }
 zikaron-store = { path = "../zikaron-store" }
+# The audit input is assembled in one place (`zikaron_anchor::input::assemble`), which the one reading of a
+# ledger (`book`) calls.
+zikaron-anchor = { path = "../zikaron-anchor" }
 # The operating system's four: entropy for temporary names, owner-only files, a directory's names on disk.
 zikaron-os = { path = "../zikaron-os" }
 

@@ -14,10 +14,12 @@
 
 pub mod agree;
 pub mod batch;
+pub mod book;
 pub mod fingerprint;
 pub mod gate;
 pub mod keep;
 pub mod node;
+pub mod one;
 pub mod recipient;
 pub mod sent;
 pub mod shut;
@@ -78,17 +80,23 @@ pub enum Code {
     NoRegistry,
     /// Every hash asked about the chain already holds from this key: nothing is signed.
     OnChain,
+    /// The chain's head is not yet later in time than this key's latest anchor there (law §5.7: each batch at a later
+    /// block time than the last), after the bounded wait: nothing is signed; asked again later it goes.
+    TooEarly,
     /// The home's write gates (`shut`): its ledger's own entries break its chain; it was handed off to another
     /// place; it is under its read-only mark, not fetched or with newer entries elsewhere.
     Broken,
     HandedOff,
     NotFetched,
     NewerElsewhere,
+    /// A transaction sent (not an anchor: a book call or a transfer, `one`) and not yet included when the wait ended:
+    /// it may still land, and the chain is asked again to tell.
+    NotIncluded,
 }
 
 impl Code {
     /// Every member, in declaration order.
-    pub const ALL: [Code; 37] = [
+    pub const ALL: [Code; 39] = [
         Code::NoEndpoint,
         Code::SettingsShape,
         Code::Unreachable,
@@ -122,10 +130,12 @@ impl Code {
         Code::NoChainId,
         Code::NoRegistry,
         Code::OnChain,
+        Code::TooEarly,
         Code::Broken,
         Code::HandedOff,
         Code::NotFetched,
         Code::NewerElsewhere,
+        Code::NotIncluded,
     ];
 
     /// The code as one word in capitals, spelled as the desktop's closed table spells the refusal it becomes (each
@@ -165,10 +175,12 @@ impl Code {
             Code::NoChainId => "NO_CHAIN_ID",
             Code::NoRegistry => "NO_REGISTRY",
             Code::OnChain => "ON_CHAIN",
+            Code::TooEarly => "TOO_EARLY",
             Code::Broken => "BROKEN",
             Code::HandedOff => "HANDED_OFF",
             Code::NotFetched => "LEDGER_NOT_FETCHED",
             Code::NewerElsewhere => "NEWER_ELSEWHERE",
+            Code::NotIncluded => "NOT_INCLUDED",
         }
     }
 
@@ -247,6 +259,9 @@ pub enum Why {
     Funds { need: u128, have: u128 },
     /// The hashes the chain already holds from this key, and the first one's transaction and block.
     OnChain { names: Vec<String>, tx: String, block: u64 },
+    /// The chain, the time of its head (the lowest every node reached) and the block time the head must pass: the
+    /// latest of this key's anchors.
+    TooEarly { chain: u64, head_time: u64, after: u64 },
     /// No node configured to scan with.
     NoNodes,
     /// A node whose answer to the nonce question did not read as a quantity.

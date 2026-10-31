@@ -382,9 +382,9 @@ fn a_new_grants_record_is_chosen_in_a_sheet() {
     english(|| {
         let ctx = egui::Context::default();
         let shell = probe_shell(&ctx);
-        let row = |seq: u64, note: &str, lamp: app::ledgerx::Lamp, byte: u8| app::ledgerx::Row {
+        let row = |seq: u64, note: &str, lamp: app::ledgerx::Lamp, byte: u8| app::ledgerx::Row { law: zikaron_glue::book::Law::Two,
             seq,
-            kind: zikaron::tokens::EntryType::History,
+            kind: zikaron_glue::book::Kind::History,
             id: format!("{:02x}", byte).repeat(32),
             prev: None,
             author: String::new(),
@@ -415,9 +415,9 @@ fn the_first_rows_lit_block_is_as_tall_as_the_next_rows() {
     english(|| {
         let ctx = egui::Context::default();
         let shell = probe_shell(&ctx);
-        let row = |seq: u64, note: &str, byte: u8| app::ledgerx::Row {
+        let row = |seq: u64, note: &str, byte: u8| app::ledgerx::Row { law: zikaron_glue::book::Law::Two,
             seq,
-            kind: zikaron::tokens::EntryType::History,
+            kind: zikaron_glue::book::Kind::History,
             id: format!("{:02x}", byte).repeat(32),
             prev: None,
             author: String::new(),

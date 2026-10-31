@@ -52,22 +52,21 @@ fn scratch(tag: &str) -> PathBuf {
 
 const EN: [(&str, &str); 1] = [("LANG", "en_US.UTF-8")];
 
-/// The two `--registry` refusals share the first line (`E_ARGS --registry`) and differ on the second:
-/// `--form registry` without it is "this flag is missing"; with `--form bare` it "goes with `--form registry`
-/// only".
+/// `--form registry` without `--registry` is refused as `E_ARGS --registry`, "this flag is missing"; any other form
+/// word is refused as `E_ARGS` on the word, "--form takes registry".
 #[test]
-fn the_two_registry_refusals_are_told_apart_on_the_second_line() {
+fn the_registry_refusals_are_told_apart_on_the_second_line() {
     let w = scratch("d1");
     let hash = format!("0x{}", "11".repeat(32));
     let base = ["anchor", "--endpoint", "31337=http://127.0.0.1:1", "--key", KEY, "--hash", hash.as_str(), "--wait-secs", "1"];
     let mut missing = base.to_vec();
     missing.extend(["--form", "registry"]);
+    let r = run(&w, &missing, &EN);
+    assert_eq!((r.code, r.out.is_empty(), r.line(0).as_str(), r.line(1).as_str()), (2, true, "E_ARGS --registry", "this flag is missing"));
     let mut bare = base.to_vec();
     bare.extend(["--form", "bare", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3"]);
-    for (form, args, said) in [("registry without --registry", missing, "this flag is missing"), ("--registry with bare", bare, "--registry goes with --form registry only")] {
-        let r = run(&w, &args, &EN);
-        assert_eq!((r.code, r.out.is_empty(), r.line(0).as_str(), r.line(1).as_str()), (2, true, "E_ARGS --registry", said), "{form}");
-    }
+    let r = run(&w, &bare, &EN);
+    assert_eq!((r.code, r.out.is_empty(), r.line(1).as_str()), (2, true, "--form takes registry"));
     let _ = std::fs::remove_dir_all(&w);
 }
 

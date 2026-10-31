@@ -69,6 +69,13 @@ mod member {
     pub const TAKEN: &str = "taken";
     pub const VERDICT: &str = "verdict";
     pub const SUBJECT: &str = "subject";
+    pub const DONE: &str = "done";
+    pub const REMOVED: &str = "removed";
+    pub const KEPT: &str = "kept";
+    pub const KIND: &str = "kind";
+    pub const LINK: &str = "link";
+    pub const WHY: &str = "why";
+    pub const SEALED: &str = "sealed";
 }
 
 /// A CLI request: the verb, the named home, and each parsed flag with its value in the order given (a repeated
@@ -154,6 +161,22 @@ pub enum Reply {
     /// The desktop locked, closed the home or quit before the request was answered: a request not yet begun was
     /// not done; one begun may have been (the desktop shows what it did).
     Closed,
+    /// A grant package was written: where, its id, how many files it holds, whether the original went in, and
+    /// whether it was sealed to the root asked.
+    GrantPackage { path: String, kit_id: String, files: u64, originals: Vec<String>, left_out: Vec<String>, sealed: bool },
+    /// The plain exports listed on the desktop's machine, cleared (`done`) or only judged: those removed (or that
+    /// would be) and those kept, each with why (`zikaron_seal::exports`).
+    Cleaned { done: bool, removed: Vec<Cleared>, kept: Vec<Cleared> },
+}
+
+/// One export a clean-up names: its kind's word, where, the address it was given to publish at (left untouched),
+/// and, for one kept, why's word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cleared {
+    pub kind: String,
+    pub path: String,
+    pub link: Option<String>,
+    pub why: Option<String>,
 }
 
 /// One record's facts in a verified package: its entry, its `content`, its original, its anchoring.
@@ -187,6 +210,8 @@ mod kind {
     pub const ON_DESKTOP: &str = "onDesktop";
     pub const REFUSED: &str = "refused";
     pub const CLOSED: &str = "closed";
+    pub const CLEANED: &str = "cleaned";
+    pub const GRANT_PACKAGE: &str = "grantPackage";
 }
 
 impl Reply {
@@ -283,6 +308,32 @@ impl Reply {
                 put(member::EN, s(en));
             }
             Reply::Closed => put(member::REPLY, s(kind::CLOSED)),
+            Reply::GrantPackage { path, kit_id, files, originals, left_out, sealed } => {
+                put(member::REPLY, s(kind::GRANT_PACKAGE));
+                put(member::FILES, Value::Int(*files));
+                put(member::KIT_ID, s(kit_id));
+                put(member::ORIGINALS, Value::Arr(originals.iter().map(|x| s(x)).collect()));
+                put(member::LEFT_OUT, Value::Arr(left_out.iter().map(|x| s(x)).collect()));
+                put(member::PATH, s(path));
+                put(member::SEALED, Value::Bool(*sealed));
+            }
+            Reply::Cleaned { done, removed, kept } => {
+                let row = |c: &Cleared| {
+                    let mut m = vec![(member::KIND.to_string(), s(&c.kind))];
+                    if let Some(l) = &c.link {
+                        m.push((member::LINK.to_string(), s(l)));
+                    }
+                    m.push((member::PATH.to_string(), s(&c.path)));
+                    if let Some(w) = &c.why {
+                        m.push((member::WHY.to_string(), s(w)));
+                    }
+                    Value::Obj(m)
+                };
+                put(member::REPLY, s(kind::CLEANED));
+                put(member::DONE, Value::Bool(*done));
+                put(member::KEPT, Value::Arr(kept.iter().map(row).collect()));
+                put(member::REMOVED, Value::Arr(removed.iter().map(row).collect()));
+            }
         }
         ms.sort_by(|a, b| a.0.cmp(&b.0));
         json::canon_bytes(&Value::Obj(ms))
@@ -358,6 +409,35 @@ impl Reply {
                 en: s(member::EN)?,
             },
             kind::CLOSED => Reply::Closed,
+            kind::GRANT_PACKAGE => {
+                let b = |k: &str| match v.member(k) {
+                    Some(Value::Bool(x)) => Some(*x),
+                    _ => None,
+                };
+                Reply::GrantPackage {
+                    path: s(member::PATH)?,
+                    kit_id: s(member::KIT_ID)?,
+                    files: n(member::FILES)?,
+                    originals: v.member(member::ORIGINALS)?.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
+                    left_out: v.member(member::LEFT_OUT)?.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
+                    sealed: b(member::SEALED)?,
+                }
+            }
+            kind::CLEANED => {
+                let row = |r: &Value| -> Option<Cleared> {
+                    let t = |k: &str| r.member(k).and_then(|x| x.as_str()).map(str::to_string);
+                    Some(Cleared { kind: t(member::KIND)?, path: t(member::PATH)?, link: t(member::LINK), why: t(member::WHY) })
+                };
+                let rows = |k: &str| v.member(k)?.as_arr()?.iter().map(row).collect::<Option<Vec<_>>>();
+                Reply::Cleaned {
+                    done: match v.member(member::DONE)? {
+                        Value::Bool(b) => *b,
+                        _ => return None,
+                    },
+                    removed: rows(member::REMOVED)?,
+                    kept: rows(member::KEPT)?,
+                }
+            }
             _ => return None,
         })
     }
@@ -442,6 +522,12 @@ mod tests {
             Reply::KitRefused { verdict: "v1".into(), subject: Some("a".into()) },
             Reply::KitRefused { verdict: "v2".into(), subject: None },
             Reply::Queued { count: 4 },
+            Reply::GrantPackage { path: "/o/grant-1.zkgrant".into(), kit_id: "0x1".into(), files: 3, originals: vec!["work.txt".into()], left_out: vec!["/gone/work.txt".into()], sealed: false },
+            Reply::Cleaned {
+                done: true,
+                removed: vec![Cleared { kind: "kit".into(), path: "/a".into(), link: Some("https://x/a".into()), why: None }],
+                kept: vec![Cleared { kind: "mirror".into(), path: "/m".into(), link: None, why: Some("changed".into()) }],
+            },
             Reply::OnDesktop,
             Reply::Refused { code: "LOCKED".into(), tail: "t".into(), network: true, zh: "锁".into(), en: "locked".into() },
             Reply::Closed,

@@ -131,14 +131,10 @@ pub enum Kind {
     Ledger,
     /// Send a batch of anchors: estimate gas, send, wait for the receipt.
     Anchor,
-    /// Depth reading: assemble the audit input, the kit core gives the three measures.
-    Depth,
     /// Write a disclosure kit: walk the disk, lay out, self-verify, land.
     Kit,
     /// Read the grant table: walk the ledger and read grants into rows.
     Grants,
-    /// Check adoption anchors row by row: ask the chain about those transactions.
-    Adopt,
     /// Scan one address: where a new key in a succession came from.
     Sighting,
     /// Read someone else's ledger: scan anchors; with bytes, have the core write a report.
@@ -214,6 +210,16 @@ pub enum Kind {
     /// Take a record package's originals out into a folder: the package read again and judged, the originals laid
     /// out, checked and placed, never in the frame (`zikaron_glue::extract`).
     Extract,
+    /// List this machine's plain exports for a clean-up (`exports::plan`): judge what the lists name as it stands on
+    /// disk; nothing is removed. Never in the frame.
+    CleanList,
+    /// Clear this machine's plain exports (`exports::clean`): judge again what the lists name, remove what is still
+    /// as written and rewrite the lists. Never in the frame.
+    Clean,
+    /// Change a seat's key in office (`rotatex`): read where the change stands on the chain (the book, the next key's
+    /// balance and what it will spend), or send one of its transactions (the book's `declare` or `accede`, the next
+    /// key's gas) and wait for it; and estimate what an upgrade to the new law still sends. Never in the frame.
+    Rotate,
 }
 
 impl Kind {
@@ -222,7 +228,7 @@ impl Kind {
         match self {
             // What an interruption would leave half written: a key file, a backup, an export folder, a badge,
             // the key store's own pass, a reconciliation's report.
-            Kind::Keystore | Kind::Backup | Kind::Kit | Kind::Badge | Kind::Vault | Kind::Reconcile | Kind::Migrate | Kind::Seat | Kind::Extract => true,
+            Kind::Keystore | Kind::Backup | Kind::Kit | Kind::Badge | Kind::Vault | Kind::Reconcile | Kind::Migrate | Kind::Seat | Kind::Extract | Kind::Clean => true,
             // Network kinds (a node answers when it answers; each lands whole or not at all, and what it leaves
             // on disk is designed to be picked up again), and read-only kinds.
             Kind::Chain
@@ -231,7 +237,6 @@ impl Kind {
             | Kind::Anchor
             | Kind::Fetch
             | Kind::Review
-            | Kind::Adopt
             | Kind::Sighting
             | Kind::Book
             | Kind::Diligence
@@ -241,7 +246,6 @@ impl Kind {
             | Kind::SelfCheck
             | Kind::Archive
             | Kind::Ledger
-            | Kind::Depth
             | Kind::Grants
             | Kind::Delivery
             | Kind::Held
@@ -254,7 +258,9 @@ impl Kind {
             | Kind::Record
             // A dialog the person has open is not cut short by quitting; nothing of it is on disk.
             | Kind::Path
-            | Kind::CliPath => false,
+            | Kind::CliPath
+            | Kind::CleanList
+            | Kind::Rotate => false,
         }
     }
 
@@ -264,15 +270,13 @@ impl Kind {
     /// new kind must decide.
     pub fn writes_local(self) -> bool {
         match self {
-            Kind::Fetch | Kind::Audit | Kind::Review | Kind::Anchor | Kind::Reconcile | Kind::Keystore | Kind::Record | Kind::Migrate | Kind::Seat => true,
+            Kind::Fetch | Kind::Audit | Kind::Review | Kind::Anchor | Kind::Reconcile | Kind::Keystore | Kind::Record | Kind::Migrate | Kind::Seat | Kind::Clean => true,
             Kind::SelfCheck
             | Kind::Archive
             | Kind::Chain
             | Kind::Ledger
-            | Kind::Depth
             | Kind::Kit
             | Kind::Grants
-            | Kind::Adopt
             | Kind::Sighting
             | Kind::Book
             | Kind::Diligence
@@ -293,11 +297,13 @@ impl Kind {
             | Kind::Extract
             | Kind::Path
             | Kind::CliPath
-            | Kind::ChainTime => false,
+            | Kind::ChainTime
+            | Kind::CleanList
+            | Kind::Rotate => false,
         }
     }
 
-    pub const ALL: [Kind; 38] = [
+    pub const ALL: [Kind; 39] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -305,10 +311,8 @@ impl Kind {
         Kind::Audit,
         Kind::Ledger,
         Kind::Anchor,
-        Kind::Depth,
         Kind::Kit,
         Kind::Grants,
-        Kind::Adopt,
         Kind::Sighting,
         Kind::Book,
         Kind::Diligence,
@@ -336,6 +340,9 @@ impl Kind {
         Kind::Seat,
         Kind::Extract,
         Kind::ChainTime,
+        Kind::Rotate,
+        Kind::CleanList,
+        Kind::Clean,
     ];
 
     /// Whether this kind's readings follow the ledger's source. Exhaustive, so a new kind must decide. Those
@@ -349,9 +356,7 @@ impl Kind {
             | Kind::Reconcile
             | Kind::Audit
             | Kind::Ledger
-            | Kind::Depth
             | Kind::Grants
-            | Kind::Adopt
             | Kind::Sighting
             | Kind::Review
             | Kind::Held
@@ -361,7 +366,7 @@ impl Kind {
             | Kind::Take
             | Kind::Record
             | Kind::Migrate => true,
-            Kind::SelfCheck | Kind::Anchor | Kind::Kit | Kind::Book | Kind::Diligence | Kind::Verify | Kind::Delivery | Kind::Badge | Kind::Check | Kind::Keystore | Kind::Vault | Kind::Publish | Kind::Fetch | Kind::Vet | Kind::Backup | Kind::ReadNet | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Extract | Kind::ChainTime => false,
+            Kind::SelfCheck | Kind::Anchor | Kind::Kit | Kind::Book | Kind::Diligence | Kind::Verify | Kind::Delivery | Kind::Badge | Kind::Check | Kind::Keystore | Kind::Vault | Kind::Publish | Kind::Fetch | Kind::Vet | Kind::Backup | Kind::ReadNet | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Extract | Kind::ChainTime | Kind::Rotate | Kind::CleanList | Kind::Clean => false,
         }
     }
 
@@ -374,10 +379,8 @@ impl Kind {
             Kind::Audit => "audit",
             Kind::Ledger => "ledger",
             Kind::Anchor => "anchor",
-            Kind::Depth => "depth",
             Kind::Kit => "kit",
             Kind::Grants => "grants",
-            Kind::Adopt => "adopt",
             Kind::Sighting => "sighting",
             Kind::Book => "book",
             Kind::Diligence => "diligence",
@@ -405,6 +408,9 @@ impl Kind {
             Kind::Seat => "seat",
             Kind::Extract => "extract",
             Kind::ChainTime => "chainTime",
+            Kind::Rotate => "rotate",
+            Kind::CleanList => "cleanList",
+            Kind::Clean => "clean",
         }
     }
 }
@@ -416,6 +422,12 @@ pub use zikaron_send::batch::{Offer, Stuck};
 /// What a task returns. The background returns only these, and the screen renders by kind.
 #[derive(Clone, Debug)]
 pub enum Done {
+    /// What the chain says for a key change (`Kind::Rotate`): each chain of the basis, and, after a transaction of the
+    /// change fell, its words (hash, gas used, status).
+    Rotation { chains: Vec<crate::rotatex::Chain>, said: Option<String> },
+    /// What the upgrade still sends (`Kind::Rotate`, read for its one confirmation): how many transactions, and their
+    /// estimated cost at the fee cap read now (wei).
+    UpgradeCost { txs: usize, wei: u128 },
     /// The person's answer to the file dialog (`Kind::Path`): the chosen path, `None` on cancel.
     Path(Option<String>),
     /// "Enable command line" turned on or off (`Kind::CliPath`): what is at the install path now, read afterwards.
@@ -435,6 +447,8 @@ pub enum Done {
     Seated(Seated),
     /// A record package's originals were taken out (`Kind::Extract`): what was placed, and the records left.
     Extracted { landed: zikaron_glue::extract::Landed, left: Vec<zikaron_glue::extract::Left> },
+    /// The plain exports judged (`Kind::Clean`), and removed when `done`: what went (or would), what stays and why.
+    Cleaned { plan: zikaron_seal::exports::Plan, done: bool },
     /// The exit gate passed for this export, read for the home at `root`; the export itself runs where this
     /// lands.
     GatePassed { root: Option<std::path::PathBuf>, then: Box<crate::action::Action>, pass: Box<crate::exitgate::Pass> },
@@ -457,6 +471,11 @@ pub enum Done {
         /// Ledger entries and held grants on the whole machine (the "after the last backup" count), or why it
         /// could not be counted (a file that does not open, a locked vault, machine settings that do not read).
         machine_items: Result<u64, crate::fault::Fault>,
+        /// What a whole-machine backup would carry of ledgers (every seat home's entries, and the records among
+        /// them), counted from the files it collects; `None` when they could not be read.
+        backed: Option<(usize, usize)>,
+        /// The ledger's mark this reading was asked at (`Shell::book_mark`).
+        mark: u64,
     },
     /// The chain's time, the latest block's (`Kind::ChainTime`).
     ChainTime(u64),
@@ -495,12 +514,16 @@ pub enum Done {
         rows: Vec<crate::ledgerx::Row>,
         strays: usize,
         handed: Option<String>,
+        /// The ledger's key in office as its lineage reads it, how many times the seat moved to reach it, and whether
+        /// the last move was a change of key (`keyrotation`): what the register's key in office follows
+        /// (`action::follow_office`).
+        office: Option<(String, u64, bool)>,
+        /// Where this seat's upgrade to `zikaron/2` stands, read in the same pass (`upgradex::stage`).
+        upgrade: crate::upgradex::Stage,
         /// The table generation when this pass started (`Shell::rows_gen`); if it changed by the time the
         /// result lands, the reading came from an older source and is not accepted.
         r#gen: u64,
     },
-    /// One depth reading (the kit core's three measures).
-    Depth { work: String, value: zikaron::json::Value },
     /// A kit was written. `root` and `publish` are the home and publication base when the task started (the
     /// index row records them, not the home open when it lands). Attachments from the interface that did not
     /// go in (paths as given): `left_out` were no longer originals of the chosen records when the kit was
@@ -511,12 +534,6 @@ pub enum Done {
     Kit { root: std::path::PathBuf, publish: Option<String>, path: String, kit_id: String, entries: usize, files: usize, pulled: Vec<String>, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, unreadable: Vec<(String, crate::fault::Fault)>, facts: crate::kitsindex::RowFacts },
     /// A grant table.
     Grants { r#gen: u64, rows: Vec<crate::grantx::Row> },
-    /// Checked adoption rows, with the text they were checked against (the results count only for that text).
-    Adopt { proofs: Vec<crate::adoptx::Proof>, rows: String },
-    /// The anchors a key sent, each with the answers to three questions (`address` empty means this key).
-    KeyAnchors { address: String, rows: Vec<crate::adoptx::KeyAnchor> },
-    /// A claim as read, with each anchor's block (empty when not asked).
-    Claim { claim: crate::adoptx::Claim, blocks: Vec<Option<u64>> },
     /// The scan of a new key.
     Sighting { to: String, anchors: usize, asked: usize },
     /// Someone else's ledger.

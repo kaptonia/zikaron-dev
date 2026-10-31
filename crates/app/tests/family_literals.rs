@@ -15,6 +15,27 @@ fn utf8(b: &[u8]) -> String {
     String::from_utf8(b.to_vec()).expect("text")
 }
 
+/// The derivation path of every generation of a seat's key, written as one family with the generation's place
+/// (the group) spelled `g`: every generation from 0 to the most a recovery reading searches is derived at the path
+/// the family spells with `g` replaced by its number, and nowhere else differs. A generation off that form gives no
+/// family (an empty literal), so the register's line for it fails.
+fn generations(role: Role) -> String {
+    let family = |g: u32| -> Option<String> {
+        let text = app::family::path_text_at(role, g);
+        let mut segs: Vec<String> = text.split('/').map(str::to_string).collect();
+        (segs.get(4).map(String::as_str) == Some(g.to_string().as_str())).then(|| {
+            segs[4] = "g".into();
+            segs.join("/")
+        })
+    };
+    let first = family(0);
+    if (1..=app::family::GROUPS_SEARCHED).all(|g| family(g) == first) {
+        first.unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+
 /// Every place a family literal lives in the code, with its value now.
 fn places() -> Vec<(&'static str, String)> {
     vec![
@@ -34,6 +55,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::keybox::SHAPE_V2", app::keybox::SHAPE_V2.into()),
         ("app::keybox::SHAPE_V1", app::keybox::SHAPE_V1.into()),
         ("app::identity::SHAPE", app::identity::SHAPE.into()),
+        ("app::identity::SHAPE_V1", app::identity::SHAPE_V1.into()),
         ("app::machine::SHAPE", app::machine::SHAPE.into()),
         ("app::recordsx::FORM", app::recordsx::FORM.into()),
         ("app::backup::INDEX_FORM", app::backup::INDEX_FORM.into()),
@@ -42,13 +64,15 @@ fn places() -> Vec<(&'static str, String)> {
         ("zikaron_seal::readnets::FORM", zikaron_seal::readnets::FORM.into()),
         ("app::kitsindex::FORM", app::kitsindex::FORM.into()),
         ("zikaron::tokens::SPEC", zikaron::tokens::SPEC.into()),
+        ("zikaron::v2::tokens::SPEC", zikaron::v2::tokens::SPEC.into()),
         ("zikaron_kit::tokens::SPEC_FPM", zikaron_kit::tokens::SPEC_FPM.into()),
         ("zikaron_kit::tokens::SPEC_ACK", zikaron_kit::tokens::SPEC_ACK.into()),
         ("zikaron_kit::tokens::SPEC_KIT", zikaron_kit::tokens::SPEC_KIT.into()),
+        ("zikaron_kit::v2::tokens::SPEC_KIT", zikaron_kit::v2::tokens::SPEC_KIT.into()),
         ("zikaron::tokens::Domain::Entry", zikaron::tokens::Domain::Entry.as_str().into()),
         ("zikaron::tokens::Domain::Adoption", zikaron::tokens::Domain::Adoption.as_str().into()),
+        ("zikaron::v2::tokens::Domain::Entry", zikaron::v2::tokens::Domain::Entry.as_str().into()),
         ("zikaron_kit::tokens::BADGE_PREFIX", zikaron_kit::tokens::BADGE_PREFIX.into()),
-        ("app::adoptx::CLAIM_PREFIX", app::adoptx::CLAIM_PREFIX.into()),
         ("zikaron_glue::recording::FAMILY", zikaron_glue::recording::FAMILY.into()),
         ("app::keybox::LOCAL_INFO", utf8(app::keybox::LOCAL_INFO)),
         ("app::keybox::NAMES_INFO", utf8(app::keybox::NAMES_INFO)),
@@ -58,8 +82,13 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::local::PLACE_DOMAIN", app::local::PLACE_DOMAIN.into()),
         ("app::local::PLACE_KEY_INFO", app::local::PLACE_KEY_INFO.into()),
         ("zikaron_glue::addressed::INFO", zikaron_glue::addressed::INFO.into()),
+        ("zikaron_send::sent::SEAL_INFO", zikaron_send::sent::SEAL_INFO.into()),
         ("app::family::path_text(Author)", app::family::path_text(Role::Author)),
         ("app::family::path_text(Grantee)", app::family::path_text(Role::Grantee)),
+        ("app::family::path_text_at(Author, g)", generations(Role::Author)),
+        ("app::family::path_text_at(Grantee, g)", generations(Role::Grantee)),
+        ("zikaron_anchor::book::row(11155111)", zikaron_anchor::book::row(11_155_111).unwrap_or_default()),
+        ("zikaron_anchor::book::CODE_HASH", zikaron_anchor::book::CODE_HASH.into()),
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
         ("app::trace::SINK_ENV", app::trace::SINK_ENV.into()),
         ("zikaron_os::door::NAME_HEAD", zikaron_os::door::NAME_HEAD.into()),

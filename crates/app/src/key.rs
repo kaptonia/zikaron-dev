@@ -23,7 +23,10 @@
 //! 5. [`reveal_once`]: consumes the `Secret` (so once-only is structural); the string it returns lives in UI
 //!    state and never enters a file;
 //! 6. [`Secret::public`]: the derived public key (compressed), which cannot lead back to the key either;
-//! 7. the key agreement of a record package addressed to this key (`zikaron_seal::addressed::Recipient`, the one
+//! 7. [`Secret::with_plain_key`]: lends the bytes to the anchoring crate for exactly one transaction that is not an
+//!    anchor (a call to the family's succession book, or a plain transfer of gas to a key taking the seat), with
+//!    exactly one caller, and leads to no file;
+//! 8. the key agreement of a record package addressed to this key (`zikaron_seal::addressed::Recipient`, the one
 //!    place below): the bytes go to the sealed layer's Diffie-Hellman for one shared value and nothing else.
 //!    Agreeing decrypts; it signs nothing and leads to no file.
 
@@ -128,6 +131,13 @@ impl Secret {
     /// the core's signing primitive directly. With `pub(in crate::sign)`, the only caller (the sender's signing
     /// port in `sign`) runs `send::sign_at` entirely inside the closure, so the loan is exactly that signature.
     pub(in crate::sign) fn with_tx_key<R>(&self, f: impl FnOnce(&[u8; 32]) -> R) -> R {
+        lent();
+        f(&self.0)
+    }
+
+    /// The signing exit for one transaction that is not an anchor (the succession book's `declare` or `accede`, or a
+    /// plain transfer of gas): visible only to `sign`, whose one caller signs inside the closure (`send::sign_plain`).
+    pub(in crate::sign) fn with_plain_key<R>(&self, f: impl FnOnce(&[u8; 32]) -> R) -> R {
         lent();
         f(&self.0)
     }
@@ -250,7 +260,13 @@ pub(crate) fn seat_slots(entropy: &[u8; crate::family::ENTROPY_BYTES]) -> Option
 /// Derives this seat's key from entropy along the family path (`cryptx` produces the bytes; this wraps them
 /// as a `Secret`).
 pub(crate) fn derived(entropy: &[u8; crate::family::ENTROPY_BYTES], role: crate::roles::Role) -> Option<Secret> {
-    let mut raw = crate::cryptx::derive(entropy, &crate::family::path(role))?;
+    derived_at(entropy, role, crate::family::GROUP)
+}
+
+/// This seat's key of group `group` under these words (`family::path_at`): the key a same-words rotation puts in
+/// office at that generation.
+pub(crate) fn derived_at(entropy: &[u8; crate::family::ENTROPY_BYTES], role: crate::roles::Role, group: u32) -> Option<Secret> {
+    let mut raw = crate::cryptx::derive(entropy, &crate::family::path_at(role, group))?;
     let s = Secret::take(raw);
     zikaron_os::wipe(&mut raw);
     s

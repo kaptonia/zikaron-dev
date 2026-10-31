@@ -11,25 +11,22 @@ pub(super) fn draft_grant(
     let home = shell.home.as_ref().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())
     })?;
-    // A deleted record cannot be the subject of a new grant: refused when all of this record's anchor entries
-    // in this ledger are deleted.
-    let queued: Vec<String> = shell.queue.items.iter().map(|q| q.id.clone()).collect();
-    if crate::retractx::work_deleted(&crate::ledgerx::table(home, None, &queued)?.rows, &d.work) {
-        return Err(crate::fault::Fault::known(
-            crate::fault::Known::EntryRefused,
-            crate::lang::t(crate::lang::Key::Tail231).to_string(),
-        ));
-    }
-    let rows = crate::grantx::table(home)?;
+    // A deleted work, or a clash with an exclusive grant (the double-sale gate), is refused before signing: the
+    // one gate every road that writes a grant asks (`zikaron_seal::terms::may_grant`). The clashing rows are kept
+    // in `clash` for the page to list.
+    let pile = home.ledger()?.pile()?.items;
     let window = window_of(&d.from, &d.to)?;
-    let clash = crate::grantx::conflicts(&rows, &d.work, window);
-    if !clash.is_empty() {
-        let n = clash.len();
-        shell.clash = clash;
-        return Err(crate::fault::Fault::known(
-            crate::fault::Known::Conflict,
-            crate::lang::filln(crate::lang::Key::Tail043, &[&(n).to_string()]),
-        ));
+    match zikaron_seal::terms::may_grant(&pile, &crate::termsx::records(home)?, &d.work, window) {
+        Ok(()) => {}
+        Err(zikaron_seal::terms::Withheld::Deleted) => {
+            return Err(crate::fault::Fault::known(crate::fault::Known::EntryRefused, crate::lang::t(crate::lang::Key::Tail231).to_string()));
+        }
+        Err(zikaron_seal::terms::Withheld::Clash(ids)) => {
+            let n = ids.len();
+            let clash: Vec<crate::grantx::Row> = crate::grantx::table(home)?.into_iter().filter(|r| ids.contains(&r.id)).collect();
+            shell.clash = clash;
+            return Err(crate::fault::Fault::known(crate::fault::Known::Conflict, crate::lang::filln(crate::lang::Key::Tail043, &[&(n).to_string()])));
+        }
     }
     shell.clash.clear();
     // Check the terms document before signing: its digest must equal the terms digest signed into the grant,
@@ -42,7 +39,11 @@ pub(super) fn draft_grant(
         }
     }
     let (head, secret) = ready_to_append(shell)?;
-    let sealed = match crate::grantx::draft(&secret, d, head) {
+    let root = match shell.home.as_ref() {
+        Some(home) => crate::auditx::root_of(&home.ledger()?.pile()?.items)?,
+        None => return Err(crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())),
+    };
+    let sealed = match crate::grantx::draft(&secret, d, head, &root) {
         Ok(x) => {
             shell.flow.sign = crate::anchorx::Step::Done;
             x

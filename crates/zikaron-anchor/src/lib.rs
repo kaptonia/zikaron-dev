@@ -1,10 +1,10 @@
 //! Anchoring and scanning.
 //!
-//! Both anchoring forms, the law §9.4 scan that yields the anchor set and the adoption evidence set, endpoint
-//! recording and replay, the endpoint rule and proof kits. The output is the third and fifth audit inputs
-//! plus the basis, handed to the core for the report.
+//! The registry anchoring form, the law §9.4 scan that yields the anchor set, endpoint recording and replay, the
+//! endpoint rule and the §9.6 reading of proof kits. The output is the third audit input plus the basis, handed
+//! to the core for the report.
 //!
-//! This crate draws no audit conclusion of its own: whether a basis is a `zikaron/1` basis is answered by the
+//! This crate draws no audit conclusion of its own: whether a basis is a `zikaron/2` basis is answered by the
 //! core (asked with an empty-pile audit input), and the report and label come from the core's `audit`. This
 //! crate reads chain bytes into §9.2 records.
 //!
@@ -26,6 +26,7 @@ pub fn seam() {
     zikaron::trace::mark(A2);
 }
 
+pub mod book;
 pub mod deploy;
 pub mod endpoints;
 pub mod input;

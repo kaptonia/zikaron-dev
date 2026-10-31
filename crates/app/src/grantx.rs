@@ -7,7 +7,7 @@
 use crate::fault::{Fault, Known};
 use crate::home::Home;
 use zikaron::json::Value;
-use zikaron::tokens::EntryType;
+use zikaron_glue::book::Kind as EntryType;
 
 // ───────────────────────── Drafting (law §6.3) ─────────────────────────
 
@@ -24,6 +24,9 @@ pub struct Draft {
     pub scope_md: String,
     /// The kit reading (treated as data by law §6.10); the page labels it "kit reading, not base grammar".
     pub upstream: String,
+    /// The root of the ledger the grant is published in (law §6.3 `ledger`, §7.3). Not a form cell: [`draft`]
+    /// writes this ledger's root here whatever the form held, so every grant this desk signs names its root.
+    pub ledger: String,
 }
 
 /// Lays out law §6.3's body. Key names are JSON keys, not spec tokens (as in `entryx`).
@@ -53,6 +56,9 @@ pub fn grant_body(d: &Draft) -> Result<Value, Fault> {
     }
     if !d.upstream.trim().is_empty() {
         body.push(("upstream".to_string(), Value::Str(d.upstream.trim().to_string())));
+    }
+    if !d.ledger.trim().is_empty() {
+        body.push(("ledger".to_string(), Value::Str(d.ledger.trim().to_ascii_lowercase())));
     }
     let (f, t) = (d.from.trim(), d.to.trim());
     match (f.is_empty(), t.is_empty()) {
@@ -84,17 +90,20 @@ pub fn grant_body(d: &Draft) -> Result<Value, Fault> {
     Ok(Value::Obj(body))
 }
 
-/// Drafts a grant's bytes.
+/// Drafts a grant's bytes, naming `ledger` (this ledger's root address) as the ledger it is published in: once the
+/// ledger has changed hands its signing key is not its root, and a reader audits the grant under the root the grant
+/// names (kit/2 §5.1 step 4, §7.1).
 ///
 /// Recording and queueing are separate steps in the action, each with its own status colour.
 pub fn draft(
     secret: &crate::key::Secret,
     d: &Draft,
     head: (u64, String),
+    ledger: &str,
 ) -> Result<crate::entryx::Sealed, Fault> {
     // Mark the trace here too, so direct calls that bypass `apply` (tests, the CLI) are traced.
     crate::trace::mark(crate::feature::Feature::W7);
-    let body = grant_body(d)?;
+    let body = grant_body(&Draft { ledger: ledger.to_string(), ..d.clone() })?;
     crate::entryx::seal(
         secret,
         EntryType::Grant.as_str(),
@@ -192,18 +201,9 @@ fn text<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     }
 }
 
-/// A grant's window (law §6.3); also used for grants in other people's ledgers.
+/// A grant's window (law §6.3); also used for grants in other people's ledgers (`zikaron_seal::terms::window_of`).
 pub fn window_of(body: &Value) -> Option<(u64, u64)> {
-    let Value::Obj(m) = body else { return None };
-    let (_, w) = m.iter().find(|(k, _)| k == "window")?;
-    let Value::Obj(ws) = w else { return None };
-    let g = |k: &str| -> Option<u64> {
-        ws.iter().find(|(n, _)| n == k).and_then(|(_, x)| match x {
-            Value::Int(n) => Some(*n),
-            _ => None,
-        })
-    };
-    Some((g("from")?, g("to")?))
+    zikaron_seal::terms::window_of(body)
 }
 
 /// Reads the register once: one row per grant in the ledger. A grant counts as revoked when a revocation in
@@ -214,9 +214,9 @@ pub fn table(home: &Home) -> Result<Vec<Row>, Fault> {
     let survey = home
         .ledger()?
         .survey()?;
-    let mut entries: Vec<zikaron::entry::Entry> = Vec::new();
+    let mut entries: Vec<zikaron_glue::book::Entry> = Vec::new();
     for b in &survey.items {
-        if let Ok(e) = zikaron::entry::check(b) {
+        if let Ok(e) = zikaron_glue::book::check(b) {
             entries.push(e);
         }
     }
@@ -261,30 +261,17 @@ pub fn filter(rows: &[Row], grantee: &str, work: &str) -> Vec<Row> {
         .collect()
 }
 
-/// Whether two windows overlap. A side without a window counts as "forever" (law §6.3: what a grant without
-/// a window means is up to the terms), so it overlaps anything.
+/// Whether two windows overlap (`zikaron_seal::terms::overlaps`).
 pub fn overlaps(a: Option<(u64, u64)>, b: Option<(u64, u64)>) -> bool {
-    match (a, b) {
-        (Some((a0, a1)), Some((b0, b1))) => a0 <= b1 && b0 <= a1,
-        _ => true,
-    }
+    zikaron_seal::terms::overlaps(a, b)
 }
 
-/// The double-sale gate: fires only when the record matches, the windows overlap, and the existing grant
-/// carries the local exclusive flag.
-///
-/// The third condition is the limit: terms are a hash, so exclusivity cannot be read from them by machine.
-/// The gate enforces the author's own note of exclusivity at issuance, not a spec rule that two grants
-/// exclude each other (law §6.3: two grants say nothing about each other). The page says so.
+/// The double-sale gate's rows: the grants a new grant of `work` over `window` clashes with, as every road judges
+/// them (`zikaron_seal::terms::clashes`).
 pub fn conflicts(rows: &[Row], work: &str, window: Option<(u64, u64)>) -> Vec<Row> {
-    let w = work.trim().to_ascii_lowercase();
-    rows.iter()
-        .filter(|r| !r.revoked)
-        .filter(|r| r.exclusive)
-        .filter(|r| r.work.to_ascii_lowercase() == w)
-        .filter(|r| overlaps(r.window, window))
-        .cloned()
-        .collect()
+    let held: Vec<zikaron_seal::terms::Held> = rows.iter().map(|r| zikaron_seal::terms::Held { id: r.id.clone(), work: r.work.clone(), window: r.window, revoked: r.revoked, exclusive: r.exclusive }).collect();
+    let ids = zikaron_seal::terms::clashes(&held, work, window);
+    rows.iter().filter(|r| ids.contains(&r.id)).cloned().collect()
 }
 
 // ───────────────────────── Revocation flow ─────────────────────────
@@ -328,7 +315,7 @@ pub fn story(home: &Home, grant_id: &str) -> Result<Story, Fault> {
         .survey()?;
     let mut revocations: Vec<(String, Option<String>)> = Vec::new();
     for b in &survey.items {
-        let Ok(e) = zikaron::entry::check(b) else { continue };
+        let Ok(e) = zikaron_glue::book::check(b) else { continue };
         if e.kind != EntryType::Revocation {
             continue;
         }

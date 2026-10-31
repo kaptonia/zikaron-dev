@@ -44,7 +44,7 @@ fn log_of(registry: [u8; 20], from: [u8; 20], hash: &str, tx: u8) -> String {
 
 /// The entry the bench's batch of one sends, and the account it sends from.
 fn batch_of(shell: &app::shell::Shell) -> (String, [u8; 20]) {
-    (shell.queue.take_ids(1).first().cloned().expect("a queued entry"), shell.anchor.expect("an anchor key").0)
+    (shell.next_batch(1).first().cloned().expect("a queued entry"), shell.anchor.expect("an anchor key").0)
 }
 
 /// Forms of the question asked before signing: the hash held by this key through this registry (refused

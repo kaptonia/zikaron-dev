@@ -104,7 +104,6 @@ fn a_misuse_writes_not_one_byte_to_stdout() {
         vec!["conjure"],
         vec!["keygen", "--seed", "1"],
         vec!["badge", "--decode", "/nowhere/at/all"],
-        vec!["depth", "--ledger", "book"],
     ] {
         let r = run_in(&w, &args);
         assert_eq!(r.code, 2, "{args:?} 该退 2");
@@ -212,7 +211,7 @@ fn a_world_that_cannot_answer_is_not_a_world_that_answers_no() {
     let r = run_in(
         &w,
         &[
-            "anchor", "--endpoint", &ep, "--key", A_KEY, "--form", "bare",
+            "anchor", "--endpoint", &ep, "--key", A_KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3",
             "--hash", &format!("0x{}", "11".repeat(32)), "--wait-secs", "2",
         ],
     );
@@ -306,9 +305,6 @@ fn no_law_literal_lives_outside_the_bases() {
     let forbidden = [
         "\"zikaron/1\"",
         "\"zikaron.kit/1\"",
-        "\"zikaron.fpm/1\"",
-        "\"zikaron.ack/1\"",
-        "\"zikaron/1-adoption\"",
         "\"KIT_OK\"",
         "\"BADGE_OK\"",
         "\"genesis\"",
@@ -351,7 +347,7 @@ fn every_flag_a_verb_asks_for_lives_in_the_flag_table() {
 #[test]
 fn the_verbs_are_counted_and_each_one_answers() {
     let names = zikaron_cli::verbs::VERBS;
-    assert_eq!(names.len(), 26);
+    assert_eq!(names.len(), 24);
     let text = src("verbs.rs");
     for v in names {
         assert!(text.contains(&format!("\"{v}\" =>")), "{v} 没有分发的落点");
@@ -359,7 +355,7 @@ fn the_verbs_are_counted_and_each_one_answers() {
     let mut sorted = names.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    assert_eq!(sorted.len(), 26, "二十六个名字里有重的");
+    assert_eq!(sorted.len(), 24, "二十四个名字里有重的");
 }
 
 #[test]
@@ -507,32 +503,13 @@ fn a_selector_that_matched_nothing_is_a_refusal_not_an_empty_green_bundle() {
 }
 
 #[test]
-fn a_document_the_law_refused_never_reaches_the_out_path() {
-    let w = scratch("no-land");
-    // An acknowledgement that does not pair with its manifest (the signer has no row): exit 1 and nothing at
-    // the `--out` path.
-    let rows = format!(
-        "[{{\"recipient\":\"0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc\",\"variant\":\"0x{}\"}}]",
-        "e1".repeat(32)
-    );
-    std::fs::write(w.join("rows.json"), rows).expect("写不下");
-    let f = run_in(&w, &["fpm-sign", "--key", A_KEY, "--work", &format!("0x{}", "c1".repeat(32)), "--rows", "rows.json", "--note", "", "--out", "fpm.json"]);
-    assert_eq!(f.code, 0);
-    assert!(w.join("fpm.json").is_file(), "肯定的答该落盘");
-    let r = run_in(&w, &["ack-sign", "--key", A_KEY, "--fpm-doc", "fpm.json", "--variant", &format!("0x{}", "e1".repeat(32)), "--note", "", "--out", "ack.json"]);
-    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.out));
-    assert!(String::from_utf8_lossy(&r.out).contains("ACK_NO_ROW"));
-    assert!(!w.join("ack.json").exists(), "配不上的那一份不该躺在盘上");
-}
-
-#[test]
 fn anchor_refuses_to_quietly_drop_the_endpoints_it_will_not_use() {
     let w = scratch("one-chain");
     let r = run_in(
         &w,
         &[
             "anchor", "--endpoint", "1=http://127.0.0.1:1", "--endpoint", "2=http://127.0.0.1:2",
-            "--key", A_KEY, "--form", "bare", "--hash", &format!("0x{}", "11".repeat(32)),
+            "--key", A_KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &format!("0x{}", "11".repeat(32)),
         ],
     );
     assert_eq!(r.code, 2, "多给端点该是误用");
@@ -579,30 +556,17 @@ fn a_refused_kit_export_answers_in_the_shape_the_cli_schema_names() {
 #[test]
 fn landing_a_document_never_clobbers_and_never_leaves_a_short_one() {
     let w = scratch("landing");
-    let rows = format!(
-        "[{{\"recipient\":\"0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc\",\"variant\":\"0x{}\"}}]",
-        "e1".repeat(32)
-    );
-    std::fs::write(w.join("rows.json"), rows).expect("写不下");
-    let work = format!("0x{}", "c1".repeat(32));
-    let sign = |out: &str| -> Ran {
-        run_in(
-            &w,
-            &["fpm-sign", "--key", A_KEY, "--work", &work, "--rows", "rows.json", "--note", "", "--out", out],
-        )
-    };
+    assert_eq!(run_in(&w, &["init", "--ledger", "book", "--key", A_KEY, "--statement", "开端"]).code, 0);
+    let sign = |out: &str| -> Ran { run_in(&w, &["audit", "--ledger", "book", "--out", out]) };
 
-    // Success: the written file equals the answer's document byte for byte.
+    // Success: the written file is the audit input this pass assembled, whole.
     let r = sign("fpm.json");
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.out));
-    let answered = String::from_utf8_lossy(&r.out)
-        .split("\"doc\":\"")
-        .nth(1)
-        .and_then(|x| x.split("\",\"").next())
-        .expect("答里没有 doc")
-        .replace("\\\"", "\"");
-    let landed = std::fs::read_to_string(w.join("fpm.json")).expect("落下去的档读不出");
-    assert_eq!(landed, answered, "落下去的与答的不是同一份");
+    let landed = std::fs::read(w.join("fpm.json")).expect("落下去的档读不出");
+    let v = zikaron::json::parse(&landed).expect("落下去的不是一枚 JSON");
+    for k in ["anchors", "basis", "pile", "root"] {
+        assert!(v.member(k).is_some(), "落下去的输入少了 {k}");
+    }
 
     // Refusal one: the path is taken; refused by name, and the existing bytes are unchanged.
     let before = std::fs::read(w.join("fpm.json")).expect("读不出");
@@ -721,10 +685,10 @@ fn not_one_path_that_exits_two_writes_a_byte_to_stdout() {
         vec!["annotate", "--ledger", "b", "--key", A_KEY, "--seq", "1"],
         vec!["retract", "--ledger", "b", "--key", A_KEY, "--seq", "1"],
         vec!["retract", "--ledger", "b", "--key", A_KEY, "--subject", "0x12", "--prev", "0x12"],
-        vec!["anchor", "--endpoint", "1=http://127.0.0.1:1", "--key", bad_key, "--form", "bare", "--hash", &h32],
+        vec!["anchor", "--endpoint", "1=http://127.0.0.1:1", "--key", bad_key, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &h32],
         vec!["anchor", "--endpoint", "1=http://127.0.0.1:1", "--key", A_KEY, "--form", "gossip", "--hash", &h32],
-        vec!["anchor", "--endpoint", "nonsense", "--key", A_KEY, "--form", "bare", "--hash", &h32],
-        vec!["anchor", "--endpoint", "1=http://a", "--endpoint", "2=http://b", "--key", A_KEY, "--form", "bare", "--hash", &h32],
+        vec!["anchor", "--endpoint", "nonsense", "--key", A_KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &h32],
+        vec!["anchor", "--endpoint", "1=http://a", "--endpoint", "2=http://b", "--key", A_KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &h32],
         vec!["scan", "--basis", "x"],
         vec!["scan", "--fixture", "/nowhere", "--endpoint", "1=http://127.0.0.1:1"],
         vec!["audit"],
@@ -780,7 +744,7 @@ fn the_cli_schema_lists_every_flag_the_code_knows() {
     real.dedup();
     assert_eq!(real.len(), m, "码里的旗名闭表有重名");
     assert_eq!(listed, real, "§八 与旗名闭表对不上");
-    assert_eq!(listed.len(), 62, "the flag count changed; update the flag count stated in CLI-SCHEMA.md");
+    assert_eq!(listed.len(), 54, "the flag count changed; update the flag count stated in CLI-SCHEMA.md");
 }
 
 // init: one ledger, one root.
@@ -929,7 +893,7 @@ fn a_write_by_hand_into_a_ledger_that_already_holds_two_roots_is_refused() {
     assert_eq!(files_of(&w.join("b")), before, "零条目落地");
     // Naming the root (`--root`) picks a line in such a ledger: the gate audits under that root (the same one
     // the tip is looked up under), and a write by the key that holds it succeeds.
-    let author = files_of(&w.join("one")).into_iter().find_map(|(_, b)| zikaron::entry::check(&b).ok()).map(|e| e.author).expect("创世作者");
+    let author = files_of(&w.join("one")).into_iter().find_map(|(_, b)| zikaron_glue::book::check(&b).ok()).map(|e| e.author).expect("创世作者");
     let named = run_in(&w, &["history", "--ledger", "b", "--key", A_KEY, "--root", &author, "--content", &h32, "--mark", "v1", "--toolchain", &h32]);
     assert_eq!(named.code, 0, "点名根之后照写:{}", String::from_utf8_lossy(&named.out));
 }
@@ -985,8 +949,13 @@ fn a_retraction_lands_in_the_convention_shape_and_the_audit_lists_it_without_mov
     let after = run_in(&w, &["audit", "--ledger", "b"]);
     assert_eq!(after.code, before.code, "删掉一条存证不改审计的码");
     assert_eq!(member_of(&after, "label"), member_of(&before, "label"), "标签不因约定条目而变");
+    let count = |r: &Ran| match member_of(r, "entries") {
+        Some(zikaron::json::Value::Int(n)) => n,
+        other => panic!("entries is a count: {other:?}"),
+    };
+    assert_eq!(count(&after), count(&before) + 1, "审计数得到这一条");
     let unknown = format!("{:?}", member_of(&after, "unknown_type"));
-    assert!(unknown.contains(id.trim_start_matches("0x")), "审计的 unknown_type 里列得出这一条:{unknown}");
+    assert!(!unknown.contains(id.trim_start_matches("0x")), "法内类型不入 unknown_type:{unknown}");
     let _ = std::fs::remove_dir_all(&w);
 }
 
@@ -1089,4 +1058,182 @@ fn the_repeated_flags_are_the_ones_read_many_times() {
     table.dedup();
     // `desk.rs` reads a home row's flags generically (`many(flag)`): `kit-export`'s `entry`, already in the table.
     assert_eq!(read, table, "flags read many times against the table of repeated flags");
+}
+
+// migrate: continuing a plain old-law ledger under the new law (law §12.6).
+
+/// A plain ledger folder of old-law entries alone, written by `key`: a genesis and a history, and with `closed`
+/// the succession of the key to itself that closes it. Returns the ids in order.
+fn an_old_ledger(dir: &Path, closed: bool) -> Vec<String> {
+    use zikaron_glue::book::{self, Law};
+    let key = zikaron::hexfmt::scalar32(A_KEY).expect("a key");
+    let author = zikaron_cli::entry::address(&key).expect("an address");
+    std::fs::create_dir_all(dir).expect("建目录");
+    let o = |m: Vec<(&str, zikaron::json::Value)>| zikaron::json::Value::Obj(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+    let st = |x: &str| zikaron::json::Value::Str(x.to_string());
+    let h32 = |b: &str| format!("0x{}", b.repeat(32));
+    let mut ids: Vec<String> = Vec::new();
+    let mut lay = |kind: &str, body: zikaron::json::Value| {
+        let seq = ids.len() as u64;
+        let e = zikaron_cli::entry::seal_under(Law::One, &author, kind, seq, ids.last().map(String::as_str), body, &key).expect("sealed");
+        std::fs::write(dir.join(format!("{}.entry", e.entry.id_hex().trim_start_matches("0x"))), &e.bytes).expect("laid");
+        ids.push(e.entry.id_hex());
+    };
+    lay("genesis", o(vec![("statement_md", st("旧法的开端"))]));
+    lay("history", o(vec![("content", st(&h32("0a"))), ("mode", o(vec![("mark", st("v1")), ("toolchain", st(&h32("0b")))]))]));
+    if closed {
+        lay("succession", book::closing_body(&author, 1, "迁至新法"));
+    }
+    ids
+}
+
+#[test]
+fn an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once() {
+    let w = scratch("migrate");
+    let ids = an_old_ledger(&w.join("old"), false);
+    let h32 = format!("0x{}", "ab".repeat(32));
+    // Not moved: a write is refused by name and not one byte lands.
+    let before = files_of(&w.join("old"));
+    let r = run_in(&w, &["history", "--ledger", "old", "--key", A_KEY, "--content", &h32, "--mark", "v1", "--toolchain", &h32]);
+    assert_eq!((r.code, reason_of(&r)), (1, "E_NOT_MOVED".to_string()), "{}", String::from_utf8_lossy(&r.out));
+    assert_eq!(files_of(&w.join("old")), before, "零条目落地");
+    // Moved: the closing succession after the old tip and the continuing genesis, two entries.
+    let m = run_in(&w, &["migrate", "--ledger", "old", "--key", A_KEY, "--effective", "1"]);
+    assert_eq!(m.code, 0, "{}", String::from_utf8_lossy(&m.out));
+    assert_eq!(files_of(&w.join("old")).len(), ids.len() + 2);
+    let closing = text_of(&m, "closing");
+    let continuing = text_of(&m, "continuing");
+    let shown = run_in(&w, &["show", "--ledger", "old", "--entry", continuing.trim_start_matches("0x")]);
+    let body = String::from_utf8_lossy(&shown.out).into_owned();
+    assert!(body.contains(&closing) && body.contains("continues"), "the genesis continues the closing succession: {body}");
+    // Moved once: again is refused by name.
+    let again = run_in(&w, &["migrate", "--ledger", "old", "--key", A_KEY]);
+    assert_eq!((again.code, reason_of(&again)), (1, "E_ALREADY_MOVED".to_string()));
+    // After it, the new segment is written: its first entry after the genesis is at seq 1.
+    let after = run_in(&w, &["history", "--ledger", "old", "--key", A_KEY, "--content", &h32, "--mark", "v1", "--toolchain", &h32]);
+    assert_eq!(after.code, 0, "{}", String::from_utf8_lossy(&after.out));
+    assert!(matches!(member_of(&after, "seq"), Some(zikaron::json::Value::Int(1))));
+}
+
+#[test]
+fn a_move_cut_after_its_closing_succession_writes_the_genesis_alone() {
+    let w = scratch("migrate-resume");
+    let ids = an_old_ledger(&w.join("old"), true);
+    let m = run_in(&w, &["migrate", "--ledger", "old", "--key", A_KEY, "--effective", "1"]);
+    assert_eq!(m.code, 0, "{}", String::from_utf8_lossy(&m.out));
+    assert_eq!(text_of(&m, "closing"), ids[2], "the closing succession already there is the one continued");
+    assert_eq!(files_of(&w.join("old")).len(), ids.len() + 1, "one entry more: the genesis");
+}
+
+// Someone's old archive is read under the law it was written in (W30; kit-v2 §10.3), and a continued ledger is one
+// ledger under one root (law §12.6).
+
+/// A `zikaron/1` ledger that never moved, handed over as a 0.1.x record package (`zikaron.kit/1`, one file):
+/// `audit` answers the frozen `zikaron/1` core's report over it, its three entries read. Guards the reader of an
+/// old package, who was told "complete, no entries" with every entry `E_SPEC` under the new law.
+#[test]
+fn an_old_archive_is_audited_by_the_law_it_was_written_in() {
+    let w = scratch("audit-old-kit");
+    let ids = an_old_ledger(&w.join("old"), true);
+    let entries: Vec<Vec<u8>> = ids.iter().map(|id| std::fs::read(w.join("old").join(format!("{}.entry", id.trim_start_matches("0x")))).expect("an entry")).collect();
+    let kit = zikaron_glue::pack::companion_bytes(&zikaron_glue::pack::Bundle { entries, ..Default::default() }).expect("a kit/1 package");
+    std::fs::write(w.join("old.zkit"), kit).expect("the package");
+    for place in ["old.zkit", "old"] {
+        let r = run_in(&w, &["audit", "--ledger", place]);
+        assert_eq!(r.code, 0, "{place}: {}", String::from_utf8_lossy(&r.out));
+        assert!(matches!(member_of(&r, "entries"), Some(zikaron::json::Value::Int(3))), "{place}: three entries read: {}", String::from_utf8_lossy(&r.out));
+        assert!(matches!(member_of(&r, "malformed"), Some(zikaron::json::Value::Arr(m)) if m.is_empty()), "{place}: none malformed");
+        assert!(member_of(&r, "continues").is_none(), "{place}: the old law's report, which has no continuation");
+        assert_eq!(text_of(&r, "label"), "COMPLETE");
+    }
+}
+
+/// `init` on a ledger moved to the new law: its old genesis and the genesis that continues it are one root, named;
+/// a second root by another key beside them is still a fork. Guards whoever runs `init` after an upgrade, and the
+/// script that branches on its reason.
+#[test]
+fn init_on_a_continued_ledger_names_its_one_root() {
+    let w = scratch("init-continued");
+    an_old_ledger(&w.join("old"), false);
+    let m = run_in(&w, &["migrate", "--ledger", "old", "--key", A_KEY, "--effective", "1"]);
+    assert_eq!(m.code, 0, "{}", String::from_utf8_lossy(&m.out));
+    let before = files_of(&w.join("old"));
+    let r = run_in(&w, &["init", "--ledger", "old", "--key", A_KEY, "--statement", "再开一次"]);
+    assert_eq!((r.code, reason_of(&r)), (1, "E_ALREADY_ROOTED".to_string()), "{}", String::from_utf8_lossy(&r.out));
+    let author = zikaron_cli::entry::address(&zikaron::hexfmt::scalar32(A_KEY).expect("a key")).expect("an address");
+    assert_eq!(text_of(&r, "author"), author);
+    assert_eq!(files_of(&w.join("old")), before, "零条目落地");
+    // Another key's genesis beside the continued ledger: two roots.
+    let other = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
+    assert_eq!(run_in(&w, &["init", "--ledger", "stranger", "--key", other, "--statement", "别人的开端"]).code, 0);
+    for (name, bytes) in files_of(&w.join("stranger")) {
+        std::fs::write(w.join("old").join(name), bytes).expect("拷条目档");
+    }
+    let before = files_of(&w.join("old"));
+    let r = run_in(&w, &["init", "--ledger", "old", "--key", A_KEY, "--statement", "再开一次"]);
+    assert_eq!((r.code, reason_of(&r)), (1, "E_TIP_FORKED".to_string()), "{}", String::from_utf8_lossy(&r.out));
+    assert_eq!(files_of(&w.join("old")), before, "零条目落地");
+}
+
+/// A chain of grants whose issuers never moved (0.1.x grants, each hop a `zikaron/1` grant of a `zikaron/1` ledger):
+/// read under the law they were written in, by the `zikaron.kit/1` core, so a hop its issuer revoked fails the
+/// chain at that hop. Guards whoever holds 0.1.x chained grants: the new law's reading leaves a revoked hop
+/// unknown, and the chain read `PARTIAL`.
+#[test]
+fn an_old_chain_is_checked_by_the_law_it_was_written_in() {
+    use zikaron_glue::book::Law;
+    let w = scratch("chain-old");
+    let o = |m: Vec<(&str, zikaron::json::Value)>| zikaron::json::Value::Obj(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+    let st = |x: &str| zikaron::json::Value::Str(x.to_string());
+    let h32 = |b: &str| format!("0x{}", b.repeat(32));
+    // An old-law ledger of `key` in `dir`: each entry after the last, by kind and body; returns the ids.
+    let lay = |dir: &Path, key: &str, entries: Vec<(&str, zikaron::json::Value)>| -> Vec<String> {
+        let k = zikaron::hexfmt::scalar32(key).expect("a key");
+        let author = zikaron_cli::entry::address(&k).expect("an address");
+        std::fs::create_dir_all(dir).expect("建目录");
+        let mut ids: Vec<String> = Vec::new();
+        for (kind, body) in entries {
+            let e = zikaron_cli::entry::seal_under(Law::One, &author, kind, ids.len() as u64, ids.last().map(String::as_str), body, &k).expect("sealed");
+            std::fs::write(dir.join(format!("{}.entry", e.entry.id_hex().trim_start_matches("0x"))), &e.bytes).expect("laid");
+            ids.push(e.entry.id_hex());
+        }
+        ids
+    };
+    let b_key = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
+    let b_addr = zikaron_cli::entry::address(&zikaron::hexfmt::scalar32(b_key).expect("a key")).expect("an address");
+    let genesis = || ("genesis", o(vec![("statement_md", st("旧法的开端"))]));
+    // A grants B; B grants on under it; then A revokes its grant.
+    let a = lay(&w.join("a"), A_KEY, vec![genesis(), ("grant", o(vec![("grantee", st(&b_addr)), ("terms", st(&h32("71"))), ("work", st(&h32("44")))]))]);
+    let b = lay(&w.join("b"), b_key, vec![genesis(), ("grant", o(vec![("grantee", st(&h32("cc")[..42])), ("terms", st(&h32("72"))), ("upstream", st(&a[1])), ("work", st(&h32("44")))]))]);
+    let grant_file = |dir: &str, id: &str| {
+        let p = w.join(format!("{dir}-grant.entry"));
+        std::fs::copy(w.join(dir).join(format!("{}.entry", id.trim_start_matches("0x"))), &p).expect("the grant");
+        p
+    };
+    let (ga, gb) = (grant_file("a", &a[1]), grant_file("b", &b[1]));
+    // A's ledger again, with the revocation of that grant after it.
+    std::fs::create_dir_all(w.join("a-revoked")).expect("建目录");
+    for (name, bytes) in files_of(&w.join("a")) {
+        std::fs::write(w.join("a-revoked").join(name), bytes).expect("拷条目档");
+    }
+    let k = zikaron::hexfmt::scalar32(A_KEY).expect("a key");
+    let author = zikaron_cli::entry::address(&k).expect("an address");
+    let rev = zikaron_cli::entry::seal_under(Law::One, &author, "revocation", 2, Some(&a[1]), o(vec![("grant", st(&a[1]))]), &k).expect("sealed");
+    std::fs::write(w.join("a-revoked").join(format!("{}.entry", rev.entry.id_hex().trim_start_matches("0x"))), &rev.bytes).expect("laid");
+    let input = |ledger: &str, name: &str| {
+        let r = run_in(&w, &["audit", "--ledger", ledger, "--out", name]);
+        assert!(w.join(name).is_file(), "{ledger}: {}", String::from_utf8_lossy(&r.out));
+        name.to_string()
+    };
+    let (ia, ir, ib) = (input("a", "a.json"), input("a-revoked", "a-revoked.json"), input("b", "b.json"));
+    let hop = |g: &Path, i: &str| format!("{}={}", g.display(), w.join(i).display());
+    // Not revoked: no hop fails.
+    let r = run_in(&w, &["chain-check", "--hop", &hop(&ga, &ia), "--hop", &hop(&gb, &ib), "--now", "150"]);
+    assert_ne!(text_of(&r, "verdict"), "FAIL", "{}", String::from_utf8_lossy(&r.out));
+    // Revoked by its issuer: the chain fails at hop 0.
+    let r = run_in(&w, &["chain-check", "--hop", &hop(&ga, &ir), "--hop", &hop(&gb, &ib), "--now", "150"]);
+    assert_eq!((r.code, text_of(&r, "verdict")), (1, "FAIL".to_string()), "{}", String::from_utf8_lossy(&r.out));
+    let failing = member_of(&r, "failing").expect("a failing point");
+    assert_eq!(failing.member("kind").and_then(|x| x.as_str()), Some("hop"), "{}", String::from_utf8_lossy(&r.out));
+    assert!(matches!(failing.member("index"), Some(zikaron::json::Value::Int(0))), "{}", String::from_utf8_lossy(&r.out));
 }

@@ -81,9 +81,11 @@ const ZKA: &str = env!("CARGO_BIN_EXE_zka");
 /// shape, a chain id that is not a whole number (`x=http://h`) as that; each exit 2, nothing on stdout.
 #[test]
 fn zka_endpoint_misuse_is_said_in_its_own_words() {
+    let basis = std::env::temp_dir().join(format!("zka-basis-{}.json", std::process::id()));
+    std::fs::write(&basis, br#"{"chains":[]}"#).expect("basis");
     for (spec, said) in [("31337=", "zka: --endpoint 的形是 <链号>=<url>"), ("x=http://h", "zka: 链号不是十进制整数")] {
         let o = Command::new(ZKA)
-            .args(["kit-capture", "--endpoint", spec, "--tx", &format!("0x{}", "11".repeat(32)), "--hash", &format!("0x{}", "22".repeat(32))])
+            .args(["scan-live", "--basis", basis.to_str().expect("path"), "--endpoint", spec])
             .output()
             .expect("zka runs");
         let err = String::from_utf8_lossy(&o.stderr);

@@ -177,6 +177,8 @@ pub enum Known {
     ObjectMissing,
     /// The audit reports BROKEN_CHAIN: writes are locked and the whole app is read-only.
     Broken,
+    /// Writing this entry would give the ledger a chain finding it did not have (law §8.3): not one byte written.
+    WouldBreak,
     /// The content hash is malformed (law §6.2 requires hex32).
     ContentShape,
     /// The anchor queue file has the wrong shape.
@@ -195,6 +197,9 @@ pub enum Known {
     SendFailed,
     /// No anchor audit has run yet; this field has no reading.
     NotAudited,
+    CleanWord,
+    SeatUnhomed,
+    AuditBehind,
     /// The entry an annotation points to is not in this ledger (the subject of law §6.8).
     SubjectMissing,
     /// This directory holds no file: no manifest hash can be computed.
@@ -279,6 +284,8 @@ pub enum Known {
     ExtractNothing,
     /// Taking originals out: two originals would take one name (the names in the evidence).
     ExtractClash,
+    /// Taking originals out: a name the package names cannot be created here as one name (the names in the evidence).
+    ExtractName,
     /// Taking originals out: what was chosen is not a folder.
     ExtractNotFolder,
     /// Taking originals out: the chosen folder holds items with these names already (in the evidence); nothing written.
@@ -422,6 +429,28 @@ pub enum Known {
     /// The chain already holds anchors of this batch from this key: nothing was signed or sent (the sender asks
     /// before signing, `zikaron_send::batch::on_chain`).
     OnChain,
+    /// The chain's head is not yet later in time than this key's latest anchor there (law §5.7): nothing was signed or sent.
+    TooEarly,
+    /// The key here handed the seat to another key under zikaron/1, or is not the key in office: it closes nothing (law §12.6).
+    UpgradeHanded,
+    /// This ledger holds `zikaron/1` entries alone: it has not moved to `zikaron/2`, and takes no new entry until
+    /// it does (law §12.6).
+    NotMoved,
+    /// An old-law adoption is shown read-only and named by no new entry.
+    NotATarget,
+    /// A book call or a transfer was sent and not yet included when the wait ended: it may still land.
+    NotIncluded,
+    /// The address the succession book's row names holds no code, or code that is not the family's book: nothing read or sent there.
+    BookCode,
+    /// Entries the key in office signed are not all on chain yet: the key does not rotate before they are (law §5.7).
+    RotateOwed,
+    /// The succession book does not read on some chain of the basis (no book row, or other code at its address): the
+    /// key does not change, and nothing is made, written or sent.
+    RotateBookless,
+    /// The ledger's key in office is not among the keys these recovery words derive: nothing written.
+    OfficeNotInWords,
+    /// The chain asked to move to is already a chain of this home's basis.
+    ChainInBasis,
 }
 
 impl Known {
@@ -490,7 +519,7 @@ impl Known {
         }
     }
 
-    pub const ALL: [Known; 198] = [
+    pub const ALL: [Known; 213] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -572,6 +601,7 @@ impl Known {
         Known::RefMissing,
         Known::ObjectMissing,
         Known::Broken,
+        Known::WouldBreak,
         Known::ContentShape,
         Known::QueueShape,
         Known::QueueEmpty,
@@ -581,6 +611,9 @@ impl Known {
         Known::GasNotShown,
         Known::SendFailed,
         Known::NotAudited,
+        Known::CleanWord,
+        Known::SeatUnhomed,
+        Known::AuditBehind,
         Known::SubjectMissing,
         Known::DirEmpty,
         Known::ScanRefused,
@@ -627,6 +660,7 @@ impl Known {
         Known::ExtractPath,
         Known::ExtractNothing,
         Known::ExtractClash,
+        Known::ExtractName,
         Known::ExtractNotFolder,
         Known::ExtractExists,
         Known::ExtractLink,
@@ -689,6 +723,16 @@ impl Known {
         Known::CliWriting,
         Known::HandedOff,
         Known::OnChain,
+        Known::TooEarly,
+        Known::UpgradeHanded,
+        Known::NotMoved,
+        Known::NotATarget,
+        Known::NotIncluded,
+        Known::BookCode,
+        Known::RotateOwed,
+        Known::RotateBookless,
+        Known::OfficeNotInWords,
+        Known::ChainInBasis,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -774,6 +818,7 @@ impl Known {
             Known::RefMissing => "REF_MISSING",
             Known::ObjectMissing => "OBJECT_MISSING",
             Known::Broken => "BROKEN",
+            Known::WouldBreak => "WOULD_BREAK",
             Known::ContentShape => "CONTENT_SHAPE",
             Known::QueueShape => "QUEUE_SHAPE",
             Known::QueueEmpty => "QUEUE_EMPTY",
@@ -783,6 +828,9 @@ impl Known {
             Known::GasNotShown => "GAS_NOT_ESTIMATED",
             Known::SendFailed => "SEND_FAILED",
             Known::NotAudited => "NOT_AUDITED",
+            Known::CleanWord => "CLEAN_WORD",
+            Known::SeatUnhomed => "SEAT_UNHOMED",
+            Known::AuditBehind => "AUDIT_BEHIND",
             Known::SubjectMissing => "SUBJECT_MISSING",
             Known::DirEmpty => "DIR_EMPTY",
             Known::ScanRefused => "SCAN_REFUSED",
@@ -829,6 +877,7 @@ impl Known {
             Known::ExtractPath => "EXTRACT_PATH",
             Known::ExtractNothing => "EXTRACT_NOTHING",
             Known::ExtractClash => "EXTRACT_CLASH",
+            Known::ExtractName => "EXTRACT_NAME",
             Known::ExtractNotFolder => "EXTRACT_NOT_A_FOLDER",
             Known::ExtractExists => "EXTRACT_EXISTS",
             Known::ExtractLink => "EXTRACT_LINK",
@@ -892,6 +941,16 @@ impl Known {
             Known::CliWriting => "CLI_WRITING",
             Known::HandedOff => "HANDED_OFF",
             Known::OnChain => "ON_CHAIN",
+            Known::TooEarly => "TOO_EARLY",
+            Known::UpgradeHanded => "UPGRADE_HANDED",
+            Known::NotMoved => "NOT_MOVED",
+            Known::NotATarget => "NOT_A_TARGET",
+            Known::ChainInBasis => "CHAIN_IN_BASIS",
+            Known::OfficeNotInWords => "OFFICE_NOT_IN_WORDS",
+            Known::RotateOwed => "ROTATE_OWED",
+            Known::RotateBookless => "ROTATE_BOOKLESS",
+            Known::BookCode => "BOOK_CODE",
+            Known::NotIncluded => "NOT_INCLUDED",
         }
     }
 }
@@ -985,6 +1044,7 @@ impl Known {
             Known::RefMissing => L::FaultWhatRefMissing,
             Known::ObjectMissing => L::FaultWhatObjectMissing,
             Known::Broken => L::FaultWhatBroken,
+            Known::WouldBreak => L::FaultWhatWouldBreak,
             Known::ContentShape => L::FaultWhatContentShape,
             Known::QueueShape => L::FaultWhatQueueShape,
             Known::QueueEmpty => L::FaultWhatQueueEmpty,
@@ -994,6 +1054,9 @@ impl Known {
             Known::GasNotShown => L::FaultWhatGasNotShown,
             Known::SendFailed => L::FaultWhatSendFailed,
             Known::NotAudited => L::FaultWhatNotAudited,
+            Known::CleanWord => L::FaultWhatCleanWord,
+            Known::SeatUnhomed => L::FaultWhatSeatUnhomed,
+            Known::AuditBehind => L::FaultWhatAuditBehind,
             Known::SubjectMissing => L::FaultWhatSubjectMissing,
             Known::DirEmpty => L::FaultWhatDirEmpty,
             Known::ScanRefused => L::FaultWhatScanRefused,
@@ -1040,6 +1103,7 @@ impl Known {
             Known::ExtractPath => L::FaultWhatExtractPath,
             Known::ExtractNothing => L::FaultWhatExtractNothing,
             Known::ExtractClash => L::FaultWhatExtractClash,
+            Known::ExtractName => L::FaultWhatExtractName,
             Known::ExtractNotFolder => L::FaultWhatExtractNotFolder,
             Known::ExtractExists => L::FaultWhatExtractExists,
             Known::ExtractLink => L::FaultWhatExtractLink,
@@ -1102,6 +1166,16 @@ impl Known {
             Known::CliWriting => L::FaultWhatCliWriting,
             Known::HandedOff => L::FaultWhatHandedOff,
             Known::OnChain => L::FaultWhatOnChain,
+            Known::TooEarly => L::FaultWhatTooEarly,
+            Known::UpgradeHanded => L::FaultWhatUpgradeHanded,
+            Known::NotMoved => L::FaultWhatNotMoved,
+            Known::NotATarget => L::FaultWhatNotATarget,
+            Known::ChainInBasis => L::FaultWhatChainInBasis,
+            Known::OfficeNotInWords => L::FaultWhatOfficeNotInWords,
+            Known::RotateOwed => L::FaultWhatRotateOwed,
+            Known::RotateBookless => L::FaultWhatRotateBookless,
+            Known::BookCode => L::FaultWhatBookCode,
+            Known::NotIncluded => L::FaultWhatNotIncluded,
         }
     }
 
@@ -1190,6 +1264,7 @@ impl Known {
             Known::RefMissing => Some(L::FaultNextRefMissing),
             Known::ObjectMissing => Some(L::FaultNextObjectMissing),
             Known::Broken => Some(L::FaultNextBroken),
+            Known::WouldBreak => Some(L::FaultNextWouldBreak),
             Known::ContentShape => Some(L::FaultNextContentShape),
             Known::QueueShape => Some(L::FaultNextQueueShape),
             Known::QueueEmpty => Some(L::FaultNextQueueEmpty),
@@ -1199,6 +1274,9 @@ impl Known {
             Known::GasNotShown => Some(L::FaultNextGasNotShown),
             Known::SendFailed => Some(L::FaultNextSendFailed),
             Known::NotAudited => Some(L::FaultNextNotAudited),
+            Known::CleanWord => Some(L::FaultNextCleanWord),
+            Known::SeatUnhomed => Some(L::FaultNextSeatUnhomed),
+            Known::AuditBehind => Some(L::FaultNextAuditBehind),
             Known::SubjectMissing => Some(L::FaultNextSubjectMissing),
             Known::DirEmpty => Some(L::FaultNextDirEmpty),
             Known::ScanRefused => Some(L::FaultNextScanRefused),
@@ -1241,7 +1319,7 @@ impl Known {
             Known::KitFileBad => Some(L::FaultNextKitFileBad),
             Known::KitFormWord => Some(L::FaultNextKitFormWord),
             Known::KitOriginalsWord => Some(L::FaultNextKitOriginalsWord),
-            Known::ExtractKit | Known::ExtractPath | Known::ExtractNothing | Known::ExtractClash | Known::ExtractNotFolder | Known::ExtractExists | Known::ExtractLink | Known::ExtractChanged | Known::ExtractLanding => None,
+            Known::ExtractKit | Known::ExtractPath | Known::ExtractNothing | Known::ExtractClash | Known::ExtractName | Known::ExtractNotFolder | Known::ExtractExists | Known::ExtractLink | Known::ExtractChanged | Known::ExtractLanding => None,
             Known::AddressedNotRecipient | Known::AddressedBroken | Known::AddressedHead | Known::AddressedElsewhere | Known::AddressedKeyShape | Known::AddressedBoth | Known::AddressedFolder | Known::AddressNotAnchored | Known::AddressChainUnread => None,
             Known::RemoteKit => Some(L::FaultNextRemoteKit),
             Known::RemoteStatus => Some(L::FaultNextRemoteStatus),
@@ -1291,6 +1369,16 @@ impl Known {
             Known::CliWriting => Some(L::FaultNextCliWriting),
             Known::HandedOff => Some(L::FaultNextHandedOff),
             Known::OnChain => Some(L::FaultNextOnChain),
+            Known::TooEarly => Some(L::FaultNextTooEarly),
+            Known::UpgradeHanded => Some(L::FaultNextUpgradeHanded),
+            Known::NotMoved => Some(L::FaultNextNotMoved),
+            Known::NotATarget => Some(L::FaultNextNotATarget),
+            Known::ChainInBasis => None,
+            Known::OfficeNotInWords => Some(L::FaultNextOfficeNotInWords),
+            Known::RotateOwed => None,
+            Known::RotateBookless => None,
+            Known::BookCode => None,
+            Known::NotIncluded => Some(L::FaultNextNotIncluded),
         }
     }
 }
@@ -1379,6 +1467,7 @@ pub fn translate(k: Known) -> &'static str {
         Known::RefMissing => "这个引用在仓里找不到",
         Known::ObjectMissing => "对象库里没有这一枚",
         Known::Broken => "这本账断链了:全 app 转只读,先走恢复",
+        Known::WouldBreak => "写这一条会让账本断链,一个字节都没写",
         Known::ContentShape => "内容哈希要三十二个字节",
         Known::QueueShape => "待锚队列那一份档的形不对",
         Known::QueueEmpty => "队列里没有挑中的条目",
@@ -1388,6 +1477,9 @@ pub fn translate(k: Known) -> &'static str {
         Known::GasNotShown => "这一批没按这个枚数估过 Gas 费",
         Known::SendFailed => "发出去了,而链上那一笔不是成功",
         Known::NotAudited => "还没有跑过一次对锚审计",
+        Known::CleanWord => "清理只认 yes",
+        Known::SeatUnhomed => "这一席没有账本而换新助记词会改它的地址",
+        Known::AuditBehind => "上次自审之后账本又写入了,或有链没读全",
         Known::SubjectMissing => "注记指的那一条不在这本账里",
         Known::DirEmpty => "这一处目录里一个档也没有",
         Known::ScanRefused => "链上这一趟没扫全(A2 的拒因在证据尾里)",
@@ -1434,6 +1526,7 @@ pub fn translate(k: Known) -> &'static str {
         Known::ExtractPath => "记录包里有不合包内路径形制的路径",
         Known::ExtractNothing => "包里没有与记录对得上的原件",
         Known::ExtractClash => "两份原件要取成同一个名字",
+        Known::ExtractName => "包里的名字在这台电脑上建不成",
         Known::ExtractNotFolder => "所选的不是文件夹",
         Known::ExtractExists => "所选文件夹里已有同名者",
         Known::ExtractLink => "所选文件夹里那个名字是链接",
@@ -1496,6 +1589,16 @@ pub fn translate(k: Known) -> &'static str {
         Known::CliWriting => "命令行正在写入这本账,这一步没有做",
         Known::HandedOff => "这本账已交接到另一处,收回之前不在这里写",
         Known::OnChain => "这一批里有锚链上已有:一笔也不签不发",
+        Known::TooEarly => "链头时刻未晚于上一批的块时刻:一笔也不签不发",
+        Known::UpgradeHanded => "在任钥曾交出这本账:不能用它升级",
+        Known::NotMoved => "这本账尚未升级到 zikaron/2,升级之前不写",
+        Known::NotATarget => "收编(旧法)条目只读,不作目标",
+        Known::ChainInBasis => "这条链已在基底里",
+        Known::OfficeNotInWords => "这本账的现行钥不在这组助记词里,一字未写",
+        Known::RotateOwed => "在任钥还有条目没上链,不换钥",
+        Known::RotateBookless => "基底有链读不到换钥簿(没有簿行或码不对),不换钥",
+        Known::BookCode => "换钥簿那一址的码不是家族的簿:不读不写",
+        Known::NotIncluded => "这一笔已发出,等候时限内还没入块",
     }
 }
 
@@ -1934,10 +2037,12 @@ pub fn known_of_sent(c: zikaron_send::Code) -> Known {
         C::NoChainId => Known::NoChainId,
         C::NoRegistry => Known::NoRegistry,
         C::OnChain => Known::OnChain,
+        C::TooEarly => Known::TooEarly,
         C::Broken => Known::Broken,
         C::HandedOff => Known::HandedOff,
         C::NotFetched => Known::LedgerNotFetched,
         C::NewerElsewhere => Known::NewerElsewhere,
+        C::NotIncluded => Known::NotIncluded,
     }
 }
 

@@ -117,13 +117,6 @@ fn gather_into(b: &mut Bundle, f: &Flags) -> Result<(), (String, String)> {
             b.files.push((p, bytes));
         }
     }
-    for spec in f.many("proof") {
-        let mut parts = spec.splitn(3, '=');
-        let (Some(kit), Some(tx), Some(src)) = (parts.next(), parts.next(), parts.next()) else {
-            misuse("--proof 的形是 <包内路径>=<tx>=<盘上的路>")
-        };
-        b.proofs.push((kit.to_string(), tx.to_string(), slurp(src)));
-    }
     Ok(())
 }
 
@@ -150,7 +143,7 @@ fn main() -> ExitCode {
     let f = Flags::parse(&argv.into_iter().skip(1).collect::<Vec<_>>());
     match verb.as_str() {
         "pack" => {
-            f.close(&["ledger", "entry", "out", "from", "to", "work", "file", "dir", "proof", "note", "root"]);
+            f.close(&["ledger", "entry", "out", "from", "to", "work", "file", "dir", "note", "root"]);
             let chosen = select::choose(&pile_of(&f), &selection(&f));
             let mut b = Bundle {
                 entries: chosen.items,
@@ -184,21 +177,22 @@ fn main() -> ExitCode {
         "verify" => {
             f.close(&["kit"]);
             let dir = f.need("kit");
-            match zikaron_kit::kitdir::verify_kit(std::path::Path::new(&dir)) {
-                zikaron_kit::kitdir::KitVerdict::Ok { entries, files, proofs, invalid, kit_id } => say(
+            // Under the law its manifest names (`zikaron_kit::v2::dispatch`).
+            match zikaron_glue::book::kit_counts(std::path::Path::new(&dir)) {
+                Ok(v) => say(
                     &Value::Obj(vec![
-                        (Key::Entries.as_str().into(), Value::Int(entries as u64)),
-                        (Key::Files.as_str().into(), Value::Int(files as u64)),
-                        (Key::KitId.as_str().into(), Value::Str(zikaron::hexfmt::encode(&kit_id))),
-                        (String::from("invalid"), Value::Int(invalid.len() as u64)),
+                        (Key::Entries.as_str().into(), Value::Int(v.entries as u64)),
+                        (Key::Files.as_str().into(), Value::Int(v.files as u64)),
+                        (Key::KitId.as_str().into(), Value::Str(v.kit_id)),
+                        (String::from("invalid"), Value::Int(v.invalid as u64)),
                         (Key::Ok.as_str().into(), Value::Bool(true)),
                         (Key::Path.as_str().into(), Value::Str(dir.clone())),
-                        (Key::Proofs.as_str().into(), Value::Int(proofs as u64)),
+                        (Key::Proofs.as_str().into(), Value::Int(v.proofs as u64)),
                         (Key::State.as_str().into(), Value::Str(zikaron_kit::tokens::KIT_OK.into())),
                     ]),
                     0,
                 ),
-                zikaron_kit::kitdir::KitVerdict::Fail { verdict, subject } => say(
+                Err((verdict, subject)) => say(
                     &Value::Obj(vec![
                         (Key::Detail.as_str().into(), match subject {
                             Some(x) => Value::Str(x),
@@ -206,7 +200,7 @@ fn main() -> ExitCode {
                         }),
                         (Key::Ok.as_str().into(), Value::Bool(false)),
                         (Key::Reason.as_str().into(), Value::Str(String::from("E_KIT"))),
-                        (Key::State.as_str().into(), Value::Str(verdict.as_str().into())),
+                        (Key::State.as_str().into(), Value::Str(verdict)),
                     ]),
                     1,
                 ),

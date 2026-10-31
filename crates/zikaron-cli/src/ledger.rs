@@ -2,21 +2,18 @@
 //! through the storage crate's `LedgerDir`; entry names through its `EntryName::parse` (64 lowercase hex, no
 //! other shape can be built).
 //!
-//! The two lineage questions (who is the root, which entry to follow) are not judged here either: an offline
-//! audit input (empty anchors, evidence and basis) goes to the core's `audit_full`, and its lineage and
-//! ledger come back. The shell only picks the highest seq in what the law returns; when that is not unique (a
-//! fork) it says so and does not guess.
+//! The lineage questions (who is the root, which entry to follow, which entries are the ledger's) are not judged
+//! here either: the one ledger reading (`zikaron_glue::book`, both segments of a ledger continued from
+//! `zikaron/1`) answers them. The shell only picks the highest seq of the `zikaron/2` segment; when that is not
+//! unique (a fork) it says so and does not guess.
 
-use crate::codes::{Field, Reason};
-use zikaron::audit;
-use zikaron::entry::Entry;
+use crate::codes::Reason;
 use zikaron::hexfmt;
 use zikaron::json::Value;
+use zikaron_glue::book::{self, Entry};
 use zikaron_store::codes::Trouble;
 use zikaron_store::layout::EntryName;
 use zikaron_store::ledger::{LedgerDir, Stored};
-use zikaron_anchor::input;
-use zikaron_anchor::scan::{self, Scanned};
 
 /// Open an existing ledger directory.
 pub fn open(root: &str) -> Result<LedgerDir, Trouble> {
@@ -73,133 +70,61 @@ pub fn pile_hex(items: &[Vec<u8>]) -> Vec<String> {
     items.iter().map(|b| hexfmt::encode(b)).collect()
 }
 
-/// An offline audit input: the pile is real, the three chain fields are empty.
-///
-/// The fragment comes from the anchoring crate's `scan::fragment` (empty anchors and evidence) and the input
-/// from its `input::assemble`. The shell only supplies a basis with all three tables empty.
-pub fn offline_input(root: &str, items: &[Vec<u8>]) -> Option<Value> {
-    crate::seam();
-    let empty = Scanned {
-        anchors: Vec::new(),
-        evidence: Vec::new(),
-        basis: empty_basis(),
-    };
-    input::assemble(&scan::fragment(&empty), root, &pile_hex(items), &[])
-}
-
-/// The three members of a law §9.4 basis, no more, no fewer, all tables empty.
+/// A basis (law §9.4) naming no chain: what an offline reading declares.
 pub fn empty_basis() -> Value {
-    Value::Obj(vec![
-        (Field::AdoptionChains.as_str().to_string(), Value::Arr(Vec::new())),
-        (Field::BareTx.as_str().to_string(), Value::Arr(Vec::new())),
-        (Field::Chains.as_str().to_string(), Value::Arr(Vec::new())),
-    ])
+    book::empty_fragment().member("basis").cloned().unwrap_or(Value::Null)
 }
 
-/// The root: the author of the genesis entry in the pile. The core decides which entry is genesis (law §4.2
-/// makes seq 0 and type genesis equivalent); the shell only counts.
+/// The root a pile names (`book::root_of`: a continued ledger's two geneses name one).
 pub fn root_of(items: &[Vec<u8>]) -> Result<String, Reason> {
     crate::seam();
-    let mut authors: Vec<String> = Vec::new();
-    for b in items {
-        if let Ok(e) = zikaron::entry::check(b) {
-            if e.seq == 0 {
-                authors.push(e.author);
-            }
-        }
-    }
-    authors.sort();
-    authors.dedup();
-    match authors.len() {
-        1 => Ok(authors.remove(0)),
-        0 => Err(Reason::TipAbsent),
-        _ => Err(Reason::TipForked),
-    }
+    book::root_of(items).map_err(|n| match n {
+        book::NoRoot::Empty => Reason::TipAbsent,
+        book::NoRoot::Forked(_) => Reason::TipForked,
+    })
 }
 
-/// Lineage entries: an offline audit input goes to the core's `audit_full` and its ledger comes back. [`tip`]
-/// and the retraction writing rule ask this same question.
-pub fn entries(root: &str, items: &[Vec<u8>]) -> Result<Vec<Entry>, Reason> {
+/// The ledger read offline under `root` (`book::read_under`).
+pub fn read(root: &str, items: &[Vec<u8>]) -> Result<book::Ledger, Reason> {
     crate::seam();
-    let input = offline_input(root, items).ok_or(Reason::TipAbsent)?;
-    let outcome = audit::audit_full(&input).ok_or(Reason::TipAbsent)?;
-    Ok(outcome.ledger)
+    book::read_under(root, items, &book::empty_fragment()).map_err(|_| Reason::TipAbsent)
 }
 
-/// The lineage tip: the `seq` and `prev` of the next entry.
-///
-/// Ledger and lineage come from the core's `audit_full`; the shell takes the highest seq. More than one at
-/// that level means the lineage forked; this layer cannot choose and reports `E_TIP_FORKED`.
+/// Ledger entries, both segments as one list (the one reading). [`tip`] and the retraction writing rule ask this
+/// same question.
+pub fn entries(root: &str, items: &[Vec<u8>]) -> Result<Vec<Entry>, Reason> {
+    Ok(read(root, items)?.entries)
+}
+
+/// The tip: the `seq` and `prev` of the next entry (`book::tip`, every writer's one). A forked lineage is
+/// `E_TIP_FORKED`; a ledger of `zikaron/1` entries alone has not moved (`E_NOT_MOVED`).
 pub fn tip(root: &str, items: &[Vec<u8>]) -> Result<(u64, String), Reason> {
     crate::seam();
-    let ledger = entries(root, items)?;
-    let mut top: Option<u64> = None;
-    for e in &ledger {
-        top = Some(match top {
-            Some(x) if x >= e.seq => x,
-            _ => e.seq,
-        });
-    }
-    let top = match top {
-        Some(x) => x,
-        None => return Err(Reason::TipAbsent),
-    };
-    let mut ids: Vec<String> = ledger
-        .iter()
-        .filter(|e| e.seq == top)
-        .map(|e| e.id_hex())
-        .collect();
-    ids.sort();
-    ids.dedup();
-    match ids.len() {
-        1 => Ok((top + 1, ids.remove(0))),
-        _ => Err(Reason::TipForked),
-    }
+    book::tip(root, items).map_err(reason_of)
 }
 
-/// What writing `candidate` would newly break, as the core judges it: one offline audit of this pile and one
-/// of this pile with the candidate, under the same root, and the chain findings only the second has (law
-/// §8.3's five, hard or not, each as its name). Empty means the candidate adds no finding the pile did not
-/// already have.
-///
-/// Every chain rule is the core's (authority after a succession, sequence gaps, broken links, equivocation,
-/// the root): this layer asks once and compares, so one gate covers the whole class, `--seq`/`--prev` given by
-/// hand included. Not only the hard ones: a sequence gap is a soft finding, and once the walk is uncertain
-/// after it a key that no longer holds the seat is only softly out of place, so a gate on hard findings alone
-/// lets the old key write after any gap. A write by the key that holds the seat, at the tip, adds none. The
-/// root is the one the writer names (`--root`, the same one its tip was asked under) when given; otherwise the
-/// pile's own, and a pile that would hold two roots, whether the candidate gives it the second or it had two
-/// already, cannot be audited under one and is `E_TIP_FORKED` (the gate refuses what it cannot judge); a
-/// ledger with no root at all has nothing to audit and is left to the core's own check of the entry.
+/// What writing `candidate` would newly break (`book::new_findings`, every writer's one gate): the chain findings
+/// only the pile with the candidate has, each as its name. The root is the one the writer names (`--root`) when
+/// given; otherwise the pile's own, and a pile that would hold two roots is `E_TIP_FORKED`.
 pub fn new_findings(items: &[Vec<u8>], candidate: &[u8], named: Option<&str>) -> Result<Vec<String>, Reason> {
     crate::seam();
-    let mut all = items.to_vec();
-    all.push(candidate.to_vec());
-    let root = match (named, root_of(&all)) {
-        (Some(r), _) => r.to_string(),
-        (None, Ok(r)) => r,
-        (None, Err(Reason::TipForked)) => return Err(Reason::TipForked),
-        (None, Err(_)) => return Ok(Vec::new()),
-    };
-    let found = |pile: &[Vec<u8>]| -> Vec<(String, String)> {
-        offline_input(&root, pile)
-            .and_then(|i| audit::audit_full(&i))
-            .map(|o| o.findings.iter().map(|f| (f.name.as_str().to_string(), f.entry_id.clone())).collect())
-            .unwrap_or_default()
-    };
-    let before = found(items);
-    let mut names: Vec<String> = found(&all).into_iter().filter(|f| !before.contains(f)).map(|(n, _)| n).collect();
-    names.sort();
-    names.dedup();
-    Ok(names)
+    book::new_findings(items, candidate, named).map_err(reason_of)
+}
+
+fn reason_of(n: book::NoTip) -> Reason {
+    match n {
+        book::NoTip::Absent => Reason::TipAbsent,
+        book::NoTip::Forked => Reason::TipForked,
+        book::NoTip::NotMoved => Reason::NotMoved,
+    }
 }
 
 /// Why a read-only verb could not read what `--ledger` names.
 pub enum ReadRefused {
     /// A ledger directory the storage crate refused (its own code).
     Ledger(Trouble),
-    /// A record package the kit core judged invalid (its verdict and subject).
-    Kit(zikaron_kit::tokens::KitFailToken, Option<String>),
+    /// A record package the kit core judged invalid (its verdict token and subject).
+    Kit(String, Option<String>),
     /// A mirror bundle whose manifest is not this kind or shape (what it says, as `kind/version`), or does
     /// not read.
     Mirror(String),
@@ -214,11 +139,11 @@ pub enum ReadRefused {
     Addressed,
 }
 
-/// What a read-only verb reads at `path` (`audit`, and through it `check-grant`, `chain-check`, `depth`;
+/// What a read-only verb reads at `path` (`audit`, and through it `check-grant` and `chain-check`;
 /// `show --entry`): a mirror bundle by its manifest, read by the names the app writes it with
 /// (`zikaron_glue::mirror`: each listed entry from the entries room); a record package (a disclosure kit), a
 /// folder or one file (read out first, `zikaron_glue::read::unpack`), once the kit core verifies it
-/// (`kitdir::verify_kit`), the entries in its entries room; the ledger of a home the desktop keeps sealed, with
+/// under the law its manifest names (`book::kit_verdict`), the entries in its entries room; the ledger of a home the desktop keeps sealed, with
 /// this machine's credential (`sealed::read`, at `now`); a package addressed to one key refused by name (it opens
 /// for `kit-verify` alone); anything else as a ledger directory, strictly. Whether
 /// each entry is an entry is the core's call, in the audit. Writing verbs and `init` never come here.
@@ -242,7 +167,8 @@ pub fn read_any(path: &str, now: u64) -> Result<Vec<Vec<u8>>, ReadRefused> {
         });
     }
     if zikaron_glue::read::is_kit(dir) {
-        if let zikaron_kit::kitdir::KitVerdict::Fail { verdict, subject } = zikaron_kit::kitdir::verify_kit(dir) {
+        // Under the law its manifest names (`zikaron_glue::book::kit_verdict`).
+        if let Err((verdict, subject)) = book::kit_verdict(dir) {
             return Err(ReadRefused::Kit(verdict, subject));
         }
         return zikaron_glue::read::kit_entries(dir).map_err(ReadRefused::Unreadable);

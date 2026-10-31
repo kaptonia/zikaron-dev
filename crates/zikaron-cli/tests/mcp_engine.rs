@@ -13,14 +13,16 @@ fn told(tool: &str) -> &'static str {
 /// its home required, `annotate` sending.
 static T: Table = Table {
     name: "engine-test",
-    not_writes: &["init", "history", "grant", "revoke", "adopt", "attest", "retract", "anchor"],
-    reads: &[("show", &["path"]), ("scan", &["endpoint", "fixture", "basis", "adoptions", "proxy"]), ("kit-verify", &["ledger", "key"])],
+    not_writes: &["init", "history", "grant", "revoke", "retract", "anchor"],
+    reads: &[("show", &["path"]), ("scan", &["endpoint", "fixture", "basis", "proxy"]), ("kit-verify", &["ledger", "key"])],
     writes_too: &["kit-verify"],
     home_optional: &[],
     as_home: &[("scan", "ledger")],
     paths: &[("", "home")],
     joined: &[],
     sends: &["annotate"],
+    alone_home: ("ledger", "ledger"),
+    alone_more: &[],
     told,
 };
 
@@ -40,6 +42,13 @@ fn required(t: &Value) -> bool {
     t.member("inputSchema").and_then(|s| s.member("required")).is_some()
 }
 
+fn required_names(t: &Value) -> Vec<String> {
+    match t.member("inputSchema").and_then(|s| s.member("required")) {
+        Some(Value::Arr(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn hint(t: &Value, k: &str) -> Option<bool> {
     match t.member("annotations").and_then(|a| a.member(k)) {
         Some(Value::Bool(b)) => Some(*b),
@@ -54,7 +63,7 @@ fn the_tools_are_read_off_the_verb_table_and_the_table_handed_in() {
     let list = mcp::listed(&T);
     let Some(Value::Arr(all)) = list.member("tools") else { panic!("tools") };
     let names: Vec<&str> = all.iter().filter_map(|t| t.member("name").and_then(Value::as_str)).collect();
-    assert_eq!(names, ["annotate", "kit-export", "show", "scan", "kit-verify"]);
+    assert_eq!(names, ["annotate", "kit-export", "grant-package", "clean", "show", "scan", "kit-verify"]);
 
     let annotate = tool(&list, "annotate");
     assert_eq!(params(annotate), ["home", "subject", "note"]);
@@ -70,14 +79,16 @@ fn the_tools_are_read_off_the_verb_table_and_the_table_handed_in() {
     let show = tool(&list, "show");
     assert_eq!(params(show), ["ledger", "entry"], "a withheld flag is no parameter");
     assert_eq!(hint(show, "readOnlyHint"), Some(true));
-    assert!(!required(show));
+    // Its cell is one of `path` and `entry`; `path` withheld, the one flag left of the cell is required.
+    assert_eq!(required_names(show), ["entry"]);
+    assert!(show.member("inputSchema").and_then(|s| s.member("oneOf")).is_none());
 
     let scan = tool(&list, "scan");
     assert!(params(scan).contains(&"home".to_string()) && !params(scan).contains(&"ledger".to_string()), "the flag given as the home is named home");
 
     let verify = tool(&list, "kit-verify");
     assert_eq!(hint(verify, "readOnlyHint"), Some(false), "a read tool that writes");
-    assert!(required(verify), "its home is required unless the table lets it be left out");
+    assert_eq!(required_names(verify), ["home", "kit"], "its home is required unless the table lets it be left out, and its kit always");
     assert!(!params(verify).iter().any(|p| p == "key" || p == "ledger"));
 }
 

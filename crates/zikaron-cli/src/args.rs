@@ -54,9 +54,10 @@ impl Args {
         &self.verb
     }
 
-    /// The verb's own flag list: a flag outside it is misuse. Each verb calls this first. A flag the verb takes
-    /// on its own but not together with `--home` is said so.
-    pub fn close(&self, allowed: &[&str]) {
+    /// The verb's own flag list: a flag outside it is misuse; then what a call must give (`needs`, the verb row's
+    /// last column, `verbs::Need`): a cell no flag gives is misuse, in the row's order. This is the crate's one
+    /// `close`, run before every verb. A flag the verb takes on its own but not together with `--home` is said so.
+    pub fn close(&self, allowed: &[&str], needs: &[crate::verbs::Need]) {
         for (k, _, at) in &self.pairs {
             // `--key-file` is the other way to give `--key` (read from a file): a verb that takes one takes both
             // ([`STANDS_FOR`]).
@@ -68,6 +69,17 @@ impl Args {
                     _ => out::Said::NotThisVerbsFlag,
                 };
                 out::misuse(Reason::Args, flag_or_place(k, *at - 1), said);
+            }
+        }
+        // A flag is given when it, or one that stands for it (`--key-file` for `--key`), is.
+        let given = |f: &str| self.pairs.iter().any(|(k, _, _)| k == f || STANDS_FOR.iter().any(|(flag, of)| k == flag && *of == f));
+        for need in needs {
+            use crate::verbs::Need;
+            match *need {
+                Need::Flag(f) if !given(f) => out::misuse(Reason::Args, Subject::flag(f), out::Said::Missing),
+                Need::OneOf(fs) if fs.iter().filter(|f| given(f)).count() != 1 => out::misuse(Reason::Args, Subject::Flags(fs.to_vec()), out::Said::OneOf),
+                Need::AnyOf(fs) if !fs.iter().any(|f| given(f)) => out::misuse(Reason::Args, Subject::Flags(fs.to_vec()), out::Said::AnyOf),
+                _ => {}
             }
         }
     }
@@ -248,4 +260,4 @@ fn text(x: &OsString, at: usize) -> String {
     }
 }
 
-pub const USAGE: &str = "usage: zikaron <keygen|init|history|grant|revoke|adopt|attest|succeed|annotate|retract|anchor|scan|audit|check-grant|chain-check|depth|fpm-sign|ack-sign|badge|kit-export|kit-verify|hand-over|take-over|show|contract|mcp> [--flag value ...]";
+pub const USAGE: &str = "usage: zikaron <keygen|init|history|grant|revoke|succeed|annotate|retract|migrate|anchor|scan|audit|check-grant|chain-check|badge|kit-export|kit-verify|grant-package|clean|hand-over|take-over|show|contract|mcp> [--flag value ...]";

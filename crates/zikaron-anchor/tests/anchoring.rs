@@ -54,7 +54,7 @@ fn a_signed_bare_tx(chain: u64, key: [u8; 32], words: &[[u8; 32]]) -> (Vec<u8>, 
         gas: 21000,
         to: from,
         value: 0,
-        data: send::bare_calldata(words),
+        data: words.concat(),
     };
     let (raw, _) = unsigned.sign(&key).unwrap();
     (raw, from)
@@ -267,10 +267,10 @@ fn a_reading_stands_only_when_the_endpoints_agree() {
     assert!(agree(vec![("a".into(), one), ("b".into(), two)]).is_err(), "不一致不取多数");
 }
 
-// The two anchoring forms.
+// The anchoring form.
 
 #[test]
-fn the_two_forms_build_the_calldata_the_law_reads() {
+fn the_registry_form_builds_the_calldata_the_law_reads() {
     let h = [0x5a; 32];
     let one = send::registry_calldata(&[h]);
     assert_eq!(&one[..4], &send::selector_anchor()[..]);
@@ -278,9 +278,6 @@ fn the_two_forms_build_the_calldata_the_law_reads() {
     let many = send::registry_calldata(&[h, [0x6b; 32]]);
     assert_eq!(&many[..4], &send::selector_anchor_many()[..]);
     assert!(scan::calldata_carries(&many, &h));
-    let bare = send::bare_calldata(&[h, [0x6b; 32]]);
-    assert_eq!(bare.len(), 64);
-    assert!(scan::calldata_carries(&bare, &h));
 }
 
 #[test]
@@ -296,21 +293,20 @@ fn a_signed_anchor_hashes_to_what_the_signer_thinks_it_signed() {
 // Audit-input assembly.
 
 #[test]
-fn the_audit_input_is_the_fragment_plus_the_three_the_ledger_side_holds() {
+fn the_audit_input_is_the_fragment_plus_the_two_the_ledger_side_holds() {
     use zikaron_anchor::input;
     let fragment = Value::Obj(vec![
         ("anchors".into(), Value::Arr(vec![])),
         ("basis".into(), Value::Obj(vec![])),
-        ("evidence".into(), Value::Arr(vec![])),
     ]);
-    let v = input::assemble(&fragment, "0x1111111111111111111111111111111111111111", &["0x00".into()], &[]).unwrap();
+    let v = input::assemble(&fragment, "0x1111111111111111111111111111111111111111", &["0x00".into()]).unwrap();
     let keys: Vec<&str> = match &v {
         Value::Obj(ms) => ms.iter().map(|(k, _)| k.as_str()).collect(),
         _ => panic!("拼出来的不是对象"),
     };
-    assert_eq!(keys, vec!["anchors", "basis", "evidence", "pile", "root", "unavailable"]);
+    assert_eq!(keys, vec!["anchors", "basis", "pile", "root"]);
     let missing = Value::Obj(vec![("anchors".into(), Value::Arr(vec![]))]);
-    assert!(input::assemble(&missing, "0x11", &[], &[]).is_none());
+    assert!(input::assemble(&missing, "0x11", &[]).is_none());
 }
 
 // Hostile inputs and edge cases.
@@ -440,8 +436,8 @@ fn a_broadcast_transaction_keeps_its_hash_even_when_the_endpoint_goes_quiet() {
         &mut ep,
         &[7u8; 32],
         31337,
-        send::Form::Bare,
-        None,
+        send::Form::Registry,
+        Some([0x11; 20]),
         &[[0xaa; 32]],
         None,
         std::time::Duration::from_millis(10),
@@ -454,10 +450,10 @@ fn a_broadcast_transaction_keeps_its_hash_even_when_the_endpoint_goes_quiet() {
 #[test]
 fn the_three_fates_of_a_broadcast_transaction_have_three_names() {
     use zikaron_anchor::send::{Confirm, Form, Sent};
-    let counted = Sent { tx: [1u8; 32], form: Form::Bare, confirm: Confirm::Included { status: 1, block_number: 9 } };
-    let reverted = Sent { tx: [1u8; 32], form: Form::Bare, confirm: Confirm::Included { status: 0, block_number: 9 } };
-    let waiting = Sent { tx: [1u8; 32], form: Form::Bare, confirm: Confirm::NotYet };
-    let blind = Sent { tx: [1u8; 32], form: Form::Bare, confirm: Confirm::Unreachable("断了".into()) };
+    let counted = Sent { tx: [1u8; 32], form: Form::Registry, confirm: Confirm::Included { status: 1, block_number: 9 } };
+    let reverted = Sent { tx: [1u8; 32], form: Form::Registry, confirm: Confirm::Included { status: 0, block_number: 9 } };
+    let waiting = Sent { tx: [1u8; 32], form: Form::Registry, confirm: Confirm::NotYet };
+    let blind = Sent { tx: [1u8; 32], form: Form::Registry, confirm: Confirm::Unreachable("断了".into()) };
     assert!(counted.anchored());
     assert!(!reverted.anchored(), "状态不是 1 即不是锚(§9.1)");
     assert!(!waiting.anchored(), "还没入块不是锚上了");
@@ -471,12 +467,12 @@ fn the_core_reads_the_callers_own_bytes_and_not_a_rewritten_copy() {
     use zikaron_anchor::input;
     // A leading zero in an ignored member: the core must refuse exactly these bytes. A rewrite in between
     // would launder it.
-    let dirty = br#"{"anchors":[],"basis":{"adoptionChains":[],"bareTx":[],"chains":[]},"evidence":[],"ignored":01,"pile":[],"root":"0x0000000000000000000000000000000000000000","unavailable":[]}"#;
+    let dirty = br#"{"anchors":[],"basis":{"chains":[]},"ignored":01,"pile":[],"root":"0x0000000000000000000000000000000000000000"}"#;
     let answer = String::from_utf8(input::audit(dirty)).unwrap();
     assert_eq!(answer, "{\"ok\":false,\"reason\":\"NO_LABEL\"}", "法核自己读它该拒的那一份");
 
     // The same input without that member still gets a report (no blanket refusal).
-    let clean = br#"{"anchors":[],"basis":{"adoptionChains":[],"bareTx":[],"chains":[]},"evidence":[],"pile":[],"root":"0x0000000000000000000000000000000000000000","unavailable":[]}"#;
+    let clean = br#"{"anchors":[],"basis":{"chains":[]},"pile":[],"root":"0x0000000000000000000000000000000000000000"}"#;
     let report = String::from_utf8(input::audit(clean)).unwrap();
     assert!(report.contains("\"label\""), "干净的输入照旧出报告:{report}");
 
@@ -498,7 +494,6 @@ fn every_public_verb_of_this_crate_marks_the_trace() {
         ("send.rs", "pub fn anchor("),
         ("input.rs", "pub fn assemble("),
         ("input.rs", "pub fn audit("),
-        ("kit.rs", "pub fn capture("),
         ("kit.rs", "pub fn verify("),
         ("endpoints.rs", "pub fn agree_over("),
     ] {

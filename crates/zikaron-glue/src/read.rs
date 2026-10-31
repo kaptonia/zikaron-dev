@@ -1,5 +1,5 @@
 //! Reading a disclosure kit's entries by the layout names in `names` (entries folder, entry suffix). The kit
-//! core verifies the kit (`kitdir::verify_kit`); this only reads the bytes.
+//! core verifies the kit under the law its manifest names (`crate::book::kit_verdict`); this only reads the bytes.
 
 /// Whether a directory is a disclosure kit (its manifest is there).
 pub fn is_kit(dir: &std::path::Path) -> bool {

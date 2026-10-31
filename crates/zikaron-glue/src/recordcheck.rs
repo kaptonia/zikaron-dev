@@ -6,7 +6,6 @@
 use std::path::Path;
 use zikaron::audit::Outcome;
 use zikaron::json::Value;
-use zikaron::tokens::EntryType;
 
 /// **Each entry's first-anchor block time**: the earliest block timestamp among the counted anchors that reach
 /// it (the kit format's rule, the same as the depth reading's "first anchored"). Entries no anchor reaches are left
@@ -205,18 +204,19 @@ pub fn originals_in_pairs(pairs: &[(String, Vec<u8>)]) -> Vec<(String, Option<Ve
 }
 
 /// Verify a record package record by record: one row per record (`history`) in it. Original: the `contents` row
-/// for this record's `content`, with the package's file hashed with sha256 and compared. Anchored and first-anchor
-/// block time: on the audit outcome of the package's entries with a fragment and that fragment (`None` when the
-/// chain was not read), each record's bounds as the kit crate computes them (`reading::bounds`, as for depth),
-/// once for all records. The desktop's verification and the command line's `kit-verify` both judge by this one
-/// function.
-pub fn records(bytes: &[Vec<u8>], originals: &[(String, Option<Vec<u8>>)], read: Option<(&Outcome, &Value)>) -> Vec<RecordRow> {
+/// for this record's `content`, with the package's file hashed with sha256 and compared. Anchored and first anchor:
+/// the first anchors of the one ledger reading of the package's entries under the chain read
+/// (`crate::book::Ledger::first`; `None` when the chain was not read). The desktop's verification and the command
+/// line's `kit-verify` both judge by this one function.
+pub fn records(
+    bytes: &[Vec<u8>],
+    originals: &[(String, Option<Vec<u8>>)],
+    read: Option<&std::collections::BTreeMap<String, FirstAnchor>>,
+) -> Vec<RecordRow> {
     crate::seam_v2();
-    let times = read.map(|(o, _)| first_anchored(o));
-    let firsts = read.map(|(o, f)| first_anchors(o, f)).unwrap_or_default();
     bytes
         .iter()
-        .filter_map(|b| zikaron::entry::check(b).ok())
+        .filter_map(|b| crate::book::check(b).ok())
         .filter_map(|e| work_of(e.kind, &e.body).map(|c| (e.id_hex(), c.to_ascii_lowercase())))
         .map(|(id, content)| {
             let mine: Vec<&Option<Vec<u8>>> = originals.iter().filter(|(c, _)| *c == content).map(|(_, b)| b).collect();
@@ -227,25 +227,21 @@ pub fn records(bytes: &[Vec<u8>], originals: &[(String, Option<Vec<u8>>)], read:
             } else {
                 Original::Missing
             };
-            let chain = match &times {
+            let found = read.map(|m| m.iter().find(|(h, _)| h.eq_ignore_ascii_case(&id)).map(|(_, f)| f.clone()));
+            let chain = match &found {
                 None => OnChain::Unread,
-                Some(at) => match at.iter().find(|(h, _)| *h == id).map(|(_, t)| *t) {
-                    Some(t) => OnChain::Anchored { first_at: t },
-                    None => OnChain::NotAnchored,
-                },
+                Some(Some(f)) => OnChain::Anchored { first_at: f.block_timestamp },
+                Some(None) => OnChain::NotAnchored,
             };
-            let first = match chain {
-                OnChain::Anchored { .. } => firsts.iter().find(|(h, _)| *h == id).map(|(_, f)| f.clone()),
-                _ => None,
-            };
+            let first = found.flatten();
             RecordRow { id, content, original, chain, first }
         })
         .collect()
 }
 
 /// A record's work: the `content` member of a `history` entry's body (law §6.2); no other entry type has one.
-pub fn work_of(kind: EntryType, body: &Value) -> Option<String> {
-    if kind != EntryType::History {
+pub fn work_of(kind: crate::book::Kind, body: &Value) -> Option<String> {
+    if kind != crate::book::Kind::History {
         return None;
     }
     match body.member("content") {

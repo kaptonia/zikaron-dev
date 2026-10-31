@@ -134,11 +134,6 @@ struct Ids {
     draft: app::grantx::Draft,
 }
 
-/// The adoption rows the samples carry (four cells per line, well formed).
-fn rows() -> String {
-    format!("31337 0x{} entry 0x{}", "ab".repeat(32), "cd".repeat(32))
-}
-
 /// One sample of every member of the closed action table (completeness checked against [`Action::NAMES`]).
 /// Ledger-writing members carry inputs that pass every check before the write gate, so the only refusal left
 /// is the mode's.
@@ -211,23 +206,20 @@ fn every(ids: &Ids) -> Vec<Action> {
         Action::SendBatch { count: 1 },
         Action::BumpFee { tx: format!("0x{}", "ef".repeat(32)), cap: 1 },
         Action::PickKit { from: s(), to: s(), ids: s() },
-        Action::ExportKit { from: s(), to: s(), ids: s(), attach: s(), note: s(), out: s(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into() },
+        Action::ExportKit { from: s(), to: s(), ids: s(), attach: s(), note: s(), out: s(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into(), companion: true },
         Action::VetAttachments { paths: Vec::new() },
-        Action::ReadDepth { work: s() },
         Action::DraftGrant { draft: Box::new(ids.draft.clone()), exclusive: false, terms_file: None },
         Action::QueueEntry { id: s() },
         Action::ReadGrants,
         Action::CheckClash { work: s(), from: s(), to: s() },
         Action::Revoke { grant: ids.grant.clone(), case: "a8".into() },
         Action::ReadStory { grant: s() },
-        Action::VerifyAnchors { rows: s() },
-        Action::Cosign { rows: rows(), attestor: format!("0x{}", "66".repeat(20)), attestation: format!("0x{}", "88".repeat(65)) },
-        Action::AdoptAnchors { rows: rows(), attestor: s(), attestation: s() },
-        Action::ListKeyAnchors { address: s() },
-        Action::ReadClaim { text: s() },
-        Action::AttestFor { text: s(), pin: Secret::default() },
         Action::LookAtKey { to: s() },
         Action::Succeed { to: ids.heir.clone(), kind: app::succeedx::KIND_HANDOVER.into(), effective: s(), statement_md: s() },
+        Action::Upgrade,
+        Action::UpgradeCost,
+        Action::Rotate { step: app::action::RotateStep::Write },
+        Action::MoveChain { chain: "31338".into(), registry: format!("0x{}", "12".repeat(20)), from_block: "0".into(), nodes: "http://127.0.0.1:9".into() },
         Action::ReadBook { address: s(), dir: s() },
         Action::RememberAddress { address: s() },
         Action::ForgetAddress { address: s() },
@@ -249,7 +241,7 @@ fn every(ids: &Ids) -> Vec<Action> {
         Action::SetAppearance { appearance: s() },
         Action::ExportBadge { grant: s(), out: s() },
         Action::CopyGrantCode { grant: s() },
-        Action::ExportGrantFile { id: s(), to: s() },
+        Action::ExportGrantFile { id: s(), to: s(), original: String::new(), seal_to: String::new(), key: None },
         Action::SetPublish { url: s() },
         Action::CheckPublished { local: s() },
         Action::FetchLedger { from: s(), password: Secret::default() },
@@ -267,6 +259,7 @@ fn every(ids: &Ids) -> Vec<Action> {
         Action::SetCliDesktop { on: true },
         Action::SetCliAlone { lasts: app::machine::Lasts::Never, pin: String::new().into() },
         Action::CliAloneOff,
+        Action::CleanExports { yes: String::new() },
         Action::SendAsked { count: 1 },
         Action::SetProxy { choice: s() },
     ]
@@ -291,8 +284,7 @@ fn ready(shell: &mut Shell, ids: &Ids, content: &app::anchorx::Content) {
 }
 
 /// Drive every ledger-writing member, plus recording with files, through the action layer in `mode`: each is
-/// refused as read-only and not one byte of the home is written. `Cosign` (the co-signature's local check)
-/// writes nothing in any mode.
+/// refused as read-only and not one byte of the home is written.
 fn drive_read_only(shell: &mut Shell, mode: &str, root: &Path, ids: &Ids, content: &app::anchorx::Content) -> usize {
     let skip = [app::lock::LOCK_FILE];
     settle(shell);
@@ -304,11 +296,6 @@ fn drive_read_only(shell: &mut Shell, mode: &str, root: &Path, ids: &Ids, conten
         ready(shell, ids, content);
         let name = a.name();
         let got = apply_settled(shell, a);
-        if name == "Cosign" {
-            // Nothing to refuse: it writes nothing (the byte comparison below checks that).
-            assert!(!matches!(got, Applied::Started(_)), "{mode} Cosign: {got:?}");
-            continue;
-        }
         let f = match got {
             Applied::Trouble(f) => f,
             Applied::RecordedBatch { ids, stopped: Some((0, _, f)), .. } if ids.is_empty() => f,
@@ -363,23 +350,14 @@ fn every_ledger_write_is_refused_as_read_only_in_both_reader_modes() {
     assert_eq!(names, Action::NAMES.iter().copied().collect::<BTreeSet<&str>>(), "one sample of every member");
     assert_eq!(every(&ids).len(), Action::NAMES.len(), "one sample each");
     let set: Vec<&str> = every(&ids).iter().filter(|a| a.writes_ledger()).map(|a| a.name()).collect();
-    assert!(set.len() >= 10, "the ledger-writing set: {set:?}");
-    // Cosign for the writer: nothing written.
-    let skip = [app::lock::LOCK_FILE];
-    settle(&mut w);
-    let before = files(&root, &skip);
-    ready(&mut w, &ids, &content);
-    let cosign = every(&ids).into_iter().find(|a| a.name() == "Cosign").expect("Cosign");
-    let _ = apply_settled(&mut w, cosign);
-    settle(&mut w);
-    assert_eq!(files(&root, &skip), before, "Cosign writes nothing for a writer either");
+    assert!(set.len() >= 9, "the ledger-writing set: {set:?}");
     // Reader: the writer is still open, so this instance cannot take the lock.
     let mut r = boot();
     let opened = apply(&mut r, Action::OpenHome { root: root.display().to_string() });
     assert!(matches!(opened, Applied::Homed { mode: app::lock::Mode::Reader, .. }), "{opened:?}");
     settle(&mut w);
     let n = drive_read_only(&mut r, "reader", &root, &ids, &content);
-    assert_eq!(n, set.len(), "every member but Cosign, and recording with files");
+    assert_eq!(n, set.len() + 1, "every member, and recording with files");
     drop(r);
     drop(w);
     // Other machine: no other instance here; the writer mark names another machine.
@@ -389,7 +367,7 @@ fn every_ledger_write_is_refused_as_read_only_in_both_reader_modes() {
     let opened = apply(&mut o, Action::OpenHome { root: root.display().to_string() });
     assert!(matches!(opened, Applied::Homed { mode: app::lock::Mode::OtherMachine, .. }), "{opened:?}");
     let n = drive_read_only(&mut o, "otherMachine", &root, &ids, &content);
-    assert_eq!(n, set.len());
+    assert_eq!(n, set.len() + 1);
     drop(o);
     let _ = std::fs::remove_dir_all(&base);
 }

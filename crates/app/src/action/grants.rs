@@ -30,6 +30,12 @@ pub(super) fn queue_entry(shell: &mut Shell, id: &str) -> Result<(String, Enqueu
         if crate::ledgerx::anchored_of(&a.report).iter().any(|(h, _)| *h == id) {
             return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id));
         }
+        // A seat anchors its own ledger entries and nothing else (law §5.7): what the report does not list as a
+        // ledger entry (a retired key's entry, an excluded or malformed byte string, a `zikaron/1` entry signed
+        // after the cut) is refused by name, never queued.
+        if a.mark == shell.book_mark && !crate::auditx::entry_ids(&a.report, zikaron::v2::tokens::Key::Unanchored).contains(&id.to_ascii_lowercase()) {
+            return Err(crate::fault::Fault::known(crate::fault::Known::EntryRefused, crate::lang::t(crate::lang::Key::TailNotLedgerEntry).to_string()));
+        }
     }
     if shell.queue.anchored_here(&id) {
         return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id));

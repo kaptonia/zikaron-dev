@@ -169,7 +169,7 @@ struct Window {
     from: Vec<(Address, String, u64)>,
 }
 
-/// One chain's window as a basis (law §9.4's three tables), in the member order the canonical byte rules
+/// One chain's window as a basis (law §9.4: `chains`, one window), in the member order the canonical byte rules
 /// require. With one registry it equals `auditx::basis_of`'s bytes.
 fn basis_of(w: &Window, to_block: u64, senders: &[String]) -> Value {
     let window = Value::Obj(vec![
@@ -179,11 +179,7 @@ fn basis_of(w: &Window, to_block: u64, senders: &[String]) -> Value {
         ("senders".to_string(), Value::Arr(senders.iter().map(|s| Value::Str(s.clone())).collect())),
         ("toBlock".to_string(), Value::Int(to_block)),
     ]);
-    Value::Obj(vec![
-        ("adoptionChains".to_string(), Value::Arr(Vec::new())),
-        ("bareTx".to_string(), Value::Arr(Vec::new())),
-        ("chains".to_string(), Value::Arr(vec![window])),
-    ])
+    Value::Obj(vec![("chains".to_string(), Value::Arr(vec![window]))])
 }
 
 fn arr<'a>(v: &'a Value, k: &str) -> Vec<Value> {
@@ -222,6 +218,11 @@ fn windows(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], missed: &mut Vec<
     if let Some((eps, g)) = main {
         let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == g.chain).cloned().collect();
         add(g.chain, g.registry, g.from_block, mine, crate::readnets::chain_name(g.chain, None));
+        // The main network's other chains (the chains its home anchored on before) are read the same way.
+        for w in &g.earlier {
+            let theirs: Vec<Endpoint> = eps.iter().filter(|e| e.chain == w.chain).cloned().collect();
+            add(w.chain, w.registry, w.from_block, theirs, crate::readnets::chain_name(w.chain, None));
+        }
     }
     for n in nets {
         // A read-only network that is the main network itself (the read-only table is per machine, the main
@@ -304,13 +305,8 @@ pub fn scan(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], senders: &[Strin
         ("anchors".to_string(), Value::Arr(anchors)),
         (
             "basis".to_string(),
-            Value::Obj(vec![
-                ("adoptionChains".to_string(), Value::Arr(Vec::new())),
-                ("bareTx".to_string(), Value::Arr(Vec::new())),
-                ("chains".to_string(), Value::Arr(chains)),
-            ]),
+            Value::Obj(vec![("chains".to_string(), Value::Arr(chains))]),
         ),
-        ("evidence".to_string(), Value::Arr(Vec::new())),
     ]);
     let count = arr(&fragment, "anchors").len();
     Ok(Wide { fragment, anchors: count, asked, single_source, unanswered, emitters, missed })
@@ -404,7 +400,7 @@ pub fn listed(at: Option<&crate::kitsindex::AnchoredOn>, main: Option<&Ground>, 
 pub fn carrier(main: Option<&Ground>, nets: &[Net]) -> Ground {
     match (main, nets.first()) {
         (Some(g), _) => g.clone(),
-        (None, Some(n)) => Ground { chain: n.chain_id, registry: n.registry, from_block: n.from_block, to_block: n.from_block, senders: Vec::new() },
-        (None, None) => Ground { chain: 0, registry: Address([0u8; 20]), from_block: 0, to_block: 0, senders: Vec::new() },
+        (None, Some(n)) => Ground { chain: n.chain_id, registry: n.registry, from_block: n.from_block, to_block: n.from_block, senders: Vec::new(), earlier: Vec::new() },
+        (None, None) => Ground { chain: 0, registry: Address([0u8; 20]), from_block: 0, to_block: 0, senders: Vec::new(), earlier: Vec::new() },
     }
 }

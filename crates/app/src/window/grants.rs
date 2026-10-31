@@ -382,6 +382,13 @@ impl Win {
             OutSheet::Badge(_) if self.typed.badge_out.trim().is_empty() => self.typed.badge_out = kits,
             _ => {}
         }
+        // The grant's work as this machine's index lists it, read once as the sheet opens: the "with the original"
+        // switch is live only when there is one to deliver.
+        if let OutSheet::GrantFile(id) = &s {
+            self.typed.gf_listed = self.shell.home.as_ref().and_then(|h| crate::grantfilex::listed_original(h, id)).unwrap_or_default();
+            self.typed.gf_original = false;
+            self.typed.gf_sealed = false;
+        }
         self.ux.out_waiting = false;
         self.ux.out_sheet = Some(s);
     }
@@ -430,7 +437,7 @@ impl Win {
             let work = self.shell.grants.as_ref().and_then(|g| g.iter().find(|x| x.id.eq_ignore_ascii_case(&r.id)).map(|x| x.work.clone()));
             format!("#{} \u{b7} {}", r.seq, work.map(|w| self.work_label(&w)).unwrap_or_else(|| t(Key::WbNotRead).to_string()))
         });
-        let (mut go, mut close, mut picked) = (false, false, None);
+        let (mut go, mut close, mut picked, mut cleared) = (false, false, None, false);
         let out = sheet::show(
             ctx,
             sheet::Spec::new("grant-folder", tk::SHEET_W),
@@ -442,6 +449,17 @@ impl Win {
                         let _ = f.info(ui, t(Key::KindGrant), card::Show::Text(g));
                     }
                     folder_row(f, ui, t(row_key), &at);
+                    // The grant package's two forms (kit/2 §5): the original the index lists, and sealed to the grantee.
+                    if let OutSheet::GrantFile(_) = &s {
+                        let listed = !me.typed.gf_listed.is_empty();
+                        let name = if listed { width::file_name(&me.typed.gf_listed) } else { String::new() };
+                        if f.switch(ui, t(Key::GrantPkgOriginal), &name, me.typed.gf_original && listed, listed) {
+                            me.typed.gf_original = !me.typed.gf_original;
+                        }
+                        if f.switch(ui, t(Key::GrantPkgSealed), "", me.typed.gf_sealed, true) {
+                            me.typed.gf_sealed = !me.typed.gf_sealed;
+                        }
+                    }
                 });
                 if let Some(k) = kind {
                     me.stage_line(ui, k);
@@ -456,6 +474,10 @@ impl Win {
                 go = key::show(ui, k.enabled(ready).phase(phase)).clicked();
                 close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
                 picked = foot_pick(ui, "grant-folder", crate::platform::Pick::Folder);
+                // The upstream folder saved for a grant is taken off as it was put on: an empty folder saved.
+                if matches!(s, OutSheet::Upstream(_)) && !at.trim().is_empty() && foot_left(ui, t(Key::PickClear)) {
+                    cleared = true;
+                }
             },
         );
         if let Some(p) = picked {
@@ -463,6 +485,14 @@ impl Win {
                 OutSheet::GrantFile(_) => self.typed.gf_out = p,
                 OutSheet::Badge(_) => self.typed.badge_out = p,
                 OutSheet::Upstream(_) => self.typed.vt_dir = p,
+            }
+        }
+        if cleared {
+            if let OutSheet::Upstream(grant) = &s {
+                self.typed.vt_dir.clear();
+                self.act(Action::SetUpstream { grant: grant.clone(), dir: String::new() }, now);
+                self.ux.out_sheet = None;
+                return;
             }
         }
         if close || out.esc {
@@ -475,7 +505,11 @@ impl Win {
         }
         let started = match s {
             OutSheet::GrantFile(id) => {
-                let a = Action::ExportGrantFile { id, to: self.typed.gf_out.clone() };
+                let original = if self.typed.gf_original { self.typed.gf_listed.clone() } else { String::new() };
+                // Sealed to the grantee: the grant's `grantee`, a root (its key in office is found with the gate).
+                let grantee = self.shell.grants.as_ref().and_then(|g| g.iter().find(|x| x.id.eq_ignore_ascii_case(&id)).map(|x| x.grantee.clone())).unwrap_or_default();
+                let seal_to = if self.typed.gf_sealed { grantee } else { String::new() };
+                let a = Action::ExportGrantFile { id, to: self.typed.gf_out.clone(), original, seal_to, key: None };
                 matches!(self.act(a, now), Applied::Started(crate::task::Kind::Gate))
             }
             OutSheet::Badge(grant) => {

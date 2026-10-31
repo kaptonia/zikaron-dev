@@ -17,9 +17,23 @@ impl Win {
         let landed = self.shell.drain_at(now);
         // Another writer's entries read in (the command line writing alone): with "auto anchor" on, the send card
         // opens for them as after a write of this instance's own.
-        if std::mem::take(&mut self.shell.followed) && self.shell.settings.auto_anchor && self.shell.queue.sendable() > 0 && self.ux.u3.confirm.is_none() {
-            let n = self.shell.queue.sendable();
+        if std::mem::take(&mut self.shell.followed) && self.shell.settings.auto_anchor && self.shell.sendable_now() > 0 && self.ux.u3.confirm.is_none() {
+            let n = self.shell.sendable_now();
             self.u3_open_confirm(U3Confirm::Send { count: n });
+        }
+        // The seat's ledger waits to move to the new law: its sheet comes up by itself, unless put away this start.
+        if self.shell.upgrade.as_ref().is_some_and(crate::upgradex::Stage::pending) && !self.ux.upgrade_put_away && !self.any_sheet() && self.ux.wizard.is_none() {
+            self.upgrade_sheet_open();
+        }
+        // A confirmed upgrade takes its next move once what it waits on has landed.
+        self.upgrade_walk(now);
+        // A key change under way comes back by itself once nothing else is up (after a send it opened, after a start).
+        let under_way = matches!(
+            crate::action::rotation_stage(&self.shell),
+            Some(crate::rotatex::Stage::Unread { .. } | crate::rotatex::Stage::Declare { .. } | crate::rotatex::Stage::Fund { .. } | crate::rotatex::Stage::Write | crate::rotatex::Stage::Anchoring { .. } | crate::rotatex::Stage::Accede { .. })
+        );
+        if under_way && !self.ux.rotate_put_away && !self.any_sheet() && self.ux.wizard.is_none() {
+            self.rotate_sheet_open(now);
         }
         // File dialog answers go to the place that asked (`Back::Path`).
         self.paths_landed(ctx, &landed);
@@ -80,7 +94,6 @@ impl Win {
                     (fill2(Key::SaidAudited, &label_human(&label), &entries.to_string()), if complete { Tone::Note } else { Tone::Bad })
                 }
                 Ok(Done::Ledger { rows, strays, .. }) => (fill2(Key::SaidLedger, &rows.len().to_string(), &strays.to_string()), if strays == 0 { Tone::Note } else { Tone::Bad }),
-                Ok(Done::Depth { work, .. }) => (fill1(Key::SaidDepth, &self.work_seq_say(&work)), Tone::Note),
                 // Files that were no longer the chosen records' originals when the kit was written were left out:
                 // say how many.
                 Ok(Done::Kit { path, left_out, unreadable, .. }) if !left_out.is_empty() || !unreadable.is_empty() => (
@@ -105,18 +118,16 @@ impl Win {
                 // These kinds were filtered out above (`said`).
                 Ok(Done::Gas { .. }) | Ok(Done::Took { .. }) | Ok(Done::Hashed { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => continue,
                 Ok(Done::Extracted { landed, .. }) => (fill1(Key::SaidExtracted, &landed.names.len().to_string()), Tone::Note),
+                // Only the clean-up that removed speaks; the judging alone fills its sheet.
+                Ok(Done::Cleaned { done: false, .. }) => continue,
+                Ok(Done::Cleaned { plan, .. }) => (crate::lang::filln(Key::SaidCleaned, &[&plan.remove.len().to_string(), &plan.keep.len().to_string()]), Tone::Note),
                 // An export's gate passed: the shell ran the export; its answer is in `gate_said`, handled below.
                 Ok(Done::GatePassed { .. }) => continue,
                 // Attachment digests land silently; their row updates itself.
                 Ok(Done::Vetted(_)) => continue,
-                // The existing-anchor table and a read claim show their results on the card, not a toast.
-                Ok(Done::KeyAnchors { .. }) | Ok(Done::Claim { .. }) => continue,
-                Ok(Done::Adopt { proofs, .. }) => (
-                    fill2(Key::SaidProofs, &proofs.len().to_string(), &proofs.iter().filter(|p| p.ok()).count().to_string()),
-                    if proofs.iter().all(|p| p.ok()) { Tone::Note } else { Tone::Bad },
-                ),
                 // The new key's history is shown on its sheet, not a toast.
                 Ok(Done::Sighting { .. }) => continue,
+                Ok(Done::Rotation { .. }) | Ok(Done::UpgradeCost { .. }) => continue,
                 // The chain's time shows in place on the grant form.
                 Ok(Done::ChainTime(_)) => continue,
                 // A read-only network's reading shows on its own row, not a toast.

@@ -27,7 +27,7 @@
 use crate::fault::{Fault, Known};
 use crate::home::{Home, Slot};
 use std::path::PathBuf;
-use zikaron::entry::{self, Entry};
+use zikaron_glue::book::{self as entry, Entry};
 use zikaron::json::Value;
 
 /// Take. Pasted payload text is decoded; a path reads that file, decoding it when it holds a payload and
@@ -60,7 +60,7 @@ pub fn admit(bytes: &[u8]) -> Result<Entry, Fault> {
     // too.
     crate::trace::mark(crate::feature::Feature::D6);
     let e = entry::check(bytes).map_err(Fault::entry_refused)?;
-    if e.kind != zikaron::tokens::EntryType::Grant {
+    if e.kind != zikaron_glue::book::Kind::Grant {
         return Err(Fault::known(Known::NotAGrant, e.kind.as_str().to_string()));
     }
     Ok(e)
@@ -357,7 +357,7 @@ pub struct Card {
 pub fn head_of(items: &[Vec<u8>]) -> Option<String> {
     items
         .iter()
-        .filter_map(|b| zikaron::entry::check(b).ok())
+        .filter_map(|b| zikaron_glue::book::check(b).ok())
         .max_by_key(|e| e.seq)
         .map(|e| e.id_hex())
 }
@@ -381,31 +381,31 @@ pub fn states(checks: &Value) -> Vec<(String, String)> {
 pub fn review(h: &Held, upstream: &[Vec<u8>], fragment: &Value, now: Option<u64>, anchors: usize) -> Card {
     crate::trace::mark(crate::feature::Feature::D6);
     let latest_anchor = latest_anchor_of(fragment);
-    let handed = crate::sentinelx::handed_after(upstream, h.seq);
+    let handed = crate::sentinelx::handed_after(upstream, &h.id);
     let upstream_head = head_of(upstream);
     let names = names_in(upstream, &h.work);
     let mut said = String::new();
     let mut label = String::new();
     let mut kept: Option<Value> = None;
     let checked = if upstream.is_empty() {
-        zikaron_kit::check::grant_check(&h.bytes, None, now)
+        zikaron_glue::book::grant_check(&h.bytes, None, now)
     } else {
         match crate::auditx::input_of(upstream, fragment) {
             Ok(input) => {
                 label = crate::auditx::ask_from(upstream, fragment, Vec::new(), 0, true)
                     .map(|v| v.label)
                     .unwrap_or_default();
-                let c = zikaron_kit::check::grant_check(&h.bytes, Some(&input), now);
+                let c = zikaron_glue::book::grant_check(&h.bytes, Some(&input), now);
                 kept = Some(input);
                 c
             }
             Err(f) => {
                 said = f.evidence();
-                zikaron_kit::check::grant_check(&h.bytes, None, now)
+                zikaron_glue::book::grant_check(&h.bytes, None, now)
             }
         }
     };
-    let failed = match &checked.value {
+    let failed = match &checked {
         Value::Obj(m) => m
             .iter()
             .find(|(k, _)| k == "failed")
@@ -426,8 +426,8 @@ pub fn review(h: &Held, upstream: &[Vec<u8>], fragment: &Value, now: Option<u64>
         work: h.work.clone(),
         window: h.window,
         upstream: h.upstream.clone(),
-        verdict: checked.verdict.as_str().to_string(),
-        checks: checked.value,
+        verdict: checked.member(zikaron_kit::tokens::Key::Verdict.as_str()).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        checks: checked,
         failed,
         upstream_label: label,
         upstream_entries: upstream.len(),
@@ -461,7 +461,10 @@ pub struct LineageRead {
 /// (`read` is `None`), is checked on an empty fragment (its chain checks honestly unknown). A failed scan
 /// leaves its cards on an empty fragment with the reason on each; networks a scan did not read are named on
 /// each of its cards.
-pub fn review_all(items: &[(Held, Vec<Vec<u8>>)], now: Option<u64>, read: Option<&mut dyn FnMut(&[String]) -> Result<LineageRead, String>>) -> Vec<Card> {
+///
+/// `book` reads a root's key in office on the succession book (`readerx::book_key`): it widens each lineage
+/// (`readerx::with_key`), and a copy it shows behind (`readerx::behind_book`) is not judged from.
+pub fn review_all(items: &[(Held, Vec<Vec<u8>>)], now: Option<u64>, read: Option<&mut dyn FnMut(&[String]) -> Result<LineageRead, String>>, book: Option<&dyn Fn(&str) -> Option<String>>) -> Vec<Card> {
     let mut read = read;
     let mut by_lineage: Vec<(Vec<String>, Result<LineageRead, String>)> = Vec::new();
     let mut cards = Vec::with_capacity(items.len());
@@ -469,6 +472,7 @@ pub fn review_all(items: &[(Held, Vec<Vec<u8>>)], now: Option<u64>, read: Option
         // The lineage as every read path takes it (`readerx::basis_for`): the senders the upstream ledger
         // names, else its author.
         let mut unread_author: Option<String> = None;
+        let mut behind = false;
         let senders = if up.is_empty() {
             None
         } else {
@@ -478,6 +482,12 @@ pub fn review_all(items: &[(Held, Vec<Vec<u8>>)], now: Option<u64>, read: Option
                     Ok(a) => s = vec![a.hex()],
                     Err(f) => unread_author = Some(f.evidence()),
                 }
+            }
+            if let (Some(b), false) = (book, s.is_empty()) {
+                let root = crate::auditx::root_of(up).unwrap_or_else(|_| h.author.clone());
+                let key = b(&root);
+                behind = crate::readerx::behind_book(up, key.as_deref());
+                s = crate::readerx::with_key(s, key.as_deref());
             }
             (!s.is_empty()).then_some(s)
         };
@@ -505,7 +515,12 @@ pub fn review_all(items: &[(Held, Vec<Vec<u8>>)], now: Option<u64>, read: Option
             Some(Err(said)) => (&empty, 0, Vec::new(), Some(said.clone())),
             None => (&empty, 0, Vec::new(), unread_author),
         };
-        let mut card = review(h, up, fragment, now, anchors);
+        // A copy behind the succession book is no ground to judge from (`readerx::behind_book`): judged as with no
+        // upstream bytes, and the card says why.
+        let mut card = if behind { review(h, &[], fragment, now, anchors) } else { review(h, up, fragment, now, anchors) };
+        if behind {
+            card.said = crate::lang::t(crate::lang::Key::LedgerBehindBook).to_string();
+        }
         card.missed = missed;
         if let (Some(said), true) = (failed, card.said.is_empty()) {
             card.said = said;
@@ -518,11 +533,11 @@ pub fn review_all(items: &[(Held, Vec<Vec<u8>>)], now: Option<u64>, read: Option
 /// The granted record's name and the ledger's statement, read from the issuer's ledger: the note of the
 /// history entry that anchored `work`, and the genesis note. Entries that fail the core's checks are ignored.
 pub fn names_in(upstream: &[Vec<u8>], work: &str) -> (Option<String>, Option<String>) {
-    use zikaron::tokens::EntryType;
+    use zikaron_glue::book::Kind as EntryType;
     let mut record = None;
     let mut issuer = None;
     for b in upstream {
-        let Ok(e) = zikaron::entry::check(b) else { continue };
+        let Ok(e) = zikaron_glue::book::check(b) else { continue };
         match e.kind {
             EntryType::Genesis => issuer = crate::ledgerx::facts_of(&e).note,
             EntryType::History if crate::ledgerx::work_of(e.kind, &e.body).map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false) => {
@@ -586,14 +601,14 @@ pub fn groups(cards: &[Card], now: Option<u64>) -> Vec<Group> {
                 if g.anchor_age.is_none() {
                     g.anchor_age = anchor_age(c.latest_anchor, now);
                 }
-                g.red = g.red || c.upstream_label == zikaron::tokens::Label::BrokenChain.as_str();
+                g.red = g.red || c.upstream_label == zikaron::v2::tokens::Label::BrokenChain.as_str();
                 g.cards.push(c.clone());
             }
             None => out.push(Group {
                 author: key,
                 label: c.upstream_label.clone(),
                 anchor_age: anchor_age(c.latest_anchor, now),
-                red: c.upstream_label == zikaron::tokens::Label::BrokenChain.as_str(),
+                red: c.upstream_label == zikaron::v2::tokens::Label::BrokenChain.as_str(),
                 cards: vec![c.clone()],
             }),
         }
@@ -662,24 +677,24 @@ mod review_tests {
             let other = s[0] == a2c;
             Ok(LineageRead { fragment: crate::auditx::empty_fragment(), anchors: if other { 2 } else { 1 }, missed: if other { vec![missed("OP Mainnet")] } else { Vec::new() } })
         };
-        let cards = review_all(&items, None, Some(&mut read));
+        let cards = review_all(&items, None, Some(&mut read), None);
         assert_eq!(asked, vec![vec![a1.clone()], vec![a2.clone()]], "one scan per lineage, none for a grant without upstream");
         assert_eq!(cards.iter().map(|c| c.anchors).collect::<Vec<_>>(), vec![1, 1, 2, 0], "the same lineage reads the same scan");
         assert_eq!(cards.iter().map(|c| c.missed.len()).collect::<Vec<_>>(), vec![0, 0, 1, 0], "a network not read is named on its scan's cards");
         assert_eq!(cards[2].missed[0].name, "OP Mainnet");
 
         // No chain to read: nothing scanned, nothing said of a scan.
-        let cards = review_all(&items[..1], None, None);
+        let cards = review_all(&items[..1], None, None, None);
         assert_eq!((cards[0].anchors, cards[0].said.as_str(), cards[0].missed.len()), (0, "", 0));
 
         // A scan that fails: its cards on an empty fragment, each saying why.
         let mut failing = |_: &[String]| -> Result<LineageRead, String> { Err("UNREACHABLE:no node answered".into()) };
-        let cards = review_all(&items[..2], None, Some(&mut failing));
+        let cards = review_all(&items[..2], None, Some(&mut failing), None);
         assert!(cards.iter().all(|c| c.said == "UNREACHABLE:no node answered" && c.anchors == 0), "{:?}", cards.iter().map(|c| c.said.clone()).collect::<Vec<_>>());
 
         // An author that does not read (and upstream bytes that name no sender): said, not scanned.
         let mut never = |_: &[String]| -> Result<LineageRead, String> { panic!("not scanned") };
-        let cards = review_all(&[(held('e', "not an address"), vec![b"no entry".to_vec()])], None, Some(&mut never));
+        let cards = review_all(&[(held('e', "not an address"), vec![b"no entry".to_vec()])], None, Some(&mut never), None);
         assert!(!cards[0].said.is_empty());
     }
 }

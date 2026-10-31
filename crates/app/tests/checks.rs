@@ -222,7 +222,7 @@ fn no_button_word_ends_in_an_ellipsis() {
         }
     }
     // The scan reaches the buttons it guards (a menu row, a page's key, a navigation row, a picker's key).
-    for k in ["U3AdoptTitle", "PickFile", "ChangePinTitle", "V2DeleteWork", "BackupRestoreTitle", "DoCheck", "CheckRefetch", "U3SendGo"] {
+    for k in ["TagHandover", "PickFile", "ChangePinTitle", "V2DeleteWork", "BackupRestoreTitle", "DoCheck", "CheckRefetch", "U3SendGo"] {
         assert!(seen.contains(k), "the scan did not reach Key::{k}");
     }
 }
@@ -473,7 +473,7 @@ fn every_legal_action_names_the_verb_it_equals() {
             terms_file: None,
         },
         Action::Revoke { grant: "0x00".into(), case: "c".into() },
-        Action::AdoptAnchors { rows: "r".into(), attestor: String::new(), attestation: String::new() },
+        Action::Retract { subject: "0x00".into(), note_md: "n".into() },
         Action::Succeed {
             to: "0x00".into(),
             kind: "handover".into(),
@@ -598,22 +598,15 @@ fn platform_capabilities_go_through_one_interface() {
 #[test]
 fn the_anchor_key_signs_two_faces_and_no_more() {
     use app::sign::{domains, Face};
-    // Two faces, two domains, one to one.
-    assert_eq!(Face::ALL.len(), 2, "两张脸,不多不少");
+    // One face: entries, under the domain of the law the entry is written under (a closed type).
+    assert_eq!(Face::ALL.len(), 1, "一张脸,不多不少");
     let text = read_src_file("sign.rs").expect("读不出 sign.rs");
     let code = code_only(&text);
-    // One function per face, its domain fixed in its body; none takes a domain parameter.
-    for want in ["pub fn sign_entry(", "pub fn sign_adoption("] {
-        assert!(code.contains(want), "少了 {want}");
-    }
-    for gone in ["pub fn sign_fpm(", "pub fn sign_ack("] {
+    // One function signs entries; its domain comes from a closed type, never a string.
+    assert!(code.contains("pub fn sign_entry(s: &Secret, preimage: &[u8], law: zikaron_glue::book::Law)"), "签条目那一口要收闭型的法");
+    for gone in ["pub fn sign_fpm(", "pub fn sign_ack(", "pub fn sign_adoption("] {
         assert!(!code.contains(gone), "撤下的那一面又长回来了:{gone}");
     }
-    assert_eq!(
-        code.matches("seal(s, preimage,").count(),
-        Face::ALL.len(),
-        "搅拌那一处的调用点该与脸数一样多:一面一门"
-    );
     // The domain parameter's type is closed, not `&str`.
     assert!(
         code.contains("fn seal(s: &Secret, preimage: &[u8], domain: Law)"),
@@ -624,23 +617,14 @@ fn the_anchor_key_signs_two_faces_and_no_more() {
         "sign.rs 里还有一处收自由域字符串的口"
     );
     // No domain literal is spelled in this file.
-    for spelled in ["zikaron/1", "zikaron.fpm", "zikaron.ack", "personal_sign", "0x19", "7702"] {
+    for spelled in ["zikaron/1", "zikaron/2", "zikaron.fpm", "zikaron.ack", "personal_sign", "0x19", "7702"] {
         assert!(!code.contains(spelled), "sign.rs 里自拼了域字面 {spelled}");
     }
-    // The recognized domains are exactly the two members of the core's closed type, one per face.
-    let want = vec![
-        zikaron::tokens::Domain::Entry.as_str(),
-        zikaron::tokens::Domain::Adoption.as_str(),
-    ];
-    assert_eq!(domains(), want);
-    let mut ds: Vec<&str> = Face::ALL.iter().map(|f| f.domain()).collect();
-    let n = ds.len();
-    ds.sort();
-    ds.dedup();
-    assert_eq!(ds.len(), n, "两张脸的域两两不同");
+    // The recognized domains: the face signs every entry under `zikaron/2`'s domain, the core's closed type.
+    assert_eq!(domains(), vec![zikaron::v2::tokens::Domain::Entry.as_str()]);
     // Names outside the faces are not recognized.
-    assert!(Face::parse("zikaron/1").is_none(), "域的字面不是一张脸");
-    assert!(Face::parse("kit").is_none() && Face::parse("ack").is_none(), "撤下的两张脸认不出");
+    assert!(Face::parse("zikaron/2").is_none(), "域的字面不是一张脸");
+    assert!(Face::parse("kit").is_none() && Face::parse("ack").is_none() && Face::parse("cosign").is_none(), "撤下的几张脸认不出");
     for f in Face::ALL {
         assert_eq!(Face::parse(f.as_str()), Some(f), "{} 认不回自己", f.as_str());
     }
@@ -717,6 +701,7 @@ fn no_path_writes_a_plaintext_key_to_disk() {
         "pub fn public(&self) -> Option<[u8; 33]>",
         "pub(in crate::sign) fn with_sign_key<R>(&self, f: impl FnOnce(&[u8; 32]) -> R) -> R",
         "pub(in crate::sign) fn with_tx_key<R>(&self, f: impl FnOnce(&[u8; 32]) -> R) -> R",
+        "pub(in crate::sign) fn with_plain_key<R>(&self, f: impl FnOnce(&[u8; 32]) -> R) -> R",
         "pub(crate) fn ciphered(&self, key: &[u8; 16], iv: &[u8; 16]) -> Vec<u8>",
     ]
     .iter()
@@ -744,6 +729,7 @@ fn no_path_writes_a_plaintext_key_to_disk() {
         "pub(crate) fn ciphered(&self, key: &[u8; 16], iv: &[u8; 16])",
         // Likewise the anchoring exit: visible only to `sign`, and the lending closure runs the send itself.
         "pub(in crate::sign) fn with_tx_key<R>(&self, f: impl FnOnce(&[u8; 32]) -> R)",
+        "pub(in crate::sign) fn with_plain_key<R>(&self, f: impl FnOnce(&[u8; 32]) -> R)",
         "pub fn reveal_once(slot: &mut Option<Secret>)",
     ] {
         assert!(code.contains(exit), "少了这一处出口:{exit}");
@@ -757,6 +743,8 @@ fn no_path_writes_a_plaintext_key_to_disk() {
         // The key is lent only to the signing step (`send::sign_at`, with a nonce fetched beforehand); submitting
         // the signed bytes to each endpoint borrows no key.
         ("with_tx_key(", "sign.rs", "send::sign_at("),
+        // The key change's one other transaction kind (a book call, a gas transfer): its own exit, one call site.
+        ("with_plain_key(", "sign.rs", "send::sign_plain("),
         ("with_sign_key(", "sign.rs", "cryptox::sign_digest("),
     ] {
         let mut sites = 0usize;
@@ -1303,7 +1291,7 @@ fn genesis_is_a_legal_action_bound_to_the_init_verb() {
 /// own, which would drift from the core's `tokens.rs`).
 #[test]
 fn the_two_law_words_now_come_from_the_core() {
-    assert_eq!(app::auditx::complete(), zikaron::tokens::Label::Complete.as_str());
+    assert_eq!(app::auditx::complete(), zikaron::v2::tokens::Label::Complete.as_str());
     for (name, needle) in [("auditx.rs", "COMPLETE"), ("entryx.rs", "genesis")] {
         let text = read_src_file(name).expect("读不出源");
         assert!(
@@ -1430,9 +1418,8 @@ fn every_legal_action_names_a_verb_from_the_contract_six_table() {
             form: "folder".into(),
             recipient: String::new(),
             recipient_key: String::new(),
-            originals: "none".into(),
+            originals: "none".into(), companion: true
         },
-        Action::ReadDepth { work: String::new() },
         Action::DraftGrant {
             draft: Box::new(app::grantx::Draft::default()),
             exclusive: false,
@@ -1441,17 +1428,8 @@ fn every_legal_action_names_a_verb_from_the_contract_six_table() {
         Action::ReadGrants,
         Action::CheckClash { work: String::new(), from: String::new(), to: String::new() },
         Action::Revoke { grant: String::new(), case: String::new() },
+        Action::Retract { subject: String::new(), note_md: String::new() },
         Action::ReadStory { grant: String::new() },
-        Action::VerifyAnchors { rows: String::new() },
-        Action::ListKeyAnchors { address: String::new() },
-        Action::ReadClaim { text: String::new() },
-        Action::AttestFor { text: String::new(), pin: app::secret::Secret::default() },
-        Action::Cosign { rows: String::new(), attestor: String::new(), attestation: String::new() },
-        Action::AdoptAnchors {
-            rows: String::new(),
-            attestor: String::new(),
-            attestation: String::new(),
-        },
         Action::LookAtKey { to: String::new() },
         Action::Succeed {
             to: String::new(),
@@ -1462,7 +1440,7 @@ fn every_legal_action_names_a_verb_from_the_contract_six_table() {
         Action::ReadBook { address: String::new(), dir: String::new() },
         Action::RememberAddress { address: String::new() },
         Action::ForgetAddress { address: String::new() },
-        Action::ExportGrantFile { id: String::new(), to: String::new() },
+        Action::ExportGrantFile { id: String::new(), to: String::new(), original: String::new(), seal_to: String::new(), key: None },
         Action::SetPublish { url: String::new() },
         Action::CheckPublished { local: String::new() },
     ];
@@ -1517,7 +1495,7 @@ fn every_legal_action_names_a_verb_from_the_contract_six_table() {
 #[test]
 fn every_page_has_a_name_in_both_languages_and_an_icon() {
     use app::shell::Page;
-    assert_eq!(Page::ALL.len(), 29, "二十九页");
+    assert_eq!(Page::ALL.len(), 27, "二十七页");
     let mut keys = Vec::new();
     for p in Page::ALL {
         let k = p.key();
@@ -1702,7 +1680,7 @@ fn the_queue_has_one_way_in_and_one_way_out() {
     q.write(&home).expect("落得下");
     let back = app::queue::Queue::read(&home).expect("读得回");
     assert_eq!(back, q, "落盘往返逐条相同");
-    assert_eq!(back.take_ids(1), vec![a.clone()], "合批挑的是队头那几枚");
+    assert_eq!(back.take_ids(1, |_| None), vec![a.clone()], "合批挑的是队头那几枚");
     let mut c = back.clone();
     assert_eq!(c.drop_ids(&[a.clone()]), 1);
     assert!(!c.has(&a) && c.has(&b), "出队只走那一枚");
@@ -1713,47 +1691,6 @@ fn the_queue_has_one_way_in_and_one_way_out() {
 }
 
 // ═════════════════════ Grants and first window ═════════════════════
-
-/// The depth reading and the grantee verifier share one implementation: `depthx::read` and the kit crate's
-/// `reading::depth` produce identical canonical bytes.
-#[test]
-fn the_depth_reading_comes_from_the_kit_core_itself() {
-    vault_open();
-    let dir = std::env::temp_dir().join(format!("zk-depth-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let home = app::home::Home::open_or_create(&dir).expect("铺得出家");
-    let secret = app::key::Secret::take([0x21u8; 32]).expect("在阶内");
-    // A genesis plus one history entry, built through the app's own assembly.
-    let g = app::entryx::genesis(&secret, "depth probe").expect("签得出");
-    let ledger = home.ledger().expect("账本");
-    let name = |id: &str| zikaron_store::EntryName::parse(id.trim_start_matches("0x")).expect("成名");
-    ledger.append(&name(&g.id), &g.bytes).expect("落得下");
-    let m = app::anchorx::mode();
-    let work = [0x5au8; 32];
-    let body = app::anchorx::history_body(&work, &m, "");
-    let h = app::entryx::seal(&secret, "history", 1, Some(&g.id), body).expect("签得出");
-    ledger.append(&name(&h.id), &h.bytes).expect("落得下");
-
-    let pile = ledger.pile().expect("堆");
-    let frag = app::auditx::empty_fragment();
-    let work_hex = zikaron::hexfmt::encode(&work);
-    let mine = app::depthx::read(&pile.items, &frag, &work_hex).expect("算得出");
-    let outcome = app::auditx::outcome_of(&pile.items, &frag).expect("核出得来");
-    let theirs = zikaron_kit::reading::depth(Some(&outcome), &work_hex);
-    assert_eq!(
-        zikaron::json::canon_bytes(&mine.value),
-        zikaron::json::canon_bytes(&theirs),
-        "两侧逐字节一致"
-    );
-    assert!(mine.found, "这本账里有这一枚记录");
-
-    // This page writes no external report file (kit law §9): `depthx` has no path to disk.
-    let code = code_only(&read_src_file("depthx.rs").expect("读不出 depthx.rs"));
-    for w in ["fs::write", "File::create", "land_bytes", "fs::create_dir"] {
-        assert!(!code.contains(w), "depthx.rs 里有落盘的路 {w}");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
 
 /// The double-sale gate fires only for the same record, overlapping windows and the existing grant's local
 /// exclusive flag (terms are only a hash, so exclusivity cannot be read from them, law §6.3).
@@ -1834,43 +1771,6 @@ fn a_withdrawal_names_a_grant_this_ledger_published() {
         revoked: true,
     };
     assert_eq!(row.badge(Some(15)), app::grantx::Badge::Revoked, "撤了压过在窗");
-}
-
-/// Co-signature verification cannot be bypassed, and a new head requires a new signature (law §6.6).
-#[test]
-fn a_cosigning_is_bound_to_the_head_it_was_written_against() {
-    let rows = app::adoptx::rows_of(&format!(
-        "31337 0x{} bare 0x{}\n",
-        "11".repeat(32),
-        "77".repeat(32)
-    ))
-    .expect("读得出");
-    let s = app::key::Secret::take([0x31u8; 32]).expect("在阶内");
-    let who = s.address().expect("有地址");
-    let head = format!("0x{}", "aa".repeat(32));
-    let pre = app::adoptx::preimage(&who, &rows, &head);
-    let sig = app::sign::sign_adoption(&s, &pre).expect("签得出");
-    app::adoptx::cosigned(&who, &rows, &head, &who.hex(), &sig).expect("验得过");
-    // Another head: the same signature no longer matches.
-    let other = format!("0x{}", "bb".repeat(32));
-    assert!(
-        matches!(
-            app::adoptx::cosigned(&who, &rows, &other, &who.hex(), &sig),
-            Err(f) if f.said().starts_with("COSIGN_REFUSED")
-        ),
-        "换头须重签"
-    );
-    // The preimage changes with the head and with the adopter (it binds exactly these three).
-    assert_ne!(pre, app::adoptx::preimage(&who, &rows, &other));
-    assert_ne!(pre, app::adoptx::preimage(&app::key::Address([9u8; 20]), &rows, &head));
-    // A failed co-signature does not refuse the entry: a body without those two cells is still legal.
-    let bare = app::adoptx::adoption_body(&rows, None);
-    let with = app::adoptx::adoption_body(&rows, Some((&who.hex(), &sig)));
-    let n = |v: &zikaron::json::Value| match v {
-        zikaron::json::Value::Obj(m) => m.len(),
-        _ => 0,
-    };
-    assert_eq!((n(&bare), n(&with)), (1, 3), "两格同在或同缺");
 }
 
 /// One key, one ledger: after succession this desk becomes read-only (law §7.3, §7.5).
@@ -2689,7 +2589,7 @@ fn a_grant_chain_past_sixty_four_hops_is_past_the_limit() {
     assert_eq!(app::badgex::chain_for(&pool, &ids[63]).map(|c| c.len()).ok(), Some(64), "64 hops cascade");
     let past = app::badgex::chain_for(&pool, &ids[64]).expect_err("65 hops");
     assert!(past.said().starts_with("PAYLOAD_REFUSED") && past.tail().contains(&ids[0]), "{} {}", past.said(), past.tail());
-    let without_root: Vec<Vec<u8>> = pool.iter().filter(|b| zikaron::entry::check(b).map(|e| !e.id_hex().trim_start_matches("0x").eq_ignore_ascii_case(ids[0].trim_start_matches("0x"))).unwrap_or(true)).cloned().collect();
+    let without_root: Vec<Vec<u8>> = pool.iter().filter(|b| zikaron_glue::book::check(b).map(|e| !e.id_hex().trim_start_matches("0x").eq_ignore_ascii_case(ids[0].trim_start_matches("0x"))).unwrap_or(true)).cloned().collect();
     let no_root = app::badgex::chain_for(&without_root, &ids[3]).expect_err("no root");
     assert!(no_root.said().starts_with("CHAIN_UNREACHED"), "{} {} ({} of {})", no_root.said(), no_root.tail(), without_root.len(), pool.len());
 }
@@ -2703,7 +2603,7 @@ fn a_grant_named_by_an_id_of_the_wrong_shape_is_said_as_that_shape() {
     let d = app::grantx::Draft { grantee: format!("0x{}", "33".repeat(20)), work: format!("0x{:064x}", 1), terms: format!("0x{}", "44".repeat(32)), ..Default::default() };
     let g = app::entryx::seal(&secret, "grant", 1, Some(&genesis.id), app::grantx::grant_body(&d).expect("a body")).expect("a grant");
     let pool = vec![genesis.bytes.clone(), g.bytes.clone()];
-    let id = zikaron::entry::check(&g.bytes).expect("an entry").id_hex();
+    let id = zikaron_glue::book::check(&g.bytes).expect("an entry").id_hex();
     let bare = id.trim_start_matches("0x").to_string();
     for (form, typed) in [
         ("empty", String::new()),
@@ -2775,7 +2675,7 @@ fn a_subject_written_another_way_is_its_shape_not_its_absence() {
     }
     shell.drain();
     let pile = shell.home.as_ref().and_then(|h| h.ledger().ok()).and_then(|l| l.pile().ok()).map(|p| p.items).unwrap_or_default();
-    let work = pile.iter().filter_map(|b| zikaron::entry::check(b).ok()).find(|e| e.kind == zikaron::tokens::EntryType::History).map(|e| e.id_hex()).expect("a recorded work");
+    let work = pile.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).find(|e| e.kind == zikaron_glue::book::Kind::History).map(|e| e.id_hex()).expect("a recorded work");
     let id = format!("0x{}", work.trim_start_matches("0x"));
     let bare = id.trim_start_matches("0x").to_string();
     let entries = |shell: &app::shell::Shell| shell.home.as_ref().and_then(|h| h.ledger().ok()).and_then(|l| l.pile().ok()).map(|p| p.items.len()).unwrap_or(0);
@@ -2869,7 +2769,8 @@ fn hiding_local_deletions_is_saved_to_the_home_and_only_filters_the_two_lists() 
 #[test]
 fn a_retraction_is_an_open_type_entry_the_core_accepts_and_this_desk_reads() {
     vault_open();
-    use zikaron::tokens::{EntryType, Key};
+    use zikaron::v2::tokens::Key;
+    use zikaron_glue::book::Kind as EntryType;
     let name = |id: &str| zikaron_store::EntryName::parse(id.trim_start_matches("0x")).expect("成名");
     let secret = app::key::Secret::take([0x21u8; 32]).expect("在阶内");
     let m = app::anchorx::mode();
@@ -2896,31 +2797,30 @@ fn a_retraction_is_an_open_type_entry_the_core_accepts_and_this_desk_reads() {
 
     let a = app::auditx::offline(&home).expect("核出得来");
     let b = app::auditx::offline(&control).expect("核出得来");
-    let unknown = app::auditx::rows_of(&a.report, Key::UnknownType);
-    assert_eq!(unknown.len(), 1, "删除条目列进 UNKNOWN_TYPE,恰一条");
-    assert!(format!("{:?}", unknown[0]).contains(r.trim_start_matches("0x")), "列的就是那一条:{:?}", unknown[0]);
+    // A retraction is a type of the law (§6.8): no unknown type in either ledger.
+    assert!(app::auditx::rows_of(&a.report, Key::UnknownType).is_empty(), "删除条目是法内类型,不列 UNKNOWN_TYPE");
     assert!(app::auditx::rows_of(&b.report, Key::UnknownType).is_empty(), "对照账没有未知类型");
     assert_eq!(a.label, b.label, "标签不因开放类型变");
     assert!(!a.label.is_empty(), "有标签");
 
     let rows = app::ledgerx::table(&home, None, &[]).expect("读得成表").rows;
     let x = rows.iter().find(|x| x.id == r).expect("表里有删除条目");
-    assert_eq!(x.kind, EntryType::Other);
+    assert_eq!(x.kind, EntryType::Retraction);
     assert!(app::retractx::is_retraction(x));
     let reading = app::retractx::read(&rows);
     assert!(reading.is_deleted(&h1) && !reading.is_deleted(&h2));
     assert!(app::retractx::work_deleted(&rows, &zikaron::hexfmt::encode(&[0x5a; 32])));
     assert!(!app::retractx::work_deleted(&rows, &zikaron::hexfmt::encode(&[0x5b; 32])));
 
-    // The invalid forms then land in the same ledger (repeated delete, deleting genesis, deleting another
-    // ledger's entry, malformed); the core accepts them and the ledger is not refused.
+    // The misfiring forms then land in the same ledger (repeated delete, deleting genesis, deleting another
+    // ledger's entry); the core accepts them and the ledger is not refused. A malformed body is the core's
+    // `E_BODY_FIELD` (§6.8) and is never written.
     let ledger = home.ledger().expect("账本");
     let other = format!("0x{}", "ee".repeat(32));
     let bad = [
         app::retractx::body(&h1, ""),
         app::retractx::body(&g, ""),
         app::retractx::body(&other, ""),
-        zikaron::json::Value::Obj(vec![(app::retractx::SUBJECT.to_string(), zikaron::json::Value::Str("0x12".into()))]),
     ];
     let mut prev = r.clone();
     let mut ids = Vec::new();
@@ -2937,10 +2837,11 @@ fn a_retraction_is_an_open_type_entry_the_core_accepts_and_this_desk_reads() {
     assert_eq!(why(&ids[0]), Some(Invalid::Repeated));
     assert_eq!(why(&ids[1]), Some(Invalid::NotAWork));
     assert_eq!(why(&ids[2]), Some(Invalid::NotInLedger));
-    assert_eq!(why(&ids[3]), Some(Invalid::Shape));
-    assert_eq!(reading.count, 5);
-    let after = app::auditx::offline(&home).expect("无效的删除也不拒账本");
-    assert_eq!(app::auditx::rows_of(&after.report, Key::UnknownType).len(), 5);
+    assert_eq!(reading.count, 4);
+    let malformed = zikaron::json::Value::Obj(vec![(app::retractx::SUBJECT.to_string(), zikaron::json::Value::Str("0x12".into()))]);
+    assert!(app::entryx::seal(&secret, app::retractx::ENTRY_TYPE, 7, Some(&prev), malformed).is_err(), "形不合 §6.8 的删除签不出");
+    let after = app::auditx::offline(&home).expect("落空的删除也不拒账本");
+    assert!(app::auditx::rows_of(&after.report, Key::UnknownType).is_empty());
     let _ = std::fs::remove_dir_all(&d1);
     let _ = std::fs::remove_dir_all(&d2);
 }
@@ -3099,6 +3000,8 @@ fn one_key_sits_on_one_seat_and_the_old_shape_cannot_be_built() {
     let one = Row {
         id: a.hex(),
         keys: Keys::One { seat: Role::Grantee, addr: a },
+        author_office: None,
+        grantee_office: None,
         author_home: app::identity::UNSEATED.to_string(),
         grantee_home: "/x/g".to_string(),
         backed_words: false,
@@ -3201,28 +3104,28 @@ fn deleting_an_identity_looks_at_the_ledgers_of_every_seat_it_holds() {
 fn which_seat_signs_which_domain_is_said_in_exactly_one_place() {
     use app::roles::Role;
     use app::sign::{Face, Use};
-    // The closed set of three is computed from the two faces, so an extra domain adds a member here at once.
+    // The closed set is computed from the faces, so an extra domain adds a member here at once.
     assert_eq!(Use::all().len(), Face::ALL.len() + 1);
-    // Six cells, checked one by one: this table owns the rule.
-    let want: [(Role, Use, bool); 6] = [
+    // Every cell, checked one by one: this table owns the rule.
+    let want: [(Role, Use, bool); 4] = [
         (Role::Author, Use::Sign(Face::Entry), true),
-        (Role::Author, Use::Sign(Face::Adoption), true),
         (Role::Author, Use::Anchor, true),
         (Role::Grantee, Use::Sign(Face::Entry), true),
-        (Role::Grantee, Use::Sign(Face::Adoption), false),
         (Role::Grantee, Use::Anchor, true),
     ];
     for (seat, u, yes) in want {
         assert_eq!(app::sign::seat_may(seat, u), yes, "{seat:?} × {} 那一格答错了", u.as_str());
     }
-    // A use available to only one seat names which seat to switch to (the refusal needs it).
-    assert_eq!(app::sign::seat_for(Use::Sign(Face::Adoption)), Some(Role::Author));
+    // A use open to both seats names no seat to switch to.
     assert_eq!(app::sign::seat_for(Use::Sign(Face::Entry)), None);
     // Every place fetching the signing key names a use: four places, each with a `sign::Use`.
     let code = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
     let calls: Vec<&str> = code.match_indices("= signing_key(shell").map(|(i, _)| &code[i..(i + 80).min(code.len())]).collect();
-    // The fifth is the resend of a stuck batch: the anchoring key, named as every send names it.
-    assert_eq!(calls.len(), 5, "取签名钥那一口现数 {} 处", calls.len());
+    // The fifth is the resend of a stuck batch: the anchoring key, named as every send names it. The sixth is the
+    // upgrade's two entries (the closing succession and the genesis continuing it), named as every entry is.
+    // 7 since 0.2.0: the key change's chain steps (the book's declare and accede, the next key's gas) take the seat's key
+    // through the same gate.
+    assert_eq!(calls.len(), 7, "取签名钥那一口现数 {} 处", calls.len());
     for one in &calls {
         assert!(one.contains("crate::sign::Use::"), "有一处取签名钥没有具名递用处:{one}");
     }
@@ -3358,10 +3261,11 @@ fn the_queue_remembers_what_it_anchored() {
     assert_eq!(q.len(), 1, "另一枚照旧在队里");
     // There is one queueing entry point, and each of its three outcomes has a sentence (closed table).
     let code = code_only(&read_crate_file("zikaron-seal", "queue.rs").expect("读不出 queue.rs"));
-    assert_eq!(code.matches("pub fn push(").count(), 1, "入队只此一处");
+    // One entry point per chain since 0.2.0 (`push` on the anchoring chain is `push_on` it).
+    assert_eq!(code.matches("pub fn push_on(").count(), 1, "入队只此一处");
     assert_eq!(code.matches("pub fn drop_ids(").count(), 1, "只出队的那一口只此一处");
     assert_eq!(code.matches("pub fn anchored_out(").count(), 1, "出队并记事实的那一口只此一处");
-    let at = code.find("pub fn anchored_out(").expect("收据那一路的口");
+    let at = code.find("pub fn anchored_out_on(").expect("收据那一路的口");
     let body = &code[at..code[at..].find("\n    }\n").map(|e| at + e).unwrap_or(code.len())];
     assert!(body.contains("self.anchored.push("), "收据说成了那一路出队时记下那一枚");
     // The cell is present in the canonical bytes; files written by older versions lack it and read it as empty,
@@ -3500,12 +3404,13 @@ fn which_identity_is_current_is_asked_in_two_named_places() {
 fn only_the_receipt_path_records_that_an_entry_was_anchored() {
     let queue = code_only(&read_crate_file("zikaron-seal", "queue.rs").expect("读不出 queue.rs"));
     assert_eq!(queue.matches("self.anchored.push(").count(), 1, "写「锚成过」那一句只许一处");
-    let at = queue.find("pub fn anchored_out(").expect("收据那一路自己的口");
+    // Per chain since 0.2.0 (an entry is anchored on each chain of the basis): the receipt's exit is `anchored_out_on`.
+    let at = queue.find("pub fn anchored_out_on(").expect("收据那一路自己的口");
     let body = &queue[at..queue[at..].find("\n    }\n").map(|e| at + e).unwrap_or(queue.len())];
     assert!(body.contains("self.anchored.push("), "那一句住在收据那一路的口里");
-    let at = queue.find("pub fn seen_out(").expect("自审读到链上那一口");
+    let at = queue.find("pub fn seen_out_on(").expect("自审读到链上那一口");
     let body = &queue[at..queue[at..].find("\n    }\n").map(|e| at + e).unwrap_or(queue.len())];
-    assert!(body.contains("self.anchored_out(") && !body.contains("self.anchored.push("), "自审那一口经收据那一路的口记事实");
+    assert!(body.contains("self.anchored_out_on(") && !body.contains("self.anchored.push("), "自审那一口经收据那一路的口记事实");
     let at = queue.find("pub fn drop_ids(").expect("只出队那一口");
     let body = &queue[at..queue[at..].find("\n    }\n").map(|e| at + e).unwrap_or(queue.len())];
     assert!(!body.contains("anchored"), "只出队那一口一个字节也不碰 `anchored`");
@@ -3906,7 +3811,9 @@ fn the_queue_file_keeps_each_step_and_refuses_old_files() {
     assert_eq!(back.step_of(&id(6)), Some(&Step::Resent { txs: vec![id(10), id(11)], chain: 11155111, nonce: Some(8) }));
     assert_eq!(back.submitted(), vec![(vec![id(9)], 11155111, vec![id(2)]), (vec![id(10), id(11)], 11155111, vec![id(6)])]);
     // In flight, submitted or resent: never picked for another batch, never counted as sendable.
-    assert!(!back.take_ids(10).contains(&id(2)) && !back.take_ids(10).contains(&id(6)));
+    let in_order = |x: &str| back.items.iter().position(|q| q.id == x).map(|i| app::queue::Place { law: zikaron_glue::book::Law::Two, seq: i as u64, alone: false });
+    let next = back.take_ids(10, in_order);
+    assert!(!next.contains(&id(2)) && !next.contains(&id(6)) && next.len() == 3, "{next:?}");
     assert_eq!(back.sendable(), 3);
     // A resent row with one transaction, or with more than the first plus three resends, is a shape error.
     for n in [1usize, 2 + app::queue::RESENDS_MAX] {
@@ -4205,11 +4112,8 @@ fn the_solid_red_key_is_only_on_a_confirm_card() {
         "fn bump_sheet(",
         "fn grant_confirm_sheet(",
         "fn revoke_sheet(",
-        "fn adopt_sheet(",
         "fn succeed_sheet(",
         "fn annotate_sheet(",
-        // Signing someone's claim with this machine's passcode: "sign".
-        "fn attest_sheet(",
         "fn genesis_sheet(",
         // Adopting an existing ledger at the wizard's step that creates one: "adopt in place".
         "fn wizard_adopt_sheet(",
@@ -4505,58 +4409,47 @@ fn the_result_file_has_its_one_shape() {
         first,
     };
     let records = vec![row(&format!("0x{}", "11".repeat(32)), Some(first.clone())), row(&format!("0x{}", "22".repeat(32)), None)];
-    let anchor = |hash: &str| Value::Obj(vec![
-        ("blockNumber".into(), Value::Int(20)),
+    let window = Value::Obj(vec![
         ("chainId".into(), Value::Int(8453)),
-        ("hash".into(), Value::Str(hash.to_string())),
-        ("tx".into(), Value::Str(format!("0x{}", "cd".repeat(32)))),
+        ("fromBlock".into(), Value::Int(3)),
+        ("registries".into(), Value::Arr(vec![Value::Str(format!("0x{}", "7a".repeat(20)))])),
+        ("senders".into(), Value::Arr(vec![Value::Str(format!("0x{}", "33".repeat(20)))])),
+        ("toBlock".into(), Value::Int(50)),
     ]);
-    let (h_noted, h_bare) = (format!("0x{}", "ef".repeat(32)), format!("0x{}", "fe".repeat(32)));
-    let fragment = Value::Obj(vec![("anchors".into(), Value::Arr(vec![anchor(&h_noted), anchor(&h_bare)])), ("basis".into(), Value::Obj(vec![("chains".into(), Value::Arr(Vec::new()))]))]);
-    let mut emitters = zikaron_anchor::scan::Emitters::new();
-    let key = (8453u64, 20u64, [0xcdu8; 32], [0xefu8; 32]);
-    emitters.entry(key).or_default().insert([0x7a; 20]);
-    let missed_one = app::widex::Missed { chain_id: 10, registry: app::key::Address([0x3f; 20]), from_block: 0, name: String::new(), reading: app::widex::Reading::Down };
-    let missed = vec![missed_one.clone(), app::widex::Missed { chain_id: 1, registry: app::key::Address([0x0d; 20]), from_block: 0, name: String::new(), reading: app::widex::Reading::Fingerprint }, missed_one];
-    let held = value_of(&Found { manifest: &manifest, at: 1_790_726_400, kit: &kit, records: &records, fragment: Some(&fragment), emitters: &emitters, missed: &missed });
+    let fragment = Value::Obj(vec![("anchors".into(), Value::Arr(Vec::new())), ("basis".into(), Value::Obj(vec![("chains".into(), Value::Arr(vec![window]))]))]);
+    let held = value_of(&Found { manifest: &manifest, at: 1_790_726_400, kit: &kit, records: &records, fragment: Some(&fragment) });
     let keys = |v: &Value| match v {
         Value::Obj(m) => m.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
         _ => Vec::new(),
     };
-    assert_eq!(keys(&held), ["anchors", "at", "basis", "core", "form", "kit", "kitVerdict", "manifestSha256", "missed", "records"]);
+    // Only what the readers read (GALEED Desk's reader of this form): no anchor list, no senders, no entry ids
+    // beyond the records' own anchors, no core digest, no missed list.
+    assert_eq!(keys(&held), ["at", "basis", "form", "kit", "kitVerdict", "manifestSha256", "records"]);
     assert_eq!(held.member("form").and_then(|x| x.as_str()), Some(FORM));
     assert_eq!(held.member("kit").and_then(|x| x.as_str()), Some(kit.kit_id.as_str()));
     assert_eq!(held.member("manifestSha256").and_then(|x| x.as_str()), Some(zikaron::hexfmt::encode(&zikaron::cryptox::sha256(&manifest)).as_str()), "the sha256 of the manifest's bytes");
-    assert_eq!(keys(held.member("kitVerdict").expect("a verdict")), ["verdict"], "no subject when it holds");
-    let Some(Value::Arr(anchors)) = held.member("anchors") else { panic!("anchors") };
-    assert_eq!(anchors[0].member("registry").and_then(|x| x.as_str()), Some(format!("0x{}", "7a".repeat(20)).as_str()));
-    assert_eq!(anchors[1].member("registry"), Some(&Value::Null), "no registry noted: null");
+    assert_eq!(keys(held.member("kitVerdict").expect("a verdict")), ["verdict"]);
+    let Some(Value::Arr(chains)) = held.member("basis").and_then(|b| b.member("chains")) else { panic!("chains") };
+    assert_eq!(keys(&chains[0]), ["chainId", "fromBlock", "toBlock"], "the window read, and nothing of whose keys");
     let Some(Value::Arr(rec)) = held.member("records") else { panic!("records") };
     assert_eq!(keys(&rec[0]), ["anchor", "content"]);
     assert_eq!(keys(rec[0].member("anchor").expect("an anchor")), ["blockNumber", "blockTimestamp", "chainId", "registry", "tx"]);
     assert_eq!(rec[1].member("anchor"), Some(&Value::Null));
-    let Some(Value::Arr(m)) = held.member("missed") else { panic!("missed") };
-    assert_eq!(m.iter().map(|x| x.member("chainId").cloned()).collect::<Vec<_>>(), [Some(Value::Int(1)), Some(Value::Int(10))], "once each, in order");
-    assert_eq!(keys(&m[0]), ["chainId", "reading", "registry"]);
-    assert_eq!(m[0].member("reading").and_then(|x| x.as_str()), Some("fingerprint"));
-    // A kit that does not hold: its verdict and subject, nothing of the chain.
+    let plain = String::from_utf8(zikaron::json::canon_bytes(&held)).expect("text");
+    assert!(!plain.contains(&"33".repeat(20)), "no sender in the clear");
+    // A kit that does not hold: its verdict, nothing of the chain.
     let broken = app::verifyx::KitFacts { ok: false, verdict: "KIT_MANIFEST_MISMATCH".into(), subject: "files/a.bin".into(), ..kit.clone() };
-    let refused = value_of(&Found { manifest: &manifest, at: 1, kit: &broken, records: &records, fragment: Some(&fragment), emitters: &emitters, missed: &missed });
-    assert_eq!(keys(&refused), ["anchors", "at", "core", "form", "kitVerdict", "manifestSha256", "missed", "records"]);
-    assert_eq!(keys(refused.member("kitVerdict").expect("a verdict")), ["subject", "verdict"]);
-    for k in ["anchors", "missed", "records"] {
-        assert_eq!(refused.member(k), Some(&Value::Arr(Vec::new())), "{k}");
-    }
+    let refused = value_of(&Found { manifest: &manifest, at: 1, kit: &broken, records: &records, fragment: Some(&fragment) });
+    assert_eq!(keys(&refused), ["at", "form", "kitVerdict", "manifestSha256", "records"]);
+    assert_eq!(keys(refused.member("kitVerdict").expect("a verdict")), ["verdict"]);
+    assert_eq!(refused.member("records"), Some(&Value::Arr(Vec::new())));
     // Where it is written, and that it reads back as written.
     let dir = std::env::temp_dir().join(format!("zk-test-verified-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let landed = write(&dir, &Found { manifest: &manifest, at: 1_790_726_400, kit: &kit, records: &records, fragment: Some(&fragment), emitters: &emitters, missed: &missed }).expect("written");
+    let landed = write(&dir, &Found { manifest: &manifest, at: 1_790_726_400, kit: &kit, records: &records, fragment: Some(&fragment) }).expect("written");
     assert_eq!(landed, path_of(&dir, &app::verifiedx::manifest_sha256(&manifest)));
     let bytes = std::fs::read(&landed).expect("there");
     assert_eq!(bytes, zikaron::json::canon_bytes(&held), "canonical bytes, keys in order at every depth");
-    let back = zikaron::json::parse(&bytes).expect("reads back");
-    let Some(Value::Arr(back_anchors)) = back.member("anchors") else { panic!("anchors") };
-    assert_eq!(keys(&back_anchors[0]), ["blockNumber", "chainId", "hash", "registry", "tx"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -4568,7 +4461,7 @@ fn the_read_side_reads_what_is_added_and_names_its_unread_chains_in_the_basis() 
     use zikaron::json::Value;
     let reg = |b: u8| app::key::Address([b; 20]);
     let at = |chain: u64, registry: String| app::kitsindex::AnchoredOn { chain_id: chain, from_block: 0, registry };
-    let main = app::auditx::Ground { chain: 8453, registry: reg(0x7a), from_block: 0, to_block: 0, senders: Vec::new() };
+    let main = app::auditx::Ground { chain: 8453, registry: reg(0x7a), from_block: 0, to_block: 0, senders: Vec::new(), earlier: Vec::new() };
     let nets = vec![app::readnets::Net { chain_id: 42161, registry: reg(0x1a), from_block: 0, nodes: Vec::new(), name: None }];
     assert!(listed(None, None, &[]), "a kit that states nothing is always read");
     assert!(listed(Some(&at(8453, reg(0x7a).hex())), Some(&main), &[]), "the main network");
@@ -5312,6 +5205,8 @@ fn alone_in(module: &str, test: &str) -> bool {
 
 #[path = "checks_more/gaps.rs"]
 mod gaps;
+#[path = "checks_more/one_rule.rs"]
+mod one_rule;
 #[path = "checks_more/refresh_steady.rs"]
 mod refresh_steady;
 #[path = "checks_more/motion_in_place.rs"]

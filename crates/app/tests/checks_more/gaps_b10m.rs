@@ -117,7 +117,7 @@ fn b3_a_typed_registry_with_the_start_block_empty_checks_from_block_zero() {
     shell.settings.registry = Some(app::key::Address([0x22; 20]));
     shell.settings.from_block = 7;
     let (_, gs) = grants(0x51, 1);
-    let payload = zikaron_kit::badge::encode(&[gs[0].1.clone()]).expect("a code");
+    let payload = zikaron_kit::v2::doc::badge_encode(&[gs[0].1.clone()]).expect("a code");
     let typed_reg = format!("0x{}", "11".repeat(20));
     for (registry, want, form) in [(typed_reg.as_str(), 0u64, "a registry typed, the start block empty"), ("", 7u64, "nothing typed: the home's registry and start block")] {
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -207,7 +207,7 @@ fn the_grant_file_entry_refuses_an_id_of_the_wrong_shape_as_the_code_does() {
     let wrong = format!("0x{}", &gs[0].0.trim_start_matches("0x")[..63]);
     let by_code = app::badgex::chain_for(&pool, &wrong).expect_err("the code refuses it");
     assert!(by_code.said().starts_with("CONTENT_SHAPE"), "{}", by_code.said());
-    match apply(&mut shell, Action::ExportGrantFile { id: wrong.clone(), to: String::new() }) {
+    match apply(&mut shell, Action::ExportGrantFile { id: wrong.clone(), to: String::new(), original: String::new(), seal_to: String::new(), key: None }) {
         Applied::Trouble(f) => {
             assert_eq!(f.which(), by_code.which(), "the same member: {}", f.said());
             assert_eq!(f.said(), by_code.said(), "the same words");
@@ -269,7 +269,7 @@ fn a_badge_past_the_codes_capacity_is_refused_and_nothing_is_written() {
     app::vaultx::store(&home, &short[0].1).expect("held");
     shell.home = Some(home);
     let chain: Vec<Vec<u8>> = long.iter().map(|(_, b)| b.clone()).collect();
-    assert!(zikaron_kit::badge::encode(&chain).is_err(), "eight hops are past the cap");
+    assert!(zikaron_kit::v2::doc::badge_encode(&chain).is_err(), "eight hops are past the cap");
     for (grant, past) in [(short[0].0.clone(), false), (long.last().expect("a grant").0.clone(), true)] {
         let out = dir.join(if past { "out-past" } else { "out-within" });
         let before = shell.faults.len();

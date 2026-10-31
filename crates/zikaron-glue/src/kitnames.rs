@@ -1,9 +1,9 @@
-//! How names go into a kit: a name segment and a path made kit-legal (kit law §7.2), and the table of items
-//! renamed on the way in (`files/zikaron-names.json`). The desktop's record package and the command line's both
-//! name by these.
+//! How names go into a kit: a name segment and a path made kit-legal (kit/2 §4.2), and the name each file had
+//! before, which a `zikaron.kit/2` manifest carries as the row's `name_md` (§4.3). The desktop's record package
+//! and the command line's both name by these. A `zikaron.kit/1` package of 0.1.x carried the renamed items as a
+//! table (`files/zikaron-names.json`), still read ([`names_read`]) and never written.
 
-/// The table mapping original names to kit names, stored in the kit (under `files/`) and listed in the
-/// manifest.
+/// The table of renamed items a `zikaron.kit/1` package carries under `files/` (read only).
 pub const NAMES_FILE: &str = "zikaron-names.json";
 
 /// How many hex digits of the original name's digest are appended when transliterating.
@@ -92,16 +92,43 @@ pub fn names_table(names: &[(String, String)]) -> Vec<u8> {
 }
 
 
-/// Put one original file into a kit under its kit name ([`kit_rel`] of `name`), as a work content of the kit
-/// (kit law §7.3); a renamed item is added to `names` (original name, kit name). A name that cannot be made
-/// kit-legal is refused (the name), and nothing is put. Whether the bytes are an original of a chosen record is
-/// the caller's to have judged first (their digest is that record's `content`).
-pub fn put_original(name: &str, bytes: Vec<u8>, into: &mut crate::pack::Bundle, names: &mut Vec<(String, String)>) -> Result<String, String> {
-    let inside = kit_rel(name).ok_or_else(|| name.to_string())?;
+/// Put one original file into a kit under its kit name ([`kit_rel`] of `name`), as a file original of the kit
+/// (kit/2 §4.3 `contents`); a renamed item carries the name it had as its `name_md`. A name that cannot be made
+/// kit-legal is refused (the name), and nothing is put. Whether the bytes are an original of a chosen record is the
+/// caller's to have judged first (their digest is that record's `content`).
+pub fn put_original(name: &str, bytes: Vec<u8>, into: &mut crate::pack::Bundle) -> Result<String, String> {
+    // One name (§4.3: a file original's `name_md` is one name), transliterated as a kit path.
+    let inside = if name.contains('/') { None } else { kit_rel(name) }.ok_or_else(|| name.to_string())?;
     if inside != name {
-        names.push((name.to_string(), inside.clone()));
+        into.names.push((inside.clone(), name.to_string()));
     }
     into.files.push((inside.clone(), bytes));
     into.contents.push(inside.clone());
     Ok(inside)
+}
+
+/// Put one original directory into a kit (kit/2 §4.5): its files, each under `<directory kit name>/<kit path of
+/// its path in the directory>`, under one `contents` row naming the directory, and each file whose kit path does not
+/// spell its path in the directory carrying that path as its `name_md`, so the directory manifest recomputed from
+/// the kit is the one its record certifies. `files` are (path in the directory, names joined by `/`; bytes). A
+/// name that cannot be made kit-legal is refused (that name), and nothing is put.
+pub fn put_directory(dir_name: &str, files: Vec<(String, Vec<u8>)>, into: &mut crate::pack::Bundle) -> Result<String, String> {
+    let top = kit_segment(dir_name).ok_or_else(|| dir_name.to_string())?;
+    let mut laid: Vec<(String, String, Vec<u8>)> = Vec::new();
+    for (rel, bytes) in files {
+        let inside = kit_rel(&rel).ok_or_else(|| rel.clone())?;
+        let path = format!("{top}/{inside}");
+        if !zikaron_kit::kitdir::is_kit_path(&path) {
+            return Err(rel);
+        }
+        laid.push((rel, path, bytes));
+    }
+    for (rel, path, bytes) in laid {
+        if path[top.len() + 1..] != rel {
+            into.names.push((path.clone(), rel));
+        }
+        into.files.push((path, bytes));
+    }
+    into.contents.push(top.clone());
+    Ok(top)
 }

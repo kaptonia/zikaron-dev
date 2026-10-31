@@ -6,6 +6,7 @@
 //! Nothing here records the recipient: not the export's result, not the kits index, not a trace mark.
 
 use crate::fault::{Fault, Known};
+use crate::key::Address;
 use std::path::Path;
 use zikaron_seal::addressed::{Opened, Refused};
 
@@ -57,7 +58,16 @@ pub fn local_keys() -> Result<(Vec<crate::key::Secret>, Option<Fault>), Fault> {
     let (mut keys, mut passed) = (Vec::new(), None);
     for row in &reg.rows {
         for seat in row.keys.seats() {
-            let Some(acct) = row.account(seat) else { continue };
+            // The seat's keys: its root, the key in office, and the keys that held it between (each opens what was
+            // sealed to it while it held the seat; a key removed since is passed over).
+            let Some(office) = row.office(seat) else { continue };
+            let mut held: Vec<Address> = row.address(seat).into_iter().collect();
+            for a in std::iter::once(office.current).chain(office.former.iter().copied()).map(Address) {
+                if !held.contains(&a) {
+                    held.push(a);
+                }
+            }
+            for acct in held.iter().map(crate::places::key_slot) {
             match crate::key::load_at(&acct) {
                 Ok(Some(k)) => {
                     keys.push(k);
@@ -67,6 +77,7 @@ pub fn local_keys() -> Result<(Vec<crate::key::Secret>, Option<Fault>), Fault> {
                     passed.get_or_insert(f);
                 }
                 Err(f) => return Err(f),
+            }
             }
         }
     }
@@ -95,12 +106,12 @@ pub struct Main {
     pub nodes: Vec<crate::chainx::NodeAddr>,
 }
 
-/// The key behind `address`, looked for on the main network and every read-only network, by the sender's one
-/// judgement for both ends (`chainx::key_for_sealing`): found, it proves itself (its address is this one);
-/// every node of every network read through with no anchor this address signed is `ADDRESS_NOT_ANCHORED`; otherwise
-/// `ADDRESS_CHAIN_UNREAD` with each node's words. A read-only network whose registry is not the pinned build
-/// (`chainx::fingerprint_gate`) is a network not read: no anchor is taken from it, and it never makes "not
-/// anchored". Nothing is written either way.
+/// The key a package addressed to `address` is sealed to (`chainx::key_for_root`, both ends' one
+/// judgement): the address is a ledger's root, and the key that opens is its key in office now, as a ledger of that
+/// root held here says it ([`held_office`]), else as the succession book says it on the main network or a read-only
+/// one, else the root itself; that key is then looked for on chain as before. A read-only network whose registry is
+/// not the pinned build (`chainx::fingerprint_gate`) is a network not read: no anchor is taken from it, and it never
+/// makes "not anchored". Nothing is written either way.
 pub fn key_for(address: &[u8; 20], main: &Main, readonly: &[crate::readnets::Net]) -> Result<[u8; 33], Fault> {
     use crate::chainx::RecipientNet as Net;
     // A main network with no chain set is no network to read (the sender's judgement counts it for nothing).
@@ -112,7 +123,26 @@ pub fn key_for(address: &[u8; 20], main: &Main, readonly: &[crate::readnets::Net
         .iter()
         .map(|n| Net { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block, nodes: n.nodes.iter().map(|u| crate::chainx::NodeAddr::new(u.as_str())).collect() })
         .collect();
-    crate::chainx::key_for_sealing(address, nets, &readonly, Vec::new(), crate::pinned::CODE_HASH).map_err(|(why, words)| Fault::known(Known::of_addressed(why), words))
+    crate::chainx::key_for_root(address, held_office(address), nets, &readonly, Vec::new(), crate::pinned::CODE_HASH)
+        .map(|(k, _)| k)
+        .map_err(|(why, words)| Fault::known(Known::of_addressed(why), words))
+}
+
+/// The key in office of the ledger whose root is `root`, where this machine holds that ledger: one of this machine's
+/// identities' seats (the register names each seat's root and key in office), or a ledger carried by a grant package
+/// kept in the open home's vault (its key in office as the one reading reads it, `zikaron/2` §7.3). `None` when
+/// this machine holds no such ledger.
+pub fn held_office(root: &[u8; 20]) -> Option<[u8; 20]> {
+    let reg = crate::register::view().ok();
+    let seats: Vec<([u8; 20], [u8; 20])> = reg.iter().flat_map(|r| r.rows.iter()).flat_map(|row| row.seats().into_iter().filter_map(move |seat| Some((row.address(seat)?.0, row.current(seat)?.0)))).collect();
+    let kept: Vec<Vec<Vec<u8>>> = crate::identity::home_now(reg.as_ref())
+        .ok()
+        .flatten()
+        .and_then(|p| crate::home::Home::open(&p).ok())
+        .and_then(|home| crate::grantfilex::kept(&home).ok())
+        .map(|k| k.into_iter().map(|(_, o)| o.ledger).collect())
+        .unwrap_or_default();
+    crate::chainx::held_in(root, &seats, &kept)
 }
 
 /// Seal the plain package that `lay` writes to `to` at `out`, the sealed layer's one way for both ends

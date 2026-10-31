@@ -11,6 +11,11 @@
 //! longer waited on, so the next run sends the anchoring afresh. Where the transactions stand on a rerun is
 //! judged by the anchoring crate (`zikaron_anchor::send::earlier`, by the rule the app's queue uses too).
 //!
+//! Each file is sealed ([`Seal`]) under a key derived from the sending key and the folder's name: a rerun of the
+//! same anchoring carries the same key and reads its record; whoever reads the machine folder without that key reads
+//! neither nonce nor transaction, so no hash there leads back to the sending address. A file 0.1.x left in the clear
+//! is still read.
+//!
 //! Every path of this record is spelled here only.
 
 use std::path::{Path, PathBuf};
@@ -38,6 +43,49 @@ fn nonce_of(x: &str) -> Option<u64> {
     u64::from_str_radix(body, 16).ok()
 }
 
+/// The key one anchoring's record is sealed under: derived (HKDF-SHA-256) from the sending key and the record
+/// folder's name, so the same command finds and opens the same record and nothing else does.
+pub struct Seal([u8; 32]);
+
+/// The label the key's derivation binds.
+pub const SEAL_INFO: &str = "zikaron cli-sent/1";
+
+impl Seal {
+    /// The key for the record at `dir`, sent from the account `secret` signs for.
+    pub fn of(secret: &[u8; 32], dir: &Path) -> Seal {
+        let mut info = SEAL_INFO.as_bytes().to_vec();
+        info.extend_from_slice(dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().as_bytes());
+        let mut k = [0u8; 32];
+        let _ = zikaron_seal::crypto::hkdf_sha256(secret, &info, &mut k);
+        Seal(k)
+    }
+
+    /// One file's sealed bytes: a fresh 24-byte nonce, then the sealed body, bound to the file's name.
+    fn seal(&self, name: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
+        let mut nonce = [0u8; 24];
+        zikaron_os::fill_random(&mut nonce).map_err(|e| format!("{}: {e}", zikaron_os::ENTROPY_SOURCE))?;
+        let body = zikaron_seal::crypto::xchacha_seal(&self.0, &nonce, name.as_bytes(), plain).ok_or_else(|| "seal".to_string())?;
+        let mut out = nonce.to_vec();
+        out.extend_from_slice(&body);
+        Ok(out)
+    }
+
+    /// One file's plain bytes: sealed under this key and its name, or a plain record 0.1.x wrote; `None` otherwise.
+    pub fn open(&self, name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+        if zikaron::json::parse(bytes).is_ok() {
+            return Some(bytes.to_vec());
+        }
+        let (nonce, body) = bytes.split_at_checked(24)?;
+        zikaron_seal::crypto::xchacha_open(&self.0, nonce.try_into().ok()?, name.as_bytes(), body)
+    }
+}
+
+impl Drop for Seal {
+    fn drop(&mut self) {
+        zikaron_os::wipe(&mut self.0);
+    }
+}
+
 /// The machine folder, or the words for why it does not read.
 pub fn machine() -> Result<PathBuf, String> {
     match zikaron_os::machine::here() {
@@ -61,8 +109,8 @@ pub fn place(machine: &Path, chain: u64, from: &[u8; 20], to: &[u8; 20], data: &
 /// The transactions recorded at `dir` and not marked void, each its nonce and hash, in the order sent (files named
 /// by their number). No folder is none sent. A file that does not read as one record or one void mark refuses the
 /// whole reading by its name: what was sent is never guessed.
-pub fn read(dir: &Path) -> Result<Vec<(u64, [u8; 32])>, String> {
-    let f = files(dir)?;
+pub fn read(dir: &Path, seal: &Seal) -> Result<Vec<(u64, [u8; 32])>, String> {
+    let f = files(dir, seal)?;
     Ok(f.sends.into_iter().filter(|(_, tx)| !f.void.contains(tx)).collect())
 }
 
@@ -73,7 +121,7 @@ struct Files {
     count: usize,
 }
 
-fn files(dir: &Path) -> Result<Files, String> {
+fn files(dir: &Path, seal: &Seal) -> Result<Files, String> {
     let listing = match std::fs::read_dir(dir) {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Files { sends: Vec::new(), void: Vec::new(), count: 0 }),
@@ -95,7 +143,8 @@ fn files(dir: &Path) -> Result<Files, String> {
         let bad = || format!("{}: not a record", at.display());
         let n: u64 = name.parse().map_err(|_| bad())?;
         let bytes = std::fs::read(&at).map_err(|e| format!("{}: {e}", at.display()))?;
-        let v = zikaron::json::parse(&bytes).map_err(|_| bad())?;
+        let plain = seal.open(&name, &bytes).ok_or_else(bad)?;
+        let v = zikaron::json::parse(&plain).map_err(|_| bad())?;
         count += 1;
         let hash = |k: &str| -> Option<[u8; 32]> { v.member(k).and_then(|x| x.as_str()).and_then(zikaron::hexfmt::decode).and_then(|b| b.try_into().ok()) };
         if let Some(h) = hash(VOID) {
@@ -112,23 +161,24 @@ fn files(dir: &Path) -> Result<Files, String> {
 
 /// Land one more record at `dir`: the transaction signed at `nonce` with hash `tx`, as the next file. A record
 /// that cannot be landed says so (the landing's code and subject, and the system's words).
-pub fn land(dir: &Path, nonce: u64, tx: &[u8; 32]) -> Result<(), String> {
+pub fn land(dir: &Path, seal: &Seal, nonce: u64, tx: &[u8; 32]) -> Result<(), String> {
     let body = Value::Obj(vec![(NONCE.into(), Value::Str(nonce_text(nonce))), (TX.into(), Value::Str(zikaron::hexfmt::encode(tx)))]);
-    land_next(dir, &body)
+    land_next(dir, seal, &body)
 }
 
 /// Mark the transactions `txs` void at `dir` (one more file each): they are no longer read as sent.
-pub fn void(dir: &Path, txs: &[(u64, [u8; 32])]) -> Result<(), String> {
+pub fn void(dir: &Path, seal: &Seal, txs: &[(u64, [u8; 32])]) -> Result<(), String> {
     for (_, tx) in txs {
-        land_next(dir, &Value::Obj(vec![(VOID.into(), Value::Str(zikaron::hexfmt::encode(tx)))]))?;
+        land_next(dir, seal, &Value::Obj(vec![(VOID.into(), Value::Str(zikaron::hexfmt::encode(tx)))]))?;
     }
     Ok(())
 }
 
-/// Land one more file at `dir`, named by the next number.
-fn land_next(dir: &Path, body: &Value) -> Result<(), String> {
+/// Land one more file at `dir`, named by the next number, sealed under `seal`.
+fn land_next(dir: &Path, seal: &Seal, body: &Value) -> Result<(), String> {
     let said = |t: zikaron_glue::landing::Trouble| format!("{} {} {}", t.code(), t.subject(), t.said().unwrap_or_default());
     zikaron_glue::landing::mkdir(dir).map_err(said)?;
-    let next = files(dir)?.count;
-    zikaron_glue::landing::land_bytes(&dir.join(next.to_string()), &zikaron::json::canon_bytes(body)).map_err(said)
+    let next = files(dir, seal)?.count.to_string();
+    let sealed = seal.seal(&next, &zikaron::json::canon_bytes(body))?;
+    zikaron_glue::landing::land_bytes(&dir.join(&next), &sealed).map_err(said)
 }

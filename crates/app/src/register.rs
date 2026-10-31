@@ -15,7 +15,9 @@ pub fn path() -> Result<PathBuf, Fault> {
     Ok(crate::home::machine_dir()?.join(crate::places::registry_file()))
 }
 
-/// Read the register. A missing file is not an error (a machine with no identity actions yet).
+/// Read the register. A missing file is not an error (a machine with no identity actions yet). The earlier
+/// register (`identities/1`, seats as bare addresses) is read as roots in office themselves and written back once,
+/// here, in this version's shape (`identities/2`): every later read finds that shape, byte for byte the same.
 pub fn read() -> Result<Option<Registry>, Fault> {
     // Public functions of a component emit its trace mark, so direct calls that bypass `apply` (tests, CLI)
     // are marked too.
@@ -23,11 +25,28 @@ pub fn read() -> Result<Option<Registry>, Fault> {
     // Sealed local data (`local::Doc::Registry`): refused with `LOCKED` while locked.
     let p = path()?;
     match crate::local::read(&p, crate::local::Doc::Registry)? {
-        Some(b) => Registry::parse(&b)
-            .map(Some)
-            .map_err(|why| Fault::known(Known::IdentitiesShape, format!("{}: {why}", p.display()))),
+        Some(b) => {
+            let (reg, upgraded) = Registry::parse_shaped(&b).map_err(|why| Fault::known(Known::IdentitiesShape, format!("{}: {why}", p.display())))?;
+            // Writing it back in this version's shape is not reading it: a write that fails (a full disk, a folder
+            // that takes no writes) leaves the table read as it is, is tried again at the next read, and is named on
+            // the identity page until it lands.
+            if upgraded {
+                let said = write(&reg).err();
+                *WRITE_BACK.lock().unwrap_or_else(|e| e.into_inner()) = said;
+            }
+            Ok(Some(reg))
+        }
         None => Ok(None),
     }
+}
+
+/// Why the register read in its earlier shape could not be written back in this one, the last time it was read
+/// (`None`: written, or nothing to write).
+static WRITE_BACK: std::sync::Mutex<Option<Fault>> = std::sync::Mutex::new(None);
+
+/// The last write back that did not land ([`read`]): named on the identity page until a later read writes it.
+pub fn write_back_trouble() -> Option<Fault> {
+    WRITE_BACK.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Write the register (sealed, in the machine directory).

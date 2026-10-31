@@ -4,8 +4,9 @@
 //! follow-on is taken); here is the ledger's form and its file.
 //!
 //! - **The form** ([`Zk`]): an entry is its canonical bytes, identified by the core's entry id; entries make one
-//!   line when they have one root and the core's offline audit of them finds no two entries at the same position and
-//!   no link to the wrong entry (no `EQUIVOCATION`, no `PREV_MISMATCH`).
+//!   line when they have one root, a ledger continued from `zikaron/1` joins its two segments (each continuing
+//!   genesis names the old segment's closing succession), and the offline reading of them finds no two entries at
+//!   the same position and no link to the wrong entry (no `EQUIVOCATION`, no `PREV_MISMATCH`).
 //! - **The file**: a record package in one file (`zikaron_glue::container`, `.zkhand`): every entry of the ledger,
 //!   and the handoff's note ([`NOTE_FILE`] under the files room). Its kit is checked by the kit law before
 //!   anything in it is read.
@@ -39,31 +40,32 @@ impl handover::Form for Zk {
     type Entry = Vec<u8>;
 
     fn id(&self, e: &Vec<u8>) -> [u8; 32] {
-        zikaron::entry::entry_id(e)
+        zikaron_glue::book::entry_id(e)
     }
 
     fn one_line(&self, all: &[Vec<u8>]) -> bool {
-        if all.iter().any(|b| zikaron::entry::check(b).is_err()) {
+        if all.iter().any(|b| zikaron_glue::book::check(b).is_err()) {
             return false;
         }
         let Ok(root) = ledger::root_of(all) else { return false };
-        let Some(outcome) = ledger::offline_input(&root, all).and_then(|i| zikaron::audit::audit_full(&i)) else { return false };
-        !outcome.findings.iter().any(|f| matches!(f.name, FindingName::Equivocation | FindingName::PrevMismatch))
+        // The one ledger reading, both segments of a ledger continued from `zikaron/1`.
+        let Ok(read) = ledger::read(&root, all) else { return false };
+        let names = [FindingName::Equivocation.as_str(), FindingName::PrevMismatch.as_str()];
+        // Two segments make one line only where each continuing genesis names the old segment's closing succession
+        // (`book::Ledger::joined`).
+        read.joined() && !read.rows("findings").iter().any(|f| f.member("name").and_then(Value::as_str).is_some_and(|n| names.contains(&n)))
     }
 }
 
-/// The root (genesis entry) id of these entries, when exactly one of them is at seq 0.
+/// The root entry id of these entries (`zikaron_glue::book::root_entry`), when they name exactly one root.
 fn root_id(items: &[Vec<u8>]) -> Option<[u8; 32]> {
-    let roots: Vec<[u8; 32]> = items.iter().filter_map(|b| zikaron::entry::check(b).ok()).filter(|e| e.seq == 0).map(|e| e.id).collect();
-    match roots.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    }
+    ledger::root_of(items).ok()?;
+    zikaron_glue::book::root_entry(items).map(|e| e.id)
 }
 
-/// Entries in the order they are written: by seq.
+/// Entries in the order they are written: the old segment first, each by seq.
 fn by_seq(mut items: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    items.sort_by_key(|b| zikaron::entry::check(b).map(|e| e.seq).unwrap_or(u64::MAX));
+    items.sort_by_key(|b| zikaron_glue::book::check(b).map(|e| (e.law, e.seq)).unwrap_or((zikaron_glue::book::Law::Two, u64::MAX)));
     items
 }
 
@@ -184,8 +186,9 @@ fn read_handoff(file: &str) -> Result<(Vec<Vec<u8>>, Note), Answer> {
     }
     let unpacked = zikaron_glue::read::unpack(p).map_err(|b| refused(b.code(), Said::HandoffFile, vec![(Key::Detail, s(&b.subject()))]))?;
     let read = (|| {
-        if let zikaron_kit::kitdir::KitVerdict::Fail { verdict, .. } = zikaron_kit::kitdir::verify_kit(&unpacked.dir) {
-            return Err(refused(verdict.as_str(), Said::HandoffFile, vec![]));
+        // Under the law its manifest names (a handoff of 0.1.x is a `zikaron.kit/1` kit).
+        if let Err((verdict, _)) = zikaron_glue::book::kit_verdict(&unpacked.dir) {
+            return Err(refused(&verdict, Said::HandoffFile, vec![]));
         }
         let items = zikaron_glue::read::kit_entries(&unpacked.dir).map_err(|_| refused(zikaron_kit::tokens::KitFailToken::Unreadable.as_str(), Said::HandoffFile, vec![]))?;
         let note = std::fs::read(unpacked.dir.join(zikaron_glue::names::FILES_DIR).join(NOTE_FILE))
@@ -233,9 +236,9 @@ pub fn take_over(a: &Args) -> Answer {
     };
     let mut written = 0u64;
     for b in new {
-        let id = zikaron::hexfmt::encode(&zikaron::entry::entry_id(b));
+        let id = zikaron::hexfmt::encode(&zikaron_glue::book::entry_id(b));
         let landed = match &place {
-            Place::Dir(dir) => match zikaron::entry::check(b) {
+            Place::Dir(dir) => match zikaron_glue::book::check(b) {
                 Ok(e) => ledger::append(dir, &e, b).map(|st| matches!(st, zikaron_store::ledger::Stored::Written)).map_err(|t| crate::verbs::ledger_trouble(&t)),
                 Err(t) => Err(out::denied(Reason::Entry, vec![(Key::Token, s(t.as_str()))])),
             },

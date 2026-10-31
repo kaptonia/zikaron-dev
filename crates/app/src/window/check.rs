@@ -246,9 +246,10 @@ impl Win {
                             let _ = f.line(ui, None, t(name), &side_line(side), false, false, c(C::Ink), |ui| mark::pill(ui, t(p), tone));
                         }
                     }
+                    // Each gap by its one sentence (`gap_note`); the missing node's with the way to settings beside it.
                     for g in &gaps {
                         if *g == crate::checkx::Gap::NoNode {
-                            go_settings |= f.act(ui, t(Key::NoEndpointYet), "", key::Key::new(t(Key::CheckGoSettings), Role::Secondary)).clicked();
+                            go_settings |= f.act(ui, t(gap_note(g)), "", key::Key::new(t(Key::CheckGoSettings), Role::Secondary)).clicked();
                         } else {
                             f.note(ui, t(gap_note(g)));
                         }
@@ -421,7 +422,7 @@ impl Win {
     pub(super) fn record_name_of(&self, work: &str) -> String {
         let mine = self.shell.rows.as_ref().and_then(|(rows, _)| {
             rows.iter()
-                .filter(|r| r.kind == zikaron::tokens::EntryType::History)
+                .filter(|r| r.kind == zikaron_glue::book::Kind::History)
                 .find(|r| r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
                 .and_then(|r| r.facts.note.clone())
         });

@@ -16,7 +16,6 @@
 use crate::fault::{Fault, Known};
 use crate::key::Address;
 use zikaron::json::Value;
-use zikaron::tokens::EntryType;
 
 /// The two preset kinds (law §6.7: any token is a legal value; these two are ready-made choices for the UI).
 pub const KIND_HANDOVER: &str = "handover";
@@ -106,61 +105,54 @@ pub fn look_at(
     Ok(Sighting { to: *to, anchors: scanned.anchors, asked: scanned.asked })
 }
 
-/// Who writes this ledger from now on, read from the ledger itself with lineage computed by the core: this
-/// key wrote a succession in the lineage, and the latest succession in the lineage hands to a key other than
-/// this one.
+/// Whether `to` holds a seat of an identity on this machine (its root, its key in office, a key that held it before,
+/// or one made ready next): such a key holds office in a ledger this machine keeps, and a seat is handed only to a key
+/// that holds none (law §7.5). Refused by name.
+pub fn seated_here(reg: &crate::identity::Registry, to: &Address) -> Result<(), Fault> {
+    for row in &reg.rows {
+        for seat in crate::roles::Role::ALL {
+            let Some(o) = row.office(seat) else { continue };
+            let held = row.address(seat) == Some(*to) || o.current == to.0 || o.former.contains(&to.0) || o.next == Some(to.0);
+            if held {
+                return Err(Fault::known(Known::AlreadyRooted, to.hex()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the family's succession book on `chain` has seated `to` (where the book reads: its row, its code equal to
+/// the lock): its root is another key, or it has entered the book (declared or taken a record up). Such a key holds
+/// office elsewhere (law §7.5). Refused by name; a chain with no book, or a book of other code, says nothing.
+pub fn seated_in_book(eps: &[crate::chainx::Endpoint], chain: u64, to: &Address) -> Result<(), Fault> {
+    let crate::chainx::book::State::At(at) = crate::chainx::book::state(eps, chain)? else { return Ok(()) };
+    let root = crate::chainx::book::address(eps, chain, &at, zikaron_anchor::book::Call::Root, &to.0)?;
+    if root != to.0 || crate::chainx::book::entered(eps, chain, &at, &to.0)? {
+        return Err(Fault::known(Known::AlreadyRooted, to.hex()));
+    }
+    Ok(())
+}
+
+/// Who writes this ledger from now on, read through the one ledger reading (`zikaron_glue::book`, both
+/// segments): the key in office at the ledger's last position (law §7.3, the walk over the lineage of §7.4).
 ///
-/// `Some(new key address)` means this desk has handed over; `None` means the ledger is still its own. Without
-/// a local key it returns `None`: ownership cannot be asked yet, and writing has two other gates, the lock and
-/// the pen.
+/// `Some(new key address)` means this desk has handed over: this key signed a succession of the ledger that
+/// moves the seat to another key, and the key in office is not this one. `None` means this key may still
+/// write, or never held the seat here. Without a local key it returns `None`: ownership cannot be asked yet,
+/// and writing has two other gates, the lock and the pen.
 ///
-/// Only successions in the lineage written by this key count. Anyone can copy entries into a ledger
-/// directory: taking the latest succession in the directory and asking only whether its `to` is me would let
-/// a succession signed by another key make an author without a backup read as "handed over"; the delete check
-/// would then let the identity be deleted and the key would be lost forever. So successions first pass the
-/// core's lineage (law §7.4: only successions from the root, signed by keys in the set, bring `to` into the
-/// set), which drops those outside it, and then this key must have written one of them. Successions written by
-/// others, outside the lineage, or handing back to itself never count as a handover. The ledger page banner
-/// and the write gates (`identity::delete`'s first check, the entry-writing gate) all ask here.
+/// Anyone can copy entries into a ledger directory; the reading walks only ledger entries (the lineage of
+/// law §7.4 drops successions signed outside it), so a succession another key signed never makes this key read
+/// as "handed over", and a seat handed back to this key is this key's again. The ledger page banner and the
+/// write gates (`identity::delete`'s first check, the entry-writing gate) all ask here.
 pub fn handed_over(items: &[Vec<u8>], mine: Option<Address>) -> Option<String> {
     let me = mine?.hex();
     // An unrecognizable root (no genesis, forked root) means the lineage cannot be computed, and this ledger
     // was handed to no one.
-    let lineage = crate::auditx::outcome_of(items, &crate::auditx::empty_fragment()).ok()?.ledger;
-    // Pick the latest succession first, then ask whom it hands to.
-    //
-    // Skipping successions that hand back to me while picking would, after A hands to B and B hands back to
-    // A, still let the old "hand to B" win on A's machine, leaving the ledger read-only forever although the
-    // ledger says it came back. Picking and judging must stay separate.
-    //
-    // The compared values must be of the same kind: `best` stores and compares `(seq, id)`. Storing
-    // `(seq, to)` while comparing `(seq, id)` would order 66-character ids against 42-character addresses, and
-    // which of two same-seq successions wins would depend on directory read order.
-    let mut best: Option<(u64, String, String)> = None;
-    let mut wrote = false;
-    for e in &lineage {
-        if e.kind != EntryType::Succession {
-            continue;
-        }
-        let Value::Obj(m) = &e.body else { continue };
-        let Some((_, Value::Str(to))) = m.iter().find(|(k, _)| k == "to") else { continue };
-        if e.author.eq_ignore_ascii_case(&me) {
-            wrote = true;
-        }
-        // Same seq is ordered by id, so two passes over one ledger answer the same entry.
-        let id = zikaron::hexfmt::encode(&e.id);
-        let better = match &best {
-            None => true,
-            Some((s, bid, _)) => (e.seq, &id) > (*s, bid),
-        };
-        if better {
-            best = Some((e.seq, id, to.clone()));
-        }
-    }
-    // If this key wrote no succession in the lineage, it never handed over; if the latest hands back to
-    // itself, the ledger is still its own.
+    let read = zikaron_glue::book::read(items, &zikaron_glue::book::empty_fragment()).ok()?;
+    let wrote = read.successions().any(|e| e.author.eq_ignore_ascii_case(&me) && e.to().is_some_and(|to| !to.eq_ignore_ascii_case(&me)));
     if !wrote {
         return None;
     }
-    best.filter(|(_, _, to)| !to.eq_ignore_ascii_case(&me)).map(|(_, _, to)| to)
+    read.office.filter(|o| !o.eq_ignore_ascii_case(&me))
 }

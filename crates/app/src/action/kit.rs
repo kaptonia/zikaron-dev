@@ -26,6 +26,7 @@ pub(super) fn export_kit(
     recipient: &str,
     recipient_key: &str,
     originals: &str,
+    companion: bool,
 ) -> Result<Spawned, crate::fault::Fault> {
     // The form's word: `folder`, `file`, or none for one file; any other word is refused by name.
     let form = match form.trim() {
@@ -126,6 +127,7 @@ pub(super) fn export_kit(
             std::path::Path::new(&out),
             form,
             key.as_ref(),
+            companion,
         )?;
         Ok(Done::Kit {
             root,

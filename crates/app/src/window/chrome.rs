@@ -520,6 +520,7 @@ pub(super) fn stagger<Out>(ui: &mut egui::Ui, i: usize, add: impl FnOnce(&mut eg
 /// own entrance coming with the page rather than swapping in over it.
 pub(super) fn tab_body<Out>(ui: &mut egui::Ui, salt: &str, key: u64, add: impl FnOnce(&mut egui::Ui) -> Out) -> Out {
     let id = egui::Id::new(("zikaron-tab-body", salt));
+    // The page entered again with another segment chosen than when it was last seen: that segment comes with the page.
     let entry = shell_nav::entry_key(ui.ctx());
     if ui.ctx().data(|d| d.get_temp::<u64>(id.with("entry"))) != Some(entry) {
         ui.ctx().data_mut(|d| d.insert_temp(id.with("entry"), entry));

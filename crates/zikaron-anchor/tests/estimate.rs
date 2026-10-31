@@ -44,6 +44,38 @@ fn an_estimate_is_read_once_by_its_shape_and_held_at_the_ceiling() {
     assert_eq!((send::limit_for(30_000), send::limit_for(133_334), send::limit_for(GAS_LIMIT)), (45_000, GAS_LIMIT, GAS_LIMIT));
 }
 
+/// A transaction that is not an anchor reads its estimate by the same question and the same reading, without the
+/// anchor's ceiling (`send::estimate_plain_gas`): the book's `declare` as a Sepolia node estimated it (247,544) and
+/// one past the anchor's ceiling stand; the field's bound stands and one past it is refused, as is the widest
+/// quantity; the network's and the call's failures and unreadable answers are what they are for an anchor. Its limit
+/// is one and a half times the estimate, rounded up, with no ceiling (`send::plain_limit_for`), the field's largest
+/// at the bound. Guards: everyone who changes a key where new state costs more than an anchor's ceiling.
+#[test]
+fn a_plain_estimate_is_read_the_same_way_without_the_anchor_ceiling() {
+    let plain = |answer: Result<Value, Trouble>| send::estimate_plain_gas(|| Ok(0x40), |_| answer, Value::Null, |t| matches!(t, Trouble::Transport(_)));
+    let q = |s: &str| plain(Ok(Value::Str(s.into())));
+    assert_eq!(q("0x3c6f8"), Ok(247_544), "the book's declare on Sepolia");
+    assert_eq!(q("0x30d41"), Ok(u64::from(GAS_LIMIT) + 1), "one past the anchor's ceiling");
+    assert_eq!(q("0x0"), Ok(0));
+    assert_eq!(q(&format!("0x{:x}", send::PLAIN_GAS_MAX)), Ok(send::PLAIN_GAS_MAX), "the field's bound");
+    assert_eq!(q(&format!("0x{:x}", u128::from(send::PLAIN_GAS_MAX) + 1)), Err(NoGas::OverCap(u128::from(send::PLAIN_GAS_MAX) + 1)), "one past it");
+    assert_eq!(q(&format!("0x{:x}", u64::MAX)), Err(NoGas::OverCap(u128::from(u64::MAX))), "the widest 64-bit quantity");
+    assert_eq!(q(&format!("0x{}", "f".repeat(32))), Err(NoGas::OverCap(u128::MAX)), "the widest quantity read");
+    assert_eq!(q("0X10"), Err(NoGas::Unreadable("0X10".into())));
+    assert_eq!(plain(Ok(Value::Int(16))), Err(NoGas::NotText(Value::Int(16))));
+    let net = Trouble::Transport(zikaron_anchor::rpc::Broke::Said("broke".into()));
+    let node = Trouble::Node("{\"code\":3,\"message\":\"execution reverted\"}".into());
+    assert_eq!(plain(Err(net.clone())), Err(NoGas::Network(net)));
+    assert_eq!(plain(Err(node.clone())), Err(NoGas::Refused(node)));
+    assert_eq!(send::plain_limit_for(247_544), 371_316, "one and a half times, the transaction's limit");
+    assert_eq!(send::plain_limit_for(1), 2, "rounded up");
+    assert_eq!(send::plain_limit_for(0), 0);
+    assert_eq!(send::plain_limit_for(send::PLAIN_GAS_MAX), u64::MAX, "the bound's limit fills the field");
+    assert_eq!(send::plain_limit_for(u64::MAX), u64::MAX, "past the bound: the field's largest, never wrapped");
+    let f = zikaron_anchor::send::Fees::of(Some(10), Some(3)).with_plain_estimate(247_544);
+    assert_eq!((f.gas_limit, f.cap_wei()), (371_316, 23 * 371_316), "the cap the balance check and the card read");
+}
+
 /// Several nodes' estimates of one call, judged by the one table and then read by the one estimate rule, as the
 /// app does (`chainx::ask_call` then `send::estimate_gas`). Each form is one row of the estimate's closed table:
 /// estimates that differ (the two Sepolia preset nodes' answers at one block), alike, one refusing, all
@@ -133,7 +165,7 @@ impl Endpoint for Scripted {
 
 fn send_with(estimate: Result<W, Trouble>) -> (Result<u64, NotSent>, Vec<(String, String)>) {
     let mut ep = Scripted { asked: Vec::new(), estimate };
-    let got = send::anchor_estimated(&mut ep, &[7u8; 32], 31337, send::Form::Bare, None, &[[0xaa; 32]], None, std::time::Duration::ZERO).map(|(_, limit)| limit);
+    let got = send::anchor_estimated(&mut ep, &[7u8; 32], 31337, send::Form::Registry, Some([0x11; 20]), &[[0xaa; 32]], None, std::time::Duration::ZERO).map(|(_, limit)| limit);
     (got, ep.asked)
 }
 

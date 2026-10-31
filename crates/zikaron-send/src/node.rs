@@ -726,6 +726,46 @@ pub fn head_time(eps: &[Endpoint], chain: u64) -> Result<(u64, u64, usize), Trou
     }
 }
 
+/// The time of block `number` on this chain (`eth_getBlockByNumber`, its `timestamp`), all of this chain's nodes
+/// asked at once: a node that does not answer, or answers with no time, is passed over; the times the others give
+/// must be one (a block's time is a fact of the chain), or it is refused as a disagreement naming them.
+pub fn block_time(eps: &[Endpoint], chain: u64, number: u64) -> Result<u64, Trouble> {
+    let eps: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
+    if eps.is_empty() {
+        return Err(Trouble::new(Code::NoEndpoint, Why::NoTimeNode { chain }));
+    }
+    let (answers, unread) = ask_all(&eps, "eth_getBlockByNumber", &zikaron_anchor::send::block_time_params(number));
+    let asked = answers.len() + unread.len();
+    let mut seen: Vec<(String, u64)> = Vec::new();
+    let mut refused: Vec<Why> = unread.clone();
+    let mut first: Option<Trouble> = None;
+    let mut shape = false;
+    for (url, got) in answers {
+        match got {
+            Ok(w) => match wire::to_core(&wire::project(&w, &["timestamp"])).and_then(|v| v.member("timestamp").and_then(|t| t.as_str()).and_then(wei)) {
+                Some(t) if t <= u128::from(u64::MAX) => seen.push((url, t as u64)),
+                _ => {
+                    shape = true;
+                    refused.push(Why::NoTime { node: zikaron_net::sayable(&url) });
+                }
+            },
+            Err(t) => {
+                first.get_or_insert_with(|| said_trouble(&url, &t));
+                refused.push(node_why(&url, &t));
+            }
+        }
+    }
+    match seen.first() {
+        Some((_, t)) if seen.iter().all(|(_, x)| x == t) => Ok(*t),
+        Some(_) => {
+            let sources: Vec<String> = seen.iter().map(|(u, _)| u.clone()).collect();
+            Err(Trouble::new(Code::Disagree, Why::Differ { count: sources.len(), sources: sayable_all(&sources) }))
+        }
+        None if unread.len() == asked => Err(no_address_reads(refused)),
+        None => Err(none_answered(first, shape, refused)),
+    }
+}
+
 /// The chain each node reported serving, for the life of this process, keyed by endpoint
 /// (`zikaron_net::place_key`): asked once per node, before the first balance or fee reading it takes part in.
 static SERVES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -744,8 +784,8 @@ pub fn serving(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>, Vec<Why>)
         let (answers, _) = ask_all(&unknown, "eth_chainId", &Value::Arr(Vec::new()));
         let mut known = SERVES.lock().unwrap_or_else(|e| e.into_inner());
         for (url, got) in answers {
-            if let Some(id) = got.ok().as_ref().and_then(wire::to_core).and_then(|v| v.as_str().and_then(wei)).filter(|n| *n <= u128::from(u64::MAX)) {
-                known.insert(zikaron_net::place_key(&url), id as u64);
+            if let Some(id) = got.ok().as_ref().and_then(zikaron_anchor::scan::chain_served) {
+                known.insert(zikaron_net::place_key(&url), id);
             }
         }
     }
@@ -753,9 +793,9 @@ pub fn serving(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>, Vec<Why>)
     let mut kept = Vec::new();
     let mut left: Vec<Why> = Vec::new();
     for e in mine {
-        match known.get(&e.url.place()) {
-            Some(id) if *id != chain => left.push(Why::WrongChainNode { node: e.url.said(), serves: *id, chain }),
-            _ => kept.push(e),
+        match zikaron_anchor::scan::serves_another(known.get(&e.url.place()).copied(), chain) {
+            Some(serves) => left.push(Why::WrongChainNode { node: e.url.said(), serves, chain }),
+            None => kept.push(e),
         }
     }
     if kept.is_empty() && !left.is_empty() {

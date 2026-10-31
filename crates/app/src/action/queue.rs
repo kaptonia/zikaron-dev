@@ -9,18 +9,19 @@ pub(super) fn batch(shell: &Shell, count: usize) -> Result<Batch, crate::fault::
             crate::lang::t(crate::lang::Key::Tail029).to_string(),
         ));
     }
-    let ids = shell.queue.take_ids(count);
-    if ids.is_empty() {
+    let Some((chain, ids)) = shell.next_lane(count) else {
         return Err(crate::fault::Fault::known(
             crate::fault::Known::QueueEmpty,
             crate::lang::t(crate::lang::Key::Tail030).to_string(),
         ));
-    }
+    };
     let hashes = crate::queue::Queue::hashes(&ids)?;
-    let chain = shell.settings.chain_id.ok_or_else(|| {
+    shell.settings.chain_id.ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoChainId, String::new())
     })?;
-    let registry = shell.settings.registry.ok_or_else(|| {
+    // The batch's chain is the anchoring chain or another chain of the basis (a succession goes on each): its registry
+    // is that chain's.
+    let registry = shell.basis_chains().into_iter().find(|(c, _, _)| *c == chain).map(|(_, r, _)| r).ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new())
     })?;
     let urls: Vec<crate::chainx::NodeAddr> = shell.endpoints.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
@@ -30,7 +31,7 @@ pub(super) fn batch(shell: &Shell, count: usize) -> Result<Batch, crate::fault::
             crate::lang::filln(crate::lang::Key::Tail031, &[&(chain).to_string()]),
         ));
     }
-    Ok(Batch { ids, hashes, chain, registry: registry.0, urls, backoff: shell.send_backoff.clone() })
+    Ok(Batch { ids, hashes, chain, registry: registry.0, urls, backoff: shell.send_backoff.clone(), basis: shell.lanes() })
 }
 
 /// What estimating a batch needs, read on the UI thread without any network call: the batch size and the
@@ -110,9 +111,7 @@ pub(super) fn send_batch(shell: &mut Shell, count: usize) -> Result<Spawned, cra
     let fees = shell.fees.unwrap_or_else(zikaron_anchor::send::Fees::fallback);
     // What the exit gate needs is taken here; the chain is read in the task as its last step before sending.
     let ask = crate::exitgate::ask_of(shell)?;
-    // Whether the chain already holds these anchors is asked from this home's scan window, as the gate reads it.
-    let start = shell.settings.from_block;
-    Ok(shell.tasks.spawn(Kind::Anchor, move || anchor_batch(b, secret, root, gas, fees, ask, start)))
+    Ok(shell.tasks.spawn(Kind::Anchor, move || anchor_batch(b, secret, root, gas, fees, ask)))
 }
 
 /// Resumes waiting for submitted transactions: entries the queue file records as submitted without a receipt
@@ -126,7 +125,7 @@ pub fn resume(shell: &mut Shell) -> bool {
         return false;
     }
     let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else { return false };
-    let Some((txs, chain, ids)) = shell.queue.submitted().into_iter().next() else { return false };
+    let Some((txs, chain, ids)) = zikaron_send::batch::out_first(&shell.queue) else { return false };
     let urls = receipt_urls(shell, chain, None);
     if urls.is_empty() {
         // A failed resume must be visible: a submitted batch is waiting for a receipt, but the current
@@ -269,11 +268,10 @@ pub(super) fn anchor_batch(
     gas: Option<u64>,
     fees: zikaron_anchor::send::Fees,
     ask: crate::exitgate::Ask,
-    start: u64,
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
     let ids = b.ids.clone();
-    zikaron_send::batch::anchor(&desk, b, &secret, gas, fees, ask, start).map(submitted).map_err(|f| {
+    zikaron_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| {
         // Failed after the batch was landed in flight (no node answered the broadcast; its bytes may be in a pool):
         // the batch is out, awaited by its hash, and the refusal carries that transaction (`Fault::out`).
         match zikaron_send::keep::read(&desk).ok().and_then(|q| zikaron_send::batch::out_for(&q, &ids)).and_then(|(txs, _, _)| txs.last().cloned()) {
@@ -314,25 +312,24 @@ pub(super) fn bump_batch(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawne
     if ids.is_empty() {
         return Err(crate::fault::Fault::known(crate::fault::Known::QueueEmpty, tx.to_string()));
     }
-    let registry = shell.settings.registry.ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new()))?;
+    let registry = shell.basis_chains().into_iter().find(|(c, _, _)| *c == stuck.chain).map(|(_, r, _)| r).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new()))?;
     let urls = receipt_urls(shell, stuck.chain, None);
     if urls.is_empty() {
         return Err(crate::fault::Fault::known(crate::fault::Known::NoEndpoint, crate::lang::filln(crate::lang::Key::Tail031, &[&stuck.chain.to_string()])));
     }
-    let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids, chain: stuck.chain, registry: registry.0, urls, backoff: shell.send_backoff.clone() };
+    let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids, chain: stuck.chain, registry: registry.0, urls, backoff: shell.send_backoff.clone(), basis: shell.lanes() };
     let secret = signing_key(shell, crate::sign::Use::Anchor)?;
     let root = shell.home.as_ref().map(|h| h.root().to_path_buf()).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
     let ask = crate::exitgate::ask_of(shell)?;
-    let start = shell.settings.from_block;
-    Ok(shell.tasks.spawn(Kind::Anchor, move || resend_batch(b, stuck, fees, secret, root, ask, start)))
+    Ok(shell.tasks.spawn(Kind::Anchor, move || resend_batch(b, stuck, fees, secret, root, ask)))
 }
 
 /// The resend task, the sender's (`zikaron_send::batch::resend`): the chain asked whether it holds these anchors,
 /// the balance for the new cap, the exit gate, the same key signing the same transaction again, the new hash
 /// recorded with the batch before the single broadcast.
-fn resend_batch(b: Batch, stuck: crate::task::Stuck, fees: zikaron_anchor::send::Fees, secret: crate::key::Secret, root: std::path::PathBuf, ask: crate::exitgate::Ask, start: u64) -> Result<Done, crate::fault::Fault> {
+fn resend_batch(b: Batch, stuck: crate::task::Stuck, fees: zikaron_anchor::send::Fees, secret: crate::key::Secret, root: std::path::PathBuf, ask: crate::exitgate::Ask) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    zikaron_send::batch::resend(&desk, b, stuck, fees, &secret, ask, start).map(submitted)
+    zikaron_send::batch::resend(&desk, b, stuck, fees, &secret, ask).map(submitted)
 }
 
 /// Waits at most `wait` for the receipt, holding no lock (the sender's receipt wait, `zikaron_send::batch::wait`):
@@ -354,13 +351,35 @@ pub(super) fn confirm_batch(
     sender: Option<zikaron_send::batch::Sender>,
     nonce: Option<u64>,
 ) -> Result<Done, crate::fault::Fault> {
-    let desk = crate::sendx::Desk::open(&root)?;
+    Ok(anchored(settled_wait(hand, &root, urls, chain, txs, ids, gas, wait, backoff, sender, nonce)?))
+}
+
+/// The receipt wait and its settling under the home's writer lock ([`confirm_batch`]), as the sender heard them.
+#[allow(clippy::too_many_arguments)]
+fn settled_wait(
+    hand: Option<crate::lock::Hand>,
+    root: &std::path::Path,
+    urls: Vec<crate::chainx::NodeAddr>,
+    chain: u64,
+    txs: Vec<String>,
+    ids: Vec<String>,
+    gas: Option<u64>,
+    wait: std::time::Duration,
+    backoff: &[std::time::Duration],
+    sender: Option<zikaron_send::batch::Sender>,
+    nonce: Option<u64>,
+) -> Result<zikaron_send::batch::Landed, crate::fault::Fault> {
+    let desk = crate::sendx::Desk::open(root)?;
     // This batch is out: a wait or a settling that fails says so with its transaction (`Fault::out`), never as
     // nothing sent.
     let out = |f: crate::fault::Fault| f.sent_out(txs.last().cloned().unwrap_or_default());
     let heard = zikaron_send::batch::wait(urls, chain, txs.clone(), ids, gas, wait, backoff, sender, nonce).map_err(|t| out(t.into()))?;
-    let l = crate::lock::settling(hand.as_ref(), &root, || zikaron_send::batch::settle(&desk, heard)).map_err(out)?.map_err(out)?;
-    Ok(Done::Anchored {
+    crate::lock::settling(hand.as_ref(), root, || zikaron_send::batch::settle(&desk, heard)).map_err(out)?.map_err(out)
+}
+
+/// What a settled wait says, as the shell takes it.
+fn anchored(l: zikaron_send::batch::Landed) -> Done {
+    Done::Anchored {
         tx: l.tx,
         chain: l.chain,
         confirmed: l.confirmed,
@@ -373,7 +392,51 @@ pub(super) fn confirm_batch(
         stuck: l.stuck,
         voided: l.voided,
         waited: l.waited,
-    })
+    }
+}
+
+/// The command line's `anchor` through the door when no batch goes now (the switch's `Turn::Nothing`), as the
+/// credential road answers it: the first batch out (`zikaron_send::batch::out_first`) awaited by hash and settled;
+/// held by no node with its nonce unused and the switch saying send (`zikaron_send::batch::again_at`), signed again at
+/// that nonce at the price offered now and broadcast by the sender's resend, its receipt then awaited as any send's.
+/// Nothing out: the queue holds nothing to send (`QUEUE_EMPTY`).
+pub fn await_out(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
+    // A restored identity's home under its read-only mark sends nothing, as for every anchoring action.
+    if let Some(s) = shell.unfetched {
+        return Err(crate::restorex::fault(s));
+    }
+    let Some((txs, chain, ids)) = zikaron_send::batch::out_first(&shell.queue) else {
+        return Err(crate::fault::Fault::known(crate::fault::Known::QueueEmpty, String::new()));
+    };
+    let root = shell.home.as_ref().map(|h| h.root().to_path_buf()).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
+    let urls = receipt_urls(shell, chain, None);
+    if urls.is_empty() {
+        return Err(crate::fault::Fault::known(crate::fault::Known::NoEndpoint, crate::lang::filln(crate::lang::Key::Tail031, &[&chain.to_string()])));
+    }
+    let switch = shell.machine.cli_anchor;
+    // What a signing again needs is taken here; nothing is signed unless the switch says send.
+    let again = match switch {
+        zikaron_seal::machine::CliAnchor::Send => {
+            let registry = shell.basis_chains().into_iter().find(|(c, _, _)| *c == chain).map(|(_, r, _)| r).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new()))?;
+            let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids: ids.clone(), chain, registry: registry.0, urls: urls.clone(), backoff: shell.send_backoff.clone(), basis: shell.lanes() };
+            Some((b, signing_key(shell, crate::sign::Use::Anchor)?, crate::exitgate::ask_of(shell)?))
+        }
+        _ => None,
+    };
+    let wait = shell.anchor_wait;
+    let backoff = shell.receipt_backoff.clone();
+    let (sender, nonce) = (sender_of(shell), batch_nonce(shell, &ids));
+    let hand = shell.lock.as_ref().map(crate::lock::Lock::hand);
+    Ok(shell.tasks.spawn_turnless(Kind::Anchor, move || {
+        let l = settled_wait(hand, &root, urls, chain, txs, ids.clone(), None, wait, &backoff, sender, nonce)?;
+        match (zikaron_send::batch::again_at(&l, switch), again) {
+            // Only the batch as it stands now: another sender that moved it meanwhile leaves the wait's answer.
+            (Some((stuck, fees)), Some((b, secret, ask))) if zikaron_send::batch::out_for(&zikaron_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => {
+                resend_batch(b, stuck, fees, secret, root, ask)
+            }
+            _ => Ok(anchored(l)),
+        }
+    }))
 }
 
 /// The receipt state as `Done::Anchored.state` carries it (parsed back by [`receipt_of`], [`receipt_unheard`],

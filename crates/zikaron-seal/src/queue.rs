@@ -111,9 +111,52 @@ pub mod member {
     pub const BLOCK: &str = "block";
     pub const TXS: &str = "txs";
     pub const NONCE: &str = "nonce";
+    /// The chain a row is to be anchored on, and the chain of an `anchored` record.
+    pub const ON: &str = "on";
 }
 
-/// One queued entry.
+/// Where a queued entry stands in its ledger, as a batch is taken ([`Queue::take_ids`]): its law (`zikaron/1`
+/// before `zikaron/2`), its `seq`, and whether it goes on chain alone (`book::Kind::goes_alone`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub law: zikaron_glue::book::Law,
+    pub seq: u64,
+    pub alone: bool,
+}
+
+impl Place {
+    /// An entry's place, read off the entry.
+    pub fn of(e: &zikaron_glue::book::Entry) -> Place {
+        Place { law: e.law, seq: e.seq, alone: e.kind.goes_alone() }
+    }
+
+    /// Every entry of a pile, by id (lowercase hex): what [`Queue::take_ids`] is given by an end that holds the pile.
+    pub fn of_pile(items: &[Vec<u8>]) -> std::collections::BTreeMap<String, Place> {
+        items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).map(|e| (e.id_hex().to_ascii_lowercase(), Place::of(&e))).collect()
+    }
+}
+
+/// Every entry of a pile placed in its ledger, by id ([`Place::of_pile`]).
+pub fn places_of(items: &[Vec<u8>]) -> std::collections::BTreeMap<String, Place> {
+    Place::of_pile(items)
+}
+
+/// Whether a batch stands at a boundary the law orders by block time (law §5.7): it holds an entry that goes alone
+/// (a succession or a migration, later than every record before it), or the ledger entry right before its first
+/// one goes alone (the genesis after the closing succession, what follows a succession). `places` is every entry
+/// of the ledger by id. Such a batch is sent only once the chain's head is later in time than the sender's latest
+/// record (the sender's fence); a batch inside a run of ordinary entries is not held for it.
+pub fn at_boundary(ids: &[String], places: &std::collections::BTreeMap<String, Place>) -> bool {
+    let mine: Vec<Place> = ids.iter().filter_map(|id| places.get(&id.to_ascii_lowercase()).copied()).collect();
+    if mine.len() < ids.len() || mine.iter().any(|p| p.alone) {
+        return true;
+    }
+    let Some(first) = mine.iter().min_by_key(|p| (p.law, p.seq)) else { return false };
+    places.values().filter(|p| (p.law, p.seq) < (first.law, first.seq)).max_by_key(|p| (p.law, p.seq)).is_some_and(|p| p.alone)
+}
+
+/// One queued entry, on one chain: an entry is queued once per chain it is to be anchored on (the home's anchoring
+/// chain for every ledger entry; every chain of the basis for a succession or a migration, law §5.7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Queued {
     /// Entry id (hex32, law §2.1).
@@ -122,6 +165,8 @@ pub struct Queued {
     pub at: u64,
     /// Its state.
     pub step: Step,
+    /// The chain it is to be anchored on.
+    pub chain: u64,
 }
 
 /// An included transaction (receipt status 1): entry, transaction, chain and block.
@@ -135,18 +180,31 @@ pub struct Block {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Queue {
+    /// The home's anchoring chain, given by the end that reads the file (never written): the chain every ledger entry
+    /// is anchored on, and the one a row or record written before rows named their chain is read as (the one chain a
+    /// home had then). The methods without a chain of their own work on this chain's rows.
+    pub chain: u64,
     pub items: Vec<Queued>,
     /// The entries this file records as anchored.
     ///
     /// Without it, "is it on chain" could only be answered by the queue (useless after removal) and the last
     /// self-audit report (absent after a restart). An already anchored entry could then be queued and anchored
     /// again, costing gas twice. Recording it here survives restarts and home copies.
-    pub anchored: Vec<String>,
+    pub anchored: Vec<(String, u64)>,
     /// Included transactions with chain and block number, recorded by the receipt path.
     pub blocks: Vec<Block>,
 }
 
 /// The result of queueing an entry; the caller reports each form with its own message.
+/// What a delete does to the queue ([`Queue::retracting`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Retracting {
+    /// The record was published: its delete entry goes on chain too.
+    pub publish: bool,
+    /// The record leaves the queue.
+    pub drop: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pushed {
     /// Queued.
@@ -192,10 +250,17 @@ pub enum Shape {
     Missing(&'static str),
 }
 
+/// Whether a row or record on `row` stands for chain `c`: chain 0 is a row queued (or a record kept) while the home named
+/// no chain yet, which stands for whichever chain it anchors on; asked about chain 0 (the anchoring chain not known
+/// here), every chain answers.
+fn on(row: u64, c: u64) -> bool {
+    row == c || row == 0 || c == 0
+}
+
 impl Queue {
     /// Read queue bytes. Every member this version writes is required: bytes missing one (an earlier version's,
     /// or altered) are refused ([`Shape`]), never read with a member guessed.
-    pub fn parse(bytes: &[u8]) -> Result<Queue, Shape> {
+    pub fn parse(bytes: &[u8], home: u64) -> Result<Queue, Shape> {
         let v = json::parse(bytes).map_err(|t| Shape::Json(format!("{t:?}")))?;
         let Some(Value::Arr(rows)) = member(&v, member::QUEUED) else {
             return Err(Shape::NoQueued);
@@ -254,16 +319,29 @@ impl Queue {
                 }
                 _ => return Err(bad()),
             };
-            items.push(Queued { id, at, step });
+            // The chain it is to go on; a row written before rows named it is on the home's one chain.
+            let on = match member(r, member::ON) {
+                None => home,
+                // Queued while the home named no chain: the chain it anchors on now.
+                Some(Value::Int(0)) => home,
+                Some(Value::Int(n)) => *n,
+                Some(_) => return Err(bad()),
+            };
+            items.push(Queued { id, at, step, chain: on });
         }
         // `anchored` and `blocks`: required (empty lists when there are none).
         let missing = Shape::Missing;
-        let mut anchored: Vec<String> = Vec::new();
+        let mut anchored: Vec<(String, u64)> = Vec::new();
         let Some(Value::Arr(rows)) = member(&v, member::ANCHORED) else { return Err(missing(member::ANCHORED)) };
         {
             for r in rows {
                 match r {
-                    Value::Str(x) if zikaron::hexfmt::is_hex32(x) => anchored.push(x.clone()),
+                    // Written before records named their chain: on the home's one chain.
+                    Value::Str(x) if zikaron::hexfmt::is_hex32(x) => anchored.push((x.clone(), home)),
+                    Value::Obj(_) => match (member(r, member::ID), member(r, member::ON)) {
+                        (Some(Value::Str(x)), Some(Value::Int(c))) if zikaron::hexfmt::is_hex32(x) => anchored.push((x.clone(), if *c == 0 { home } else { *c })),
+                        _ => return Err(Shape::BadRow),
+                    },
                     _ => {
                         return Err(Shape::BadRow)
                     }
@@ -282,7 +360,7 @@ impl Queue {
                 blocks.push(Block { id: id.clone(), tx: tx.clone(), chain: *chain, block: *block });
             }
         }
-        Ok(Queue { items, anchored, blocks })
+        Ok(Queue { chain: home, items, anchored, blocks })
     }
 
     /// The queue's bytes: canonical JSON, members in order.
@@ -294,6 +372,7 @@ impl Queue {
                 let mut m = vec![
                     (member::AT.to_string(), Value::Int(q.at)),
                     (member::ID.to_string(), Value::Str(q.id.clone())),
+                    (member::ON.to_string(), Value::Int(q.chain)),
                     (member::STATE.to_string(), Value::Str(q.step.as_str().to_string())),
                 ];
                 match &q.step {
@@ -315,7 +394,8 @@ impl Queue {
                 Value::Obj(m)
             })
             .collect();
-        let anchored: Vec<Value> = self.anchored.iter().map(|x| Value::Str(x.clone())).collect();
+        let anchored: Vec<Value> =
+            self.anchored.iter().map(|(x, c)| Value::Obj(vec![(member::ID.to_string(), Value::Str(x.clone())), (member::ON.to_string(), Value::Int(*c))])).collect();
         let blocks: Vec<Value> = self
             .blocks
             .iter()
@@ -335,61 +415,133 @@ impl Queue {
         ]))
     }
 
-    /// Queue an entry. Each entry is queued once, and an entry recorded as anchored can never be queued again.
+    /// Queue an entry on the anchoring chain. Each entry is queued once per chain, and an entry recorded as anchored
+    /// on a chain can never be queued on it again.
     ///
     /// Every queueing path (automatic after recording, manual from the page) goes through here, so they all
     /// share one record of what is on chain.
     pub fn push(&mut self, id: &str, at: u64) -> Pushed {
-        if self.anchored.iter().any(|x| x == id) {
+        self.push_on(id, self.chain, at)
+    }
+
+    /// Queue an entry on `chain` (a succession or a migration goes on every chain of the basis, law §5.7; a chain
+    /// newly added to the basis takes the ledger again).
+    pub fn push_on(&mut self, id: &str, chain: u64, at: u64) -> Pushed {
+        if self.anchored_on(id, chain) {
             return Pushed::Anchored;
         }
-        if self.items.iter().any(|q| q.id == id) {
+        if self.items.iter().any(|q| q.id == id && on(q.chain, chain)) {
             return Pushed::InQueue;
         }
-        self.items.push(Queued { id: id.to_string(), at, step: Step::Queued });
+        self.items.push(Queued { id: id.to_string(), at, step: Step::Queued, chain });
         Pushed::Queued
     }
 
-    /// Remove entries without recording anything. Used when an entry will no longer be anchored for a reason
-    /// other than being anchored (currently only deletion), so `anchored` is not touched.
+    /// Queue a ledger entry as the law places it (law §5.7): on the anchoring chain, and, for one that goes alone (a
+    /// succession or a migration), on every other chain of the basis (`others`) as well. Answers the anchoring chain's
+    /// outcome, or `Queued` when only another chain took it.
+    pub fn push_entry(&mut self, id: &str, alone: bool, others: &[u64], at: u64) -> Pushed {
+        let here = self.push(id, at);
+        if !alone {
+            return here;
+        }
+        let mut took = false;
+        let here_chain = self.chain;
+        for c in others.iter().filter(|c| **c != here_chain) {
+            took |= self.push_on(id, *c, at).landed();
+        }
+        if took && !here.landed() {
+            Pushed::Queued
+        } else {
+            here
+        }
+    }
+
+    /// What deleting a record (`zikaron_glue::retraction`) does to this queue: the one rule every road that writes a
+    /// delete follows. `last` is the ids of the last self-audit's anchored set as the home keeps it on disk
+    /// (`crate::lastaudit`; `None` when the home has none), `can_anchor` whether the home anchors at all (a chain and a
+    /// node set, [`crate::ground::Ground::can_anchor`]).
+    ///
+    /// Published (in flight, included, recorded anchored here, or anchored in that set, [`Queue::published`]): the
+    /// delete entry is queued so chain readers learn the record no longer counts. Unpublished: the record and its
+    /// delete stay on this machine, and a later anchored entry bounds both through `prev`. Whether it was published
+    /// cannot be told when the home anchors, has no anchored set and this queue does not know the record (another
+    /// machine, a restored backup, a fresh queue): refused (`None`), never guessed unpublished, since a delete kept
+    /// local over a record on chain would never reach its readers. The record leaves the queue unless a transaction of
+    /// it is in flight (that one is left to finish).
+    pub fn retracting(&self, target: &str, last: Option<&[String]>, can_anchor: bool) -> Option<Retracting> {
+        let publish = self.published(target, last.unwrap_or_default());
+        if can_anchor && !publish && last.is_none() && !self.has(target) {
+            return None;
+        }
+        Some(Retracting { publish, drop: !self.step_of(target).is_some_and(Step::in_flight) })
+    }
+
+    /// [`Queue::retracting`] carried out once the delete entry `delete` is written: the record dropped when it is to
+    /// be, and the delete taken out again when unpublished, if the road queued it as it queues every entry. Returns
+    /// how many of the record's rows were dropped.
+    pub fn retracted(&mut self, target: &str, delete: &str, r: Retracting) -> usize {
+        let dropped = if r.drop { self.drop_ids(&[target.to_string()]) } else { 0 };
+        if !r.publish {
+            self.drop_ids(&[delete.to_string()]);
+        }
+        dropped
+    }
+
+    /// Remove entries without recording anything, on every chain. Used when an entry will no longer be anchored for a
+    /// reason other than being anchored (currently only deletion), so `anchored` is not touched.
     pub fn drop_ids(&mut self, ids: &[String]) -> usize {
         let before = self.items.len();
         self.items.retain(|q| !ids.iter().any(|x| x == &q.id));
         before - self.items.len()
     }
 
-    /// A chain fact: remove and record as anchored. Reached from the receipt path (the desktop's `queue::settle`)
-    /// and from a self-audit's reading ([`Queue::seen_out`]).
+    /// A chain fact on the anchoring chain: remove and record as anchored ([`Queue::anchored_out_on`]).
+    pub fn anchored_out(&mut self, ids: &[String]) -> usize {
+        self.anchored_out_on(ids, self.chain)
+    }
+
+    /// A chain fact: remove these entries' rows on `chain` and record them anchored there. Reached from the receipt
+    /// path (the desktop's `queue::settle`) and from a self-audit's reading ([`Queue::seen_out_on`]).
     ///
     /// Removal and recording happen together; split apart, there would be a moment where the entry was removed
     /// but not recorded and could be queued again. `anchored` is written only here.
-    pub fn anchored_out(&mut self, ids: &[String]) -> usize {
-        let n = self.drop_ids(ids);
+    pub fn anchored_out_on(&mut self, ids: &[String], chain: u64) -> usize {
+        let before = self.items.len();
+        self.items.retain(|q| !(on(q.chain, chain) && ids.iter().any(|x| x == &q.id)));
         for id in ids {
-            if !self.anchored.iter().any(|x| x == id) {
-                self.anchored.push(id.clone());
+            if !self.anchored_on(id, chain) {
+                self.anchored.push((id.clone(), chain));
             }
         }
-        n
+        before - self.items.len()
     }
 
-    /// Entries a self-audit read on chain (the registry's logs carry them): those with no transaction of theirs
-    /// out leave through [`Queue::anchored_out`], removed and recorded as anchored (another writer, the command
-    /// line, put them on chain); one whose transaction is out is left to its receipt. Only the desktop's
-    /// `queue::follow` calls this.
+    /// Entries a self-audit read on the anchoring chain ([`Queue::seen_out_on`]).
     pub fn seen_out(&mut self, ids: &[String]) -> usize {
-        let not_out: Vec<String> =
-            ids.iter().filter(|id| !self.step_of(id).is_some_and(Step::in_flight)).cloned().collect();
-        self.anchored_out(&not_out)
+        self.seen_out_on(ids, self.chain)
     }
 
-    /// Set the state of these entries, only where no transaction of theirs is out: an entry submitted or resent
-    /// (in flight, [`Step::in_flight`]) keeps its step, so no writer overwrites a batch another has out. Returns
-    /// how many changed. An entry's in-flight step changes only by [`Queue::moved_by`].
+    /// Entries a self-audit read on `chain` (the registry's logs carry them there): those with no transaction of theirs
+    /// out on that chain leave through [`Queue::anchored_out_on`], removed and recorded as anchored there (another
+    /// writer, the command line, put them on chain); one whose transaction is out is left to its receipt.
+    pub fn seen_out_on(&mut self, ids: &[String], chain: u64) -> usize {
+        let not_out: Vec<String> = ids.iter().filter(|id| !self.step_on(id, chain).is_some_and(Step::in_flight)).cloned().collect();
+        self.anchored_out_on(&not_out, chain)
+    }
+
+    /// Set the state of these entries on the anchoring chain ([`Queue::mark_on`]).
     pub fn mark(&mut self, ids: &[String], step: Step) -> usize {
+        self.mark_on(ids, self.chain, step)
+    }
+
+    /// Set the state of these entries' rows on `chain`, only where no transaction of theirs is out: an entry submitted
+    /// or resent (in flight, [`Step::in_flight`]) keeps its step, so no writer overwrites a batch another has out.
+    /// Returns how many changed. An entry's in-flight step changes only by [`Queue::moved_by`].
+    pub fn mark_on(&mut self, ids: &[String], chain: u64, step: Step) -> usize {
         let mut n = 0;
         for q in self.items.iter_mut() {
-            if ids.iter().any(|x| x == &q.id) && !q.step.in_flight() {
+            if on(q.chain, chain) && ids.iter().any(|x| x == &q.id) && !q.step.in_flight() {
                 q.step = step.clone();
                 n += 1;
             }
@@ -404,7 +556,7 @@ impl Queue {
     pub fn moved_by(&mut self, ids: &[String], txs: &[String], chain: u64, step: Step) -> usize {
         let mut n = 0;
         for q in self.items.iter_mut() {
-            if ids.iter().any(|x| x == &q.id) && q.step.awaited().is_some_and(|(t, c)| t == txs && c == chain) {
+            if on(q.chain, chain) && ids.iter().any(|x| x == &q.id) && q.step.awaited().is_some_and(|(t, c)| t == txs && c == chain) {
                 q.step = step.clone();
                 n += 1;
             }
@@ -412,25 +564,31 @@ impl Queue {
         n
     }
 
-    /// Included with receipt status 1: remove, record as anchored, and record the block. Only the receipt path (the
-    /// desktop's `queue::settle`) calls this.
+    /// Included with receipt status 1 on `chain`: remove, record as anchored there, and record the block. Only the
+    /// receipt path (the desktop's `queue::settle`) calls this.
     pub fn included_out(&mut self, ids: &[String], tx: &str, chain: u64, block: u64) -> usize {
-        let n = self.anchored_out(ids);
+        let n = self.anchored_out_on(ids, chain);
         for id in ids {
-            self.blocks.retain(|b| &b.id != id);
+            self.blocks.retain(|b| !(&b.id == id && b.chain == chain));
             self.blocks.push(Block { id: id.clone(), tx: tx.to_string(), chain, block });
         }
         n
     }
 
-    /// This entry's state (`None` when not queued).
+    /// This entry's state on the anchoring chain (`None` when not queued there).
     pub fn step_of(&self, id: &str) -> Option<&Step> {
-        self.items.iter().find(|q| q.id == id).map(|q| &q.step)
+        self.step_on(id, self.chain)
     }
 
-    /// The block this entry's transaction was included in (`None` when not recorded).
+    /// This entry's state on `chain` (`None` when not queued there).
+    pub fn step_on(&self, id: &str, chain: u64) -> Option<&Step> {
+        self.items.iter().find(|q| q.id == id && on(q.chain, chain)).map(|q| &q.step)
+    }
+
+    /// The block this entry's transaction was included in on the anchoring chain, else on any chain (`None` when not
+    /// recorded).
     pub fn block_of(&self, id: &str) -> Option<&Block> {
-        self.blocks.iter().find(|b| b.id == id)
+        self.blocks.iter().find(|b| b.id == id && b.chain == self.chain).or_else(|| self.blocks.iter().find(|b| b.id == id))
     }
 
     /// Batches still waiting for a receipt, used at startup to resume waiting: each batch's transactions (oldest
@@ -449,20 +607,31 @@ impl Queue {
     }
 
     /// Whether this entry was published: in flight, included, recorded as anchored here, or anchored per the
-    /// last report. Queued, reverted, refused, or out of the queue with neither source saying anchored count as
-    /// unpublished. Used by the delete path.
+    /// last report, on any chain. Queued, reverted, refused, or out of the queue with neither source saying anchored
+    /// count as unpublished. Used by the delete path.
     pub fn published(&self, id: &str, report_anchored: &[String]) -> bool {
-        self.step_of(id).is_some_and(Step::in_flight)
-            || self.block_of(id).is_some()
-            || self.anchored_here(id)
+        self.items.iter().any(|q| q.id == id && q.step.in_flight())
+            || self.blocks.iter().any(|b| b.id == id)
+            || self.anchored.iter().any(|(x, _)| x == id)
             || report_anchored.iter().any(|x| x == id)
     }
 
-    /// Whether this file records it as anchored.
+    /// Whether this file records it as anchored on the anchoring chain.
     pub fn anchored_here(&self, id: &str) -> bool {
-        self.anchored.iter().any(|x| x == id)
+        self.anchored_on(id, self.chain)
     }
 
+    /// Whether this file records it as anchored on `chain`.
+    pub fn anchored_on(&self, id: &str, chain: u64) -> bool {
+        self.anchored.iter().any(|(x, c)| x == id && on(*c, chain))
+    }
+
+    /// The ids recorded as anchored on the anchoring chain.
+    pub fn anchored_ids(&self) -> Vec<String> {
+        self.anchored.iter().filter(|(_, c)| on(*c, self.chain)).map(|(x, _)| x.clone()).collect()
+    }
+
+    /// Whether this entry waits here on any chain.
     pub fn has(&self, id: &str) -> bool {
         self.items.iter().any(|q| q.id == id)
     }
@@ -475,15 +644,62 @@ impl Queue {
         self.items.is_empty()
     }
 
-    /// Ids of the first `n` sendable entries, for the next batch. In-flight entries are skipped: sending them
-    /// again would anchor the same batch twice.
-    pub fn take_ids(&self, n: usize) -> Vec<String> {
-        self.items
-            .iter()
-            .filter(|q| !q.step.in_flight())
-            .take(n)
-            .map(|q| q.id.clone())
-            .collect()
+    /// The next batch on the anchoring chain ([`Queue::next_batch`] when it falls there; empty otherwise).
+    pub fn take_ids(&self, n: usize, place: impl Fn(&str) -> Option<Place>) -> Vec<String> {
+        match self.next_batch(n, place) {
+            Some((chain, ids)) if chain == self.chain => ids,
+            _ => Vec::new(),
+        }
+    }
+
+    /// The chain and ids of at most `n` sendable entries of the next batch (law §5.7). The queue is taken in ledger
+    /// order (`place`: each entry's law, `seq` and whether it goes alone; an entry the ledger does not place comes
+    /// last, in queueing order, and goes alone), over every chain: the next batch is the first run still in the queue,
+    /// cut before every entry that goes alone and after it, so no batch crosses a succession or a migration, on one
+    /// chain. A succession or migration queued on several chains goes on each, one chain at a time, before anything
+    /// after it in ledger order goes anywhere: a batch waits until every row of every earlier entry, on every chain,
+    /// has left the queue (anchored), and then for its block time (the sender's fence). While any of a batch is in
+    /// flight the rest of it may go, and nothing after it. In-flight entries are never taken: sending them again would
+    /// anchor the same batch twice. `None`: nothing to send now.
+    pub fn next_batch(&self, n: usize, place: impl Fn(&str) -> Option<Place>) -> Option<(u64, Vec<String>)> {
+        let key = |q: &Queued, p: &Option<Place>| match p {
+            Some(x) => (0u8, x.law, x.seq, 0u64, q.id.clone()),
+            None => (1u8, zikaron_glue::book::Law::Two, 0, q.at, q.id.clone()),
+        };
+        let mut order: Vec<(&Queued, Option<Place>)> = self.items.iter().map(|q| (q, place(&q.id))).collect();
+        order.sort_by(|(a, pa), (b, pb)| key(a, pa).cmp(&key(b, pb)).then(((a.chain != self.chain), a.chain).cmp(&((b.chain != self.chain), b.chain))));
+        // The first entry still queued anywhere; its rows' chains are where the next batch may go (the anchoring chain
+        // first, then the others by id).
+        let (first, _) = order.first()?;
+        let first_key = key(first, &place(&first.id));
+        let lane_of = |q: &Queued| if q.chain == 0 { self.chain } else { q.chain };
+        let mut lanes: Vec<u64> = order.iter().filter(|(q, p)| key(q, p) == first_key).map(|(q, _)| lane_of(q)).collect();
+        lanes.dedup();
+        for lane in lanes {
+            let mut run: Vec<&Queued> = Vec::new();
+            for (q, p) in order.iter() {
+                let alone = p.is_none_or(|p| p.alone);
+                if lane_of(q) != lane {
+                    // Another chain's row of a later entry: nothing after it goes before it has.
+                    if key(q, p) != first_key {
+                        break;
+                    }
+                    continue;
+                }
+                if alone && !run.is_empty() {
+                    break;
+                }
+                run.push(q);
+                if alone {
+                    break;
+                }
+            }
+            let ids: Vec<String> = run.into_iter().filter(|q| !q.step.in_flight()).take(n).map(|q| q.id.clone()).collect();
+            if !ids.is_empty() {
+                return Some((lane, ids));
+            }
+        }
+        None
     }
 
     /// How many can be sent (in-flight entries do not count).
@@ -513,6 +729,98 @@ impl Queue {
 mod seen_tests {
     use super::*;
 
+    /// A batch never crosses a succession or a migration (law §5.7): the queue is taken in ledger order whatever
+    /// the order it was queued in; the old entries go first, the closing succession alone once they have left the
+    /// queue (nothing while they are out), then the genesis and what follows it; an entry the ledger does not place
+    /// goes alone, last. Guards: every upgrading user, whose genesis anchored with or before the closing succession
+    /// lands in the old segment for good.
+    #[test]
+    fn a_batch_never_crosses_a_succession() {
+        use zikaron_glue::book::Law;
+        let ids = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let place = |id: &str| match id {
+            "old1" => Some(Place { law: Law::One, seq: 1, alone: false }),
+            "old2" => Some(Place { law: Law::One, seq: 2, alone: false }),
+            "close" => Some(Place { law: Law::One, seq: 3, alone: true }),
+            "gen" => Some(Place { law: Law::Two, seq: 0, alone: false }),
+            "note" => Some(Place { law: Law::Two, seq: 1, alone: false }),
+            _ => None,
+        };
+        let mut q = Queue::default();
+        for (i, id) in ["gen", "stray", "close", "old2", "note", "old1"].iter().enumerate() {
+            let _ = q.push(id, i as u64);
+        }
+        assert_eq!(q.take_ids(10, place), ids(&["old1", "old2"]));
+        assert_eq!(q.take_ids(1, place), ids(&["old1"]));
+        q.mark(&ids(&["old1"]), Step::Submitted { tx: "0x01".into(), chain: 1, nonce: Some(0) });
+        assert_eq!(q.take_ids(10, place), ids(&["old2"]), "the rest of the batch out may go");
+        q.mark(&ids(&["old2"]), Step::Submitted { tx: "0x02".into(), chain: 1, nonce: Some(1) });
+        assert!(q.take_ids(10, place).is_empty(), "nothing after a batch still out");
+        q.anchored_out(&ids(&["old1", "old2"]));
+        assert_eq!(q.take_ids(10, place), ids(&["close"]), "the succession alone");
+        q.anchored_out(&ids(&["close"]));
+        assert_eq!(q.take_ids(10, place), ids(&["gen", "note"]));
+        q.anchored_out(&ids(&["gen", "note"]));
+        assert_eq!(q.take_ids(10, place), ids(&["stray"]), "unplaced: alone, last");
+        // The boundaries the law orders by block time: the succession's batch and the one right after it; the old
+        // entries' batch, and one inside the new segment, are not held.
+        let all: std::collections::BTreeMap<String, Place> = ["old1", "old2", "close", "gen", "note"].iter().filter_map(|x| place(x).map(|p| (x.to_string(), p))).collect();
+        assert!(!at_boundary(&ids(&["old1", "old2"]), &all));
+        assert!(at_boundary(&ids(&["close"]), &all));
+        assert!(at_boundary(&ids(&["gen"]), &all));
+        assert!(!at_boundary(&ids(&["note"]), &all));
+        assert!(at_boundary(&ids(&["stray"]), &all), "not placed: held");
+    }
+
+    /// A succession queued on every chain of the basis goes on each chain, one at a time, and nothing after it in
+    /// ledger order goes anywhere until every chain has it; entries before it go first on the anchoring chain. A row
+    /// anchored on one chain is no record on another: the same entry may still be queued there. The file names each
+    /// row's chain and each record's; a file written before it did reads them on the home's one chain. Guards: everyone
+    /// whose basis holds two chains (law §5.7: a succession on every chain, later in block time than every record before
+    /// it; whoever reads one chain alone reads the seat's retirement there).
+    #[test]
+    fn a_succession_goes_on_every_chain_before_anything_after_it() {
+        use zikaron_glue::book::Law;
+        // Entry ids as the file spells them: `e1`, `s` (the succession), `e3`.
+        let hex = |x: &str| match x {
+            "e1" => format!("0x{}", "e1".repeat(32)),
+            "s" => format!("0x{}", "5a".repeat(32)),
+            _ => format!("0x{}", "e3".repeat(32)),
+        };
+        let ids = |xs: &[&str]| xs.iter().map(|x| hex(x)).collect::<Vec<_>>();
+        let place = |id: &str| match id {
+            x if x == hex("e1") => Some(Place { law: Law::Two, seq: 1, alone: false }),
+            x if x == hex("s") => Some(Place { law: Law::Two, seq: 2, alone: true }),
+            x if x == hex("e3") => Some(Place { law: Law::Two, seq: 3, alone: false }),
+            _ => None,
+        };
+        let (a, b) = (11u64, 22u64);
+        let mut q = Queue { chain: b, ..Queue::default() };
+        let _ = q.push(&hex("e3"), 3);
+        let _ = q.push(&hex("s"), 2);
+        let _ = q.push_on(&hex("s"), a, 2);
+        let _ = q.push(&hex("e1"), 1);
+        assert_eq!(q.next_batch(10, place), Some((b, ids(&["e1"]))));
+        q.included_out(&ids(&["e1"]), "0x01", b, 5);
+        assert_eq!(q.next_batch(10, place), Some((b, ids(&["s"]))), "the anchoring chain first");
+        q.mark_on(&ids(&["s"]), b, Step::Submitted { tx: "0x02".into(), chain: b, nonce: Some(1) });
+        assert_eq!(q.next_batch(10, place), Some((a, ids(&["s"]))), "the other chain's row of the same entry");
+        q.included_out(&ids(&["s"]), "0x02", b, 6);
+        assert_eq!(q.next_batch(10, place), Some((a, ids(&["s"]))), "e3 waits for every chain");
+        q.included_out(&ids(&["s"]), "0x03", a, 9);
+        assert_eq!(q.next_batch(10, place), Some((b, ids(&["e3"]))));
+        assert!(q.anchored_on(&hex("s"), a) && q.anchored_on(&hex("s"), b) && !q.anchored_on(&hex("e1"), a));
+        assert_eq!(q.push_on(&hex("e1"), a, 7), Pushed::Queued, "anchored on one chain is no record on another");
+        // Written and read back: every row and record names its chain; an earlier file's read on the home's chain.
+        let back = Queue::parse(&q.to_bytes(), b).expect("reads");
+        assert_eq!(back.items, q.items);
+        assert_eq!(back.anchored, q.anchored);
+        let old = br#"{"anchored":["0x1111111111111111111111111111111111111111111111111111111111111111"],"blocks":[],"queued":[{"at":1,"id":"0x2222222222222222222222222222222222222222222222222222222222222222","state":"queued"}]}"#;
+        let old = Queue::parse(old, a).expect("an earlier file reads");
+        assert_eq!(old.items[0].chain, a);
+        assert_eq!(old.anchored[0].1, a);
+    }
+
     /// An entry a self-audit read on chain leaves the queue recorded as anchored, unless its transaction is out
     /// (left to its receipt, recorded then); one not queued is recorded too, so it can never be queued again.
     #[test]
@@ -524,7 +832,7 @@ mod seen_tests {
         let gone = q.seen_out(&["aa".to_string(), "bb".to_string(), "cc".to_string()]);
         assert_eq!(gone, 1);
         assert!(!q.has("aa") && q.has("bb"), "{q:?}");
-        assert_eq!(q.anchored, vec!["aa".to_string(), "cc".to_string()]);
+        assert_eq!(q.anchored, vec![("aa".to_string(), 0), ("cc".to_string(), 0)]);
         assert_eq!(q.push("cc", 3), Pushed::Anchored);
     }
 

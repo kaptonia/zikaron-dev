@@ -172,7 +172,7 @@ fn the_handshake_answers_one_of_two_versions() {
     }
 }
 
-/// The tools are the verb table's: the eight writes with their `--home` row and `home`, the nine reads with their
+/// The tools are the verb table's: the seven writes with their `--home` row and `home`, the eight reads with their
 /// row less what is withheld; nothing else, and not a withheld verb.
 #[test]
 fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
@@ -196,22 +196,23 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
         ("history", &["home", "file", "note"], false),
         ("grant", &["home", "grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream"], false),
         ("revoke", &["home", "grant", "case"], false),
-        ("adopt", &["home", "anchors", "attestor", "attestation"], false),
         ("annotate", &["home", "subject", "note"], false),
         ("retract", &["home", "subject", "note"], false),
         ("anchor", &["home"], false),
         // A package sealed to one recipient: an address or a key.
         ("kit-export", &["home", "entry", "note", "out", "as", "to", "to-key", "originals"], false),
+        // A grant package of a grant in the home's ledger; the plain exports judged, removed with `yes`.
+        ("grant-package", &["home", "grant", "originals", "to", "out"], false),
+        ("clean", &["home", "yes"], false),
         ("show", &["ledger", "entry", "path"], true),
-        ("audit", &["ledger", "root", "input", "fragment", "unavailable"], true),
+        ("audit", &["ledger", "root", "input", "fragment"], true),
         ("scan", &["home"], true),
-        ("check-grant", &["ledger", "root", "input", "fragment", "unavailable", "now", "grant"], true),
-        ("chain-check", &["ledger", "root", "hop", "now", "input", "fragment", "unavailable"], true),
-        ("depth", &["ledger", "root", "work", "input", "fragment", "unavailable"], true),
+        ("check-grant", &["ledger", "root", "input", "fragment", "now", "grant", "book"], true),
+        ("chain-check", &["ledger", "root", "hop", "now", "input", "fragment", "book"], true),
         ("badge", &["decode"], true),
         // `kit-verify` takes the originals out when given a place: a write; a sealed package opens through the home,
         // which may be left out.
-        ("kit-verify", &["kit", "fragment", "unavailable", "originals-to", "home"], false),
+        ("kit-verify", &["kit", "fragment", "originals-to", "home"], false),
         ("contract", &[], true),
     ];
     let want: Vec<(String, Vec<String>, bool)> = want
@@ -227,7 +228,7 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
     for (name, _, _) in &got {
         assert!(zikaron_cli::verbs::VERBS.contains(&name.as_str()), "{name} is a verb");
     }
-    for withheld in ["keygen", "init", "attest", "succeed", "fpm-sign", "ack-sign", "hand-over", "take-over", "mcp"] {
+    for withheld in ["keygen", "init", "succeed", "migrate", "hand-over", "take-over", "mcp", "adopt", "depth"] {
         assert!(!got.iter().any(|(n, _, _)| n == withheld), "{withheld} is withheld");
         let e = s.call(9, withheld, "{}");
         assert!(e.member("error").is_some(), "{withheld}: {e:?}");
@@ -236,10 +237,21 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
     let anchor = tools.iter().find(|t| t.member("name").and_then(Value::as_str) == Some("anchor")).expect("anchor");
     let notes = anchor.member("annotations").expect("annotations");
     assert_eq!((notes.member("destructiveHint"), notes.member("openWorldHint")), (Some(&Value::Bool(true)), Some(&Value::Bool(true))));
-    // The write tools need `home`, but `kit-verify`, which verifies a plain package with none.
-    let required = |name: &str| tools.iter().find(|t| t.member("name").and_then(Value::as_str) == Some(name)).and_then(|t| t.member("inputSchema")).and_then(|i| i.member("required")).cloned();
-    assert_eq!(required("kit-export"), Some(Value::Arr(vec![Value::Str("home".into())])));
-    assert_eq!(required("kit-verify"), None);
+    // What a call must give, read off the verb table's last column: the write tools need `home` (but `kit-verify`,
+    // which verifies a plain package with none, and needs its `kit`); a cell of several is `oneOf` or `anyOf`.
+    let schema = |name: &str, k: &str| tools.iter().find(|t| t.member("name").and_then(Value::as_str) == Some(name)).and_then(|t| t.member("inputSchema")).and_then(|i| i.member(k)).cloned();
+    let names = |xs: &[&str]| Some(Value::Arr(xs.iter().map(|x| Value::Str(x.to_string())).collect()));
+    let branches = |xs: &[&str]| {
+        Some(Value::Arr(xs.iter().map(|x| Value::Obj(vec![("required".to_string(), Value::Arr(vec![Value::Str(x.to_string())]))])).collect()))
+    };
+    assert_eq!(schema("kit-export", "required"), names(&["home"]));
+    assert_eq!(schema("kit-verify", "required"), names(&["kit"]));
+    assert_eq!(schema("check-grant", "required"), names(&["grant"]));
+    assert_eq!(schema("scan", "required"), names(&["home"]));
+    assert_eq!(schema("badge", "required"), names(&["decode"]));
+    assert_eq!((schema("audit", "required"), schema("audit", "anyOf")), (None, branches(&["ledger", "input"])));
+    assert_eq!((schema("show", "required"), schema("show", "oneOf")), (None, branches(&["path", "entry"])));
+    assert_eq!((schema("chain-check", "required"), schema("contract", "required")), (None, None));
     // A repeated flag is a list of texts.
     let kit = tools.iter().find(|t| t.member("name").and_then(Value::as_str) == Some("kit-export")).expect("kit-export");
     let entry = kit.member("inputSchema").and_then(|i| i.member("properties")).and_then(|p| p.member("entry")).expect("entry");
@@ -409,7 +421,6 @@ fn each_read_tool_answers_as_the_terminal() {
         ("audit", format!(r#"{{"ledger":"{ledger}"}}"#), vec!["--ledger".into(), ledger.clone()]),
         ("check-grant", format!(r#"{{"grant":"{none}"}}"#), vec!["--grant".into(), none.clone()]),
         ("chain-check", "{}".into(), vec![]),
-        ("depth", format!(r#"{{"ledger":"{ledger}"}}"#), vec!["--ledger".into(), ledger.clone()]),
         ("badge", format!(r#"{{"decode":"{none}"}}"#), vec!["--decode".into(), none.clone()]),
         ("kit-verify", format!(r#"{{"kit":"{none}"}}"#), vec!["--kit".into(), none.clone()]),
     ];

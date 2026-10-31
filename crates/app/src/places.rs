@@ -105,6 +105,12 @@ pub fn seed_slot(identity: &str) -> String {
     format!("{}-seed-{}", key_account(), identity)
 }
 
+/// The slot that holds new recovery words a rotation under way has made, until the succession naming their key
+/// is written and they take the identity's seed slot ([`seed_slot`]).
+pub fn seed_next_slot(identity: &str) -> String {
+    format!("{}-seed-next-{}", key_account(), identity)
+}
+
 /// The prefix of every derived slot name (used for sweeping and counting; the base slot itself is counted
 /// separately).
 pub fn family_prefix() -> String {

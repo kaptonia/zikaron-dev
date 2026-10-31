@@ -46,7 +46,7 @@ impl Win {
     }
 
     /// Verify records: drop a record kit or record file (the content place and record hash are under advanced
-    /// options, with their key); the result is an overview (what the kit is, three figures, what is wrong), the
+    /// options, with their key); the result is an overview (what the kit is, what is wrong), the
     /// records as rows, the raw values in one details list at the bottom.
     fn kit_verify(&mut self, ui: &mut egui::Ui, now: f64) {
         let v = self.shell.verified.clone();
@@ -116,8 +116,8 @@ impl Win {
             let label = match &x.review {
                 // A kit carries only the chosen entries and the ledger's spine, so gaps in seq are normal
                 // ("part of the ledger"), not a warning.
-                Ok(a) if x.kit.is_some() && a.label == zikaron::tokens::Label::Gaps.as_str() => (Mark::Ok, t(Key::U4IssuerPartial).to_string()),
-                Ok(a) => (if a.label == zikaron::tokens::Label::Complete.as_str() { Mark::Ok } else { Mark::Warn }, label_human(&a.label)),
+                Ok(a) if x.kit.is_some() && a.label == zikaron::v2::tokens::Label::Gaps.as_str() => (Mark::Ok, t(Key::U4IssuerPartial).to_string()),
+                Ok(a) => (if a.label == zikaron::v2::tokens::Label::Complete.as_str() { Mark::Ok } else { Mark::Warn }, label_human(&a.label)),
                 Err(_) => (Mark::Todo, t(Key::U4IssuerAuditUnread).to_string()),
             };
             let (title, title_mark) = verified_head(x);
@@ -132,28 +132,6 @@ impl Win {
                 Some(_) => (Glyph::Ok, card::Tint::Ok),
                 None => (Glyph::Info, card::Tint::Blue),
             };
-            // The chain readings: when the records were first anchored, how deep, how continuous.
-            let three = x.depth.clone().map(crate::depthx::three).map(|three| {
-                // A chain not read this pass (none read, or a network left out): a measure that reads "none" or
-                // falls short may have its anchor on the unread chain, so it says the chain was not read. Values
-                // from chains that were read show as they are.
-                use crate::depthx::Said;
-                let (first, deepest, span) = crate::depthx::said(&three, x.review.is_err() || !x.missed.is_empty());
-                let first = match first {
-                    Said::Is(at) => (crate::when::when(at), true),
-                    Said::Nothing => (t(Key::None_).to_string(), false),
-                    Said::ChainUnread => (t(Key::U4ChainUnread).to_string(), false),
-                };
-                let deepest = match deepest {
-                    Said::Is(n) => (n.to_string(), true),
-                    _ => (t(Key::U4ChainUnread).to_string(), false),
-                };
-                let span = match span {
-                    Said::Is((a, s)) => (format!("{a} / {s}"), true),
-                    _ => (t(Key::U4ChainUnread).to_string(), false),
-                };
-                [first, deepest, span]
-            });
             // A package read from this machine (a folder or one file) gives its originals out: the key is live when it passed
             // and holds an original that matches its record, and says why not otherwise. One fetched from a publish
             // address is fetched again instead.
@@ -176,11 +154,6 @@ impl Win {
                     } else if pressed {
                         take = true;
                     }
-                    if let Some(three) = &three {
-                        // The first anchoring is a date: monospace, as dates are on the other pages.
-                        let first = if three[0].1 { card::Fact::Mono(&three[0].0) } else { fact_of(&three[0].0, true) };
-                        f.facts(ui, &[(t(Key::U3FirstAnchored), first), (t(Key::U3Deepest), fact_of(&three[1].0, !three[1].1)), (t(Key::U3Continuity), fact_of(&three[2].0, !three[2].1))]);
-                    }
                     // What the head does not already say: the kit when mismatches lead, the chain and the issuer
                     // ledger when they fall short.
                     if !x.mismatches.is_empty() && kit.0 == Mark::Bad {
@@ -191,6 +164,28 @@ impl Win {
                     }
                     if label.0 != Mark::Ok {
                         let _ = f.info(ui, t(Key::CheckIssuerLedger), card::Show::Mark(label.0, &label.1));
+                    }
+                    // A grant package: its grant checked over what it carries, and whether it delivers the original.
+                    if let Some(g) = &x.grant {
+                        match (&g.package, g.verdict.as_deref()) {
+                            (Err((token, _)), _) => {
+                                let _ = f.info(ui, t(Key::PageCheck), card::Show::Mark(Mark::Bad, token));
+                            }
+                            (Ok(()), verdict) => {
+                                let (m, words) = match crate::checkx::tone(verdict.unwrap_or_default()) {
+                                    crate::checkx::Tone::Green => (Mark::Ok, t(Key::BadgeLive)),
+                                    crate::checkx::Tone::Red => (Mark::Bad, t(Key::OsInvalid)),
+                                    crate::checkx::Tone::Amber | crate::checkx::Tone::Grey => (Mark::Warn, t(Key::OsOpen)),
+                                };
+                                let said = if g.failed.is_empty() { words.to_string() } else { format!("{words} \u{b7} {}", g.failed.join(" ")) };
+                                let _ = f.info(ui, t(Key::PageCheck), card::Show::Mark(m, &said));
+                                if g.behind {
+                                    f.note(ui, t(Key::LedgerBehindBook));
+                                }
+                                let (m, files) = if g.delivers { (Mark::Ok, t(Key::GrantFilesMatch)) } else { (Mark::Todo, t(Key::GrantNoOriginal)) };
+                                let _ = f.info(ui, t(Key::GrantFilesRow), card::Show::Mark(m, files));
+                            }
+                        }
                     }
                     if !x.mismatches.is_empty() {
                         f.note(ui, t(Key::U4MismatchNext));
@@ -246,6 +241,11 @@ impl Win {
             rows.push((t(Key::CheckIssuerLedger), Val::text(label.1.clone())));
             if x.review.is_ok() && !x.read.is_empty() {
                 rows.push((t(Key::NetsRead), Val::text(x.read.iter().map(|c| self.chain_label(*c)).collect::<Vec<_>>().join(t(Key::ListJoin)))));
+            }
+            // The basis this pass read: each chain, its registry and the blocks read.
+            if x.review.is_ok() && !x.basis.is_empty() {
+                let lines = x.basis.iter().map(|b| format!("{} \u{b7} {} \u{b7} {}\u{2013}{}", self.chain_label(b.chain), b.registries.join(" "), b.from_block, b.to_block)).collect::<Vec<_>>().join("\n");
+                rows.push((t(Key::BasisRead), Val::mono(lines)));
             }
             let hashes = x.records.iter().map(|r| r.id.clone()).collect::<Vec<_>>().join("\n");
             if !hashes.is_empty() {
@@ -390,7 +390,7 @@ impl Win {
                     let _ = f.info(ui, t(Key::ExtractWill), card::Show::Text(&fill1(Key::ExtractCount, &plan.take.len().to_string())));
                     for o in &plan.take {
                         let glyph = if o.kept == zikaron_glue::extract::Kept::Dir { Glyph::Folder } else { Glyph::File };
-                        let sub = if o.names_hold { "" } else { t(Key::ExtractPackageName) };
+                        let sub = if o.names_hold || o.strict { "" } else { t(Key::ExtractPackageName) };
                         let _ = f.line(ui, Some(card::Lead::Glyph(glyph)), o.landing_name(), sub, false, false, c(C::Ink), |_| ());
                     }
                     for l in &plan.left {

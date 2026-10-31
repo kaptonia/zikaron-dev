@@ -82,14 +82,25 @@ fn read_args(a: &Args) -> Vec<(String, String)> {
         let values: Vec<String> = match (a.verb(), flag) {
             (_, "window-from" | "window-to" | "effective") => a.within_ceiling(flag).map(|n| n.to_string()).into_iter().collect(),
             ("history", "file") => vec![whole_file(&a.need(flag))],
-            // The anchors file is read as without `--home` (unreadable or not valid JSON is misuse here) and
-            // handed over as that JSON.
-            ("adopt", "anchors") => a.one(flag).map(|p| String::from_utf8_lossy(&zikaron::json::canon_bytes(&crate::args::slurp_json(&p))).into_owned()).into_iter().collect(),
             ("kit-export", "out") => vec![whole_place(&a.need(flag))],
             ("kit-export", "entry") => a.many(flag).iter().map(|x| verbs::entry_id_form(x)).collect(),
             // The package and the folder its originals go to, whole (the desktop judges each: a package that is not
             // there or does not read, a folder that is not one).
             ("kit-verify", "kit" | "originals-to") => a.one(flag).map(|p| whole_place(&p)).into_iter().collect(),
+            ("grant-package", "out") => vec![whole_place(&a.need(flag))],
+            ("grant-package", "grant") => a.one(flag).map(|x| verbs::entry_id_form(&x)).into_iter().collect(),
+            // The original's word and the root sealed to are judged here as without `--home`, then go as given.
+            ("grant-package", "originals") => match a.one(flag).as_deref() {
+                None | Some("none") => Vec::new(),
+                Some(w) if w == crate::GRANT_ORIGINALS_ALL => vec![w.to_string()],
+                Some(_) => out::misuse(Reason::Args, out::Subject::flag("originals"), Said::PackageOriginalsWord),
+            },
+            ("grant-package", "to") => a.one(flag).map(|t| match zikaron_seal::identities::address(&t) {
+                Some(_) => t,
+                None => out::misuse(Reason::Args, out::Subject::flag("to"), Said::Not20),
+            }).into_iter().collect(),
+            // `--yes` takes no value: present or not.
+            ("clean", "yes") => crate::grantpack::yes_given(a).then(|| crate::CLEAN_YES.to_string()).into_iter().collect(),
             _ => a.one(flag).into_iter().collect(),
         };
         out.extend(values.into_iter().map(|v| (flag.to_string(), v)));
@@ -139,7 +150,7 @@ fn answer_of(r: Reply, verb: &str) -> Answer {
         Reply::Voided { tx } => verbs::tx_void(&tx),
         Reply::OnChain { names, tx, block } => verbs::on_chain(&names, &tx, block),
         // Under `--home` a package takes no proof bundles (they are chosen on the desktop).
-        Reply::Kit { kit_id, path, entries, files, dropped, originals, left_out } => verbs::kit_written(&dropped, entries, files, &kit_id, &path, 0).with(vec![
+        Reply::Kit { kit_id, path, entries, files, dropped, originals, left_out } => verbs::kit_written(&dropped, entries, files, &kit_id, &path).with(vec![
             (Key::Originals, zikaron::json::Value::Arr(originals.iter().map(|x| s(x)).collect())),
             (Key::LeftOut, zikaron::json::Value::Arr(left_out.iter().map(|x| s(x)).collect())),
         ]),
@@ -162,5 +173,9 @@ fn answer_of(r: Reply, verb: &str) -> Answer {
             a.telling(out::pick(zh, en))
         }
         Reply::Closed => absent(Door::Closed, Said::DesktopClosed),
+        // The original taken, by its path in the package, and the places listed and not taken, as every road takes them
+        // (`zikaron_seal::records::take`).
+        Reply::GrantPackage { path, kit_id, files, originals, left_out, sealed } => crate::grantpack::package_written(&path, &kit_id, files, &originals, &left_out, sealed),
+        Reply::Cleaned { done, removed, kept } => crate::grantpack::cleaned(done, &removed, &kept),
     }
 }

@@ -37,14 +37,14 @@ impl Form {
 
 /// Decode a payload with the kit crate; errors carry its token, segment number and inner token.
 pub fn decode(payload: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
-    match zikaron_kit::badge::decode(payload) {
-        Ok(entries) => Ok(entries.into_iter().map(|e| e.bytes).collect()),
+    match zikaron_kit::v2::doc::badge_decode(payload) {
+        Ok(entries) => Ok(entries.iter().map(|e| e.bytes().to_vec()).collect()),
         Err(r) => Err(refused(r)),
     }
 }
 
 /// The kit crate's rejection of a grant code as a `PAYLOAD_REFUSED` error (token, segment and inner token).
-pub fn refused(r: zikaron_kit::badge::DecodeReject) -> Fault {
+pub fn refused(r: zikaron_kit::v2::doc::DecodeReject) -> Fault {
     Fault::known(
         Known::PayloadRefused,
         format!(

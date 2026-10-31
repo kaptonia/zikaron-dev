@@ -22,8 +22,8 @@
 use crate::auditx;
 use crate::fault::{Fault, Known};
 use crate::home::Home;
-use zikaron::entry as k1;
 use zikaron::hexfmt;
+use zikaron_glue::book;
 use zikaron_store::{layout, EntryName, LedgerDir};
 
 /// The reading after inspecting a directory.
@@ -76,7 +76,7 @@ pub fn look(dir: &std::path::Path) -> Result<Sighting, Fault> {
     };
     for b in &survey.items {
         let name = bare_id(b);
-        match k1::check(b) {
+        match book::check(b) {
             // A file whose name does not match the entry id also fails. File names are spelled by the store
             // crate (`layout::entry_file_name`), not here.
             Ok(_) => match EntryName::parse(&name).map(|n| layout::entry_file_name(&n)) {
@@ -93,7 +93,7 @@ pub fn look(dir: &std::path::Path) -> Result<Sighting, Fault> {
 }
 
 fn bare_id(b: &[u8]) -> String {
-    hexfmt::encode(&k1::entry_id(b)).trim_start_matches("0x").to_string()
+    hexfmt::encode(&book::entry_id(b)).trim_start_matches("0x").to_string()
 }
 
 /// The reading after adoption.
@@ -124,21 +124,21 @@ pub fn adopt(dir: &std::path::Path, into: &Home) -> Result<Adopted, Fault> {
             ledger.survey().map_err(|t| Fault::known(Known::Ledger, format!("{t:?}")))?.items
         }
     };
-    // One ledger, one root: what is adopted holds exactly one genesis entry (none is some of a ledger's entries, two
-    // are two ledgers), so a home that takes it has a root, as after creating its ledger. Refused whole before
-    // anything is written.
-    let mut roots: Vec<String> = items.iter().filter_map(|b| k1::check(b).ok()).filter(|e| e.seq == 0).map(|e| e.id_hex()).collect();
-    roots.sort();
-    roots.dedup();
-    let whole = roots.len() == 1;
-    if !whole {
-        return Err(Fault::known(Known::NotAdoptable, format!("roots {} · {}", roots.len(), roots.join(" ")))
+    // One ledger, one root: what is adopted names exactly one root (none is some of a ledger's entries, two are two
+    // ledgers; the two geneses of a ledger continued under `zikaron/2` name one, `book::root_of`), so a home that
+    // takes it has a root, as after creating its ledger. Refused whole before anything is written.
+    if let Err(n) = book::root_of(&items) {
+        let count = match n {
+            book::NoRoot::Empty => 0,
+            book::NoRoot::Forked(n) => n,
+        };
+        return Err(Fault::known(Known::NotAdoptable, format!("roots {count}"))
             .worded(Some(crate::lang::Key::AdoptOneRoot), Some(crate::lang::Key::AdoptOneRootNext)));
     }
-    let theirs = roots.first().cloned().unwrap_or_default();
+    let theirs = book::root_entry(&items).map(|e| e.id_hex()).unwrap_or_default();
     // One home, one ledger: a home that already has a root takes only entries of that same ledger (the same again,
     // or what it lacks); a ledger with another root is refused whole before anything is written.
-    let ours = into.ledger()?.pile()?.items.iter().filter_map(|b| k1::check(b).ok()).find(|e| e.seq == 0).map(|e| e.id_hex());
+    let ours = book::root_entry(&into.ledger()?.pile()?.items).map(|e| e.id_hex());
     if let Some(ours) = ours {
         if theirs != ours {
             return Err(Fault::known(Known::AlreadyRooted, format!("{ours} · {theirs}"))
@@ -146,7 +146,7 @@ pub fn adopt(dir: &std::path::Path, into: &Home) -> Result<Adopted, Fault> {
         }
     }
     // A ledger handed off to another place is not written here, adopted entries included (`zikaron_seal::pens`).
-    let root = items.iter().filter_map(|b| zikaron::entry::check(b).ok()).find(|e| e.seq == 0).map(|e| e.id);
+    let root = book::root_entry(&items).map(|e| e.id);
     if let Some(root) = root {
         zikaron_seal::pens::may_write(&crate::home::machine_dir()?, &root)?;
     }

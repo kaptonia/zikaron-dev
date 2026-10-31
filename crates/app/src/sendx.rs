@@ -28,6 +28,12 @@ impl Desk {
     }
 }
 
+/// The home's write gates at `root`, read from disk now, the sender's one judgement every road asks
+/// (`zikaron_send::shut::check`): its read-only mark, a ledger whose own entries break its chain, a ledger handed off.
+pub fn write_gates(root: &std::path::Path) -> Result<(), Fault> {
+    zikaron_send::shut::check(&Desk::open(root)?)
+}
+
 impl zikaron_send::End for Desk {
     type Fail = Fault;
 

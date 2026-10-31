@@ -134,8 +134,8 @@ fn a_package_sealed_to_a_key_given_opens_with_that_key_alone() {
     assert_eq!((c2, member(&o2, "records")), (3, member(&o, "records")));
 }
 
-/// No key offered opens it: a stranger's key is refused `E_ADDRESSED` (`ADDRESSED_NOT_RECIPIENT`, exit 1) in the one
-/// table's words, naming no recipient; a segment changed after the first is `ADDRESSED_BROKEN`; no key given at all is
+/// No key offered opens it: a stranger's key is refused `E_ADDRESSED` (`ADDRESSED_NOT_RECIPIENT`, exit 1), said
+/// of the key given, naming no recipient; a segment changed after the first is `ADDRESSED_BROKEN`; no key given at all is
 /// misuse (exit 2, zero bytes); a reading verb meets it by name (`ADDRESSED_ELSEWHERE`). Nothing opened stays.
 #[test]
 fn whoever_is_not_the_recipient_is_refused_by_name_and_nothing_stays() {
@@ -153,7 +153,8 @@ fn whoever_is_not_the_recipient_is_refused_by_name_and_nothing_stays() {
     let stranger = key_file(&w.0, "stranger.key", &STRANGER);
     let (c, o, e) = run(&w.0, &["kit-verify", "--kit", &s, "--key-file", &stranger]);
     assert_eq!((c, reason_token(&o)), (1, (Some("E_ADDRESSED".into()), Some("ADDRESSED_NOT_RECIPIENT".into()))), "{o}");
-    assert_eq!(e, zikaron_seal::addressed::words::NOT_RECIPIENT.1, "the one table's words");
+    // The one key given is not the recipient: said of that key, not of this machine's identities.
+    assert_eq!(e, zikaron_cli::verbs::KEY_NOT_RECIPIENT.1, "the given key's words");
     // The last segment changed.
     let mut bytes = std::fs::read(&out).expect("there");
     let n = bytes.len();

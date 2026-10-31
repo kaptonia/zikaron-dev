@@ -21,7 +21,7 @@ use crate::home::{Home, Slot};
 use zikaron::json::{self, Value};
 
 /// The file name of the `anchored` set in `settings/`.
-pub const ANCHORED_FILE: &str = "last-audit.json";
+pub const ANCHORED_FILE: &str = zikaron_seal::lastaudit::FILE;
 
 /// The suffix of verdict file names (`grants-held/<id>.verdict.json`).
 pub const VERDICT_SUFFIX: &str = zikaron_seal::envelope::VERDICT_SUFFIX;
@@ -97,20 +97,11 @@ fn arr_of<'a>(v: &'a Value, k: &str) -> Option<&'a Vec<Value>> {
     }
 }
 
-/// Save the `anchored` set when a new audit arrives, overwriting the previous one. Written as canonical JSON.
+/// Save the `anchored` set when a new audit arrives, overwriting the previous one (`zikaron_seal::lastaudit`, the
+/// one shape the command line reads too).
 pub fn save_anchored(home: &Home, rows: &[(String, (u64, String))], at: u64, whole: bool) -> Result<(), Fault> {
-    let arr: Vec<Value> = rows
-        .iter()
-        .map(|(id, (chain, tx))| {
-            Value::Obj(vec![
-                ("chain".to_string(), Value::Int(*chain)),
-                ("id".to_string(), Value::Str(id.clone())),
-                ("tx".to_string(), Value::Str(tx.clone())),
-            ])
-        })
-        .collect();
-    let v = Value::Obj(vec![("anchored".to_string(), Value::Arr(arr)), ("at".to_string(), Value::Int(at)), ("whole".to_string(), Value::Bool(whole))]);
-    crate::local::put(&home.dir(Slot::Settings), ANCHORED_FILE, crate::local::Doc::LastAudit, &json::canon_bytes(&v))
+    let bytes = zikaron_seal::lastaudit::bytes(&zikaron_seal::lastaudit::Anchored { rows: rows.to_vec(), at, whole });
+    crate::local::put(&home.dir(Slot::Settings), ANCHORED_FILE, crate::local::Doc::LastAudit, &bytes)
 }
 
 /// Read the `anchored` set. No file gives `None` ("never audited" is not an error); a malformed file is an
@@ -118,24 +109,8 @@ pub fn save_anchored(home: &Home, rows: &[(String, (u64, String))], at: u64, who
 pub fn load_anchored(home: &Home) -> Result<Option<Anchored>, Fault> {
     let p = home.dir(Slot::Settings).join(ANCHORED_FILE);
     let Some(bytes) = crate::local::read(&p, crate::local::Doc::LastAudit)? else { return Ok(None) };
-    let v = json::parse(&bytes).map_err(|t| Fault::known(Known::SettingsShape, format!("{}: {t:?}", p.display())))?;
-    let (Some(rows), Some(at)) = (arr_of(&v, "anchored"), int_of(&v, "at")) else {
-        return Err(Fault::known(Known::SettingsShape, p.display().to_string()));
-    };
-    let mut out = Vec::new();
-    for r in rows {
-        let (Some(id), Some(chain), Some(tx)) = (str_of(r, "id"), int_of(r, "chain"), str_of(r, "tx")) else {
-            return Err(Fault::known(Known::SettingsShape, p.display().to_string()));
-        };
-        out.push((id, (chain, tx)));
-    }
-    // "whole" is required: a file without it is not one this version wrote, refused by name rather than read as
-    // either answer.
-    let whole = match v.member("whole") {
-        Some(Value::Bool(b)) => *b,
-        _ => return Err(Fault::known(Known::SettingsShape, p.display().to_string())),
-    };
-    Ok(Some(Anchored { rows: out, at, whole }))
+    let a = zikaron_seal::lastaudit::parse(&bytes).map_err(|w| Fault::known(Known::SettingsShape, format!("{}: {w}", p.display())))?;
+    Ok(Some(Anchored { rows: a.rows, at: a.at, whole: a.whole }))
 }
 
 /// Whether this file is a verdict cache (by file name). Code that wants the vault's contents (such as

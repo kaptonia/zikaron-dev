@@ -134,7 +134,7 @@ fn the_contract_answer_is_what_the_tables_say() {
     let verbs = listed(&v);
     let names: Vec<&str> = verbs.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, zikaron_cli::verbs::VERBS.to_vec());
-    assert_eq!(names.len(), 26);
+    assert_eq!(names.len(), 24);
     for (name, fl) in &verbs {
         let row: Vec<String> = zikaron_cli::verbs::accepts(name, false).expect("动词没有行").iter().map(|x| x.to_string()).collect();
         assert_eq!(fl, &row, "{name} 的旗单与表不一");
@@ -227,7 +227,7 @@ fn every_verb_takes_exactly_the_flags_the_contract_lists() {
             asked += 1;
         }
     }
-    assert_eq!(asked, 26 * 64);
+    assert_eq!(asked, 24 * 56);
     let _ = std::fs::remove_dir_all(&w);
 }
 
@@ -269,7 +269,7 @@ fn with_home_a_verb_takes_exactly_its_home_row() {
             }
         }
     }
-    assert_eq!(asked, 26 * 61);
+    assert_eq!(asked, 24 * 53);
     let _ = std::fs::remove_dir_all(&w);
 }
 
@@ -293,7 +293,7 @@ fn close_is_fed_only_from_the_per_verb_table() {
     assert_eq!(calls, 1, "close 该只在一处被调");
     let verbs = std::fs::read_to_string(dir.join("verbs.rs")).expect("读不出 verbs.rs");
     assert!(
-        verbs.contains("if let Some(allowed) = accepts(a.verb(), a.homed()) {\n        a.close(&allowed);\n    }"),
+        verbs.contains("if let Some(allowed) = accepts(a.verb(), a.homed()) {\n        a.close(&allowed, required(a.verb(), a.homed()));\n    }"),
         "run 里那一处 close 不再按表"
     );
 }
@@ -349,7 +349,8 @@ fn the_cli_schema_names_every_member_of_the_contract() {
     assert!(d.contains("| `contract` | none |"), "§8 flags by verb lacks the contract row");
 }
 
-/// Section 8's flags-by-verb table is the per-verb table, row by row.
+/// Section 8's flags-by-verb table is the per-verb table, row by row: each verb's flags and what a call must give
+/// (`verbs::required`, the row's last column).
 #[test]
 fn the_cli_schema_flags_by_verb_is_the_table() {
     let d = doc();
@@ -360,19 +361,41 @@ fn the_cli_schema_flags_by_verb_is_the_table() {
         .split("\n## ")
         .next()
         .unwrap_or_default();
-    let rows: Vec<(String, Vec<String>)> = section
+    let ticked = |cell: &str| -> Vec<String> { cell.split('`').skip(1).step_by(2).map(str::to_string).collect() };
+    type Row = (String, Vec<String>, Vec<(String, Vec<String>)>);
+    let rows: Vec<Row> = section
         .lines()
         .filter_map(|l| l.strip_prefix("| `"))
         .map(|l| {
             let (verb, rest) = l.split_once('`').expect("行形");
-            let cell = rest.trim_start_matches(" |").trim().trim_end_matches('|').trim();
-            let fl = if cell == "none" { Vec::new() } else { cell.split('`').skip(1).step_by(2).map(str::to_string).collect() };
-            (verb.to_string(), fl)
+            let cells: Vec<&str> = rest.trim_start_matches(" |").trim().trim_end_matches('|').split('|').map(str::trim).collect();
+            let fl = if cells[0] == "none" { Vec::new() } else { ticked(cells[0]) };
+            let need = match cells.get(1).copied().unwrap_or("none") {
+                "none" => Vec::new(),
+                c if c.starts_with("one of") => vec![("one".to_string(), ticked(c))],
+                c if c.starts_with("any of") => vec![("any".to_string(), ticked(c))],
+                c => ticked(c).into_iter().map(|f| ("flag".to_string(), vec![f])).collect(),
+            };
+            (verb.to_string(), fl, need)
         })
         .collect();
-    let real: Vec<(String, Vec<String>)> = zikaron_cli::verbs::VERBS
+    use zikaron_cli::verbs::Need;
+    let real: Vec<Row> = zikaron_cli::verbs::VERBS
         .iter()
-        .map(|v| (v.to_string(), zikaron_cli::verbs::accepts(v, false).expect("行").iter().map(|x| x.to_string()).collect()))
+        .map(|v| {
+            let need = zikaron_cli::verbs::required(v, false)
+                .iter()
+                .map(|n| {
+                    let kind = match n {
+                        Need::Flag(_) => "flag",
+                        Need::OneOf(_) => "one",
+                        Need::AnyOf(_) => "any",
+                    };
+                    (kind.to_string(), n.flags().iter().map(|x| x.to_string()).collect())
+                })
+                .collect();
+            (v.to_string(), zikaron_cli::verbs::accepts(v, false).expect("行").iter().map(|x| x.to_string()).collect(), need)
+        })
         .collect();
     assert_eq!(rows, real, "§8 的 flags by verb 与 ACCEPTS 对不上");
 }

@@ -1580,6 +1580,71 @@ pub fn probe_audit_card(ctx: &egui::Context, shell: Shell, width: f32, height: f
     (win.shell, drawn)
 }
 
+/// The seat's ledger waiting to move: the frames as the window draws them from the home page, nothing opened by
+/// hand; whether the upgrade sheet came up by itself, and every text drawn once it settled.
+pub fn probe_upgrade_sheet(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, bool, Vec<Drawn>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut out = None;
+    for _ in 0..10 {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+        out = Some(ctx.run_ui(input, |ui| win.draw(ui)));
+    }
+    let drawn = out.as_ref().map(texts_of).unwrap_or_default();
+    let open = win.ux.upgrade_open;
+    (win.shell, open, drawn)
+}
+
+/// The upgrade confirmed once on its sheet (what the sheet's confirmation key does), then frames drawn while the work it
+/// starts runs and lands, and nothing pressed again: until the seat's upgrade is done, it stops on a refusal, or
+/// `seconds` pass. The stages seen in order, and whether the sheet ever showed the one confirmation.
+pub fn probe_upgrade_walk(ctx: &egui::Context, shell: Shell, seconds: f64) -> (Shell, bool, Vec<String>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 760.0));
+    let began = std::time::Instant::now();
+    let mut clock = 0.0;
+    let frame = |win: &mut Win, clock: &mut f64| {
+        *clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(*clock), ..Default::default() };
+        let _ = ctx.run_ui(input, |ui| win.draw(ui));
+    };
+    win.upgrade_sheet_open();
+    // The estimate of what it sends lands before the confirmation can be pressed.
+    while win.shell.upgrade_cost.is_none() && began.elapsed().as_secs_f64() < seconds {
+        frame(&mut win, &mut clock);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let offered = win.shell.upgrade_cost.is_some();
+    // The one press: the sheet's confirmation key.
+    win.ux.upgrade_auto = true;
+    win.shell.failed.remove(&crate::task::Kind::Anchor);
+    let mut seen: Vec<String> = Vec::new();
+    while began.elapsed().as_secs_f64() < seconds {
+        frame(&mut win, &mut clock);
+        let stage = win.shell.upgrade.as_ref().map(|s| s.as_str().to_string()).unwrap_or_default();
+        if seen.last() != Some(&stage) {
+            seen.push(stage.clone());
+        }
+        if stage == "done" || !win.ux.upgrade_auto {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    (win.shell, offered, seen)
+}
+
 /// Settings, network: the proxy section drawn (the saved proxy fills its own line as the page fills it); every
 /// text drawn once the page has settled.
 pub fn probe_proxy_section(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, Vec<String>) {
@@ -1916,6 +1981,8 @@ pub enum DataScene {
     CheckSourceOpen,
     /// Record verification after a kit of this home's records was verified.
     VerifyKit,
+    /// Record verification after a grant package was verified: its grant check green, its original delivered.
+    VerifyGrant,
     /// Others' records after this home's own ledger was read as another's.
     OthersRead,
     /// The same on its entry list.
@@ -1924,8 +1991,6 @@ pub enum DataScene {
     OtherEntry,
     /// The new-record sheet holding a batch of files: the "clear" key under them.
     NewRecordBatch,
-    /// The import sheet listing an earlier anchor of this key: the "select all" key.
-    AdoptListed,
     /// A grant's detail page (this home's grant).
     GrantDetail,
     /// My grants holding one grant.
@@ -1966,11 +2031,9 @@ pub enum SheetScene {
     Send,
     NoEstimate,
     Clash,
-    Adopt,
     Succeed,
     SucceedConfirm,
     Annotate,
-    Attest,
     GrantConfirm,
     DeleteRecord,
     Revoke,
@@ -2002,6 +2065,16 @@ pub enum SheetScene {
     PublishEdit,
     /// Taking the originals out of the kit verified (the record verification's data scene staged under it).
     ExtractOriginals,
+    /// The ledger check folded open in the ledger page's card.
+    AuditCard,
+    /// The upgrade to the new law, at step one with two old entries to go.
+    Upgrade,
+    /// The key change, its next key made and short of fees on the anchoring chain.
+    Rotate,
+    /// Moving the home's anchoring to another chain, the cells filled.
+    MoveChain,
+    /// Clearing this machine's plain exports: two to remove (one published), one kept because it changed.
+    Clean,
 }
 
 /// The passcode gate's states.
@@ -2068,6 +2141,9 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
         (keys, SheetScene::IdSwitch),
         (keys, SheetScene::IdName),
         (keys, SheetScene::IdDelete),
+        (keys, SheetScene::Rotate),
+        (Place::Settings(Section::Network), SheetScene::MoveChain),
+        (data, SheetScene::Clean),
         (Place::Home, SheetScene::WizExit),
         (Place::Home, SheetScene::CreateLedger),
         (Place::Home, SheetScene::WizardAdopt),
@@ -2086,11 +2162,11 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
             (log, SheetScene::NoEstimate),
             (Place::View(View::Grants, 1), SheetScene::Clash),
             (Place::View(View::Grants, 1), SheetScene::GrantConfirm),
-            (log, SheetScene::Adopt),
             (log, SheetScene::Succeed),
             (log, SheetScene::SucceedConfirm),
             (log, SheetScene::Annotate),
-            (log, SheetScene::Attest),
+            (log, SheetScene::AuditCard),
+            (log, SheetScene::Upgrade),
             (Place::View(View::Works, 0), SheetScene::DeleteRecord),
             (Place::View(View::Grants, 0), SheetScene::Revoke),
             (Place::View(View::Works, 2), SheetScene::KitPick),
@@ -2111,13 +2187,14 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
     out.extend([Scene::Data(check, DataScene::CheckNoNode), Scene::Data(check, DataScene::CheckSourceOpen)]);
     out.extend([
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyKit),
+        Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyGrant),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OthersRead),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OthersList),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OtherEntry),
         Scene::Data(Place::Settings(Section::Keys), DataScene::KeysDetails),
     ]);
     if role == Role::Author {
-        out.extend([Scene::Data(Place::Home, DataScene::NewRecordBatch), Scene::Data(log, DataScene::AdoptListed)]);
+        out.extend([Scene::Data(Place::Home, DataScene::NewRecordBatch)]);
         out.push(Scene::Data(Place::View(View::Grants, 0), DataScene::GrantDetail));
         out.extend([
             Scene::Data(Place::View(View::Works, 0), DataScene::WorkDetail),
@@ -2187,7 +2264,7 @@ pub fn probe_geometry(ctx: &egui::Context, shell: Shell, scene: Scene, width: f3
     win.faults_told = usize::MAX;
     // What a scene changes in the shell, put back after the reading.
     let kept = (win.shell.vault.clone(), win.shell.anchor.clone(), win.shell.rooted, win.shell.machine.backup.clone(), win.shell.primary.clone(), win.shell.backup_peek.clone(), win.shell.gas, win.shell.vault_recoverable);
-    let kept_data = (win.shell.checked.clone(), win.shell.key_anchors.clone(), win.shell.held.clone(), win.shell.verified.clone(), win.shell.book.clone(), win.shell.diligence.clone());
+    let kept_data = (win.shell.checked.clone(), win.shell.held.clone(), win.shell.verified.clone(), win.shell.book.clone(), win.shell.diligence.clone());
     stage(&mut win, scene);
     stage_memory(ctx, scene);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
@@ -2274,7 +2351,7 @@ pub fn probe_geometry(ctx: &egui::Context, shell: Shell, scene: Scene, width: f3
     zikaron_ui::menu::set(ctx, egui::Id::new("zikaron-id-menu"), false);
     let mut shell = win.shell;
     (shell.vault, shell.anchor, shell.rooted, shell.machine.backup, shell.primary, shell.backup_peek, shell.gas, shell.vault_recoverable) = kept;
-    (shell.checked, shell.key_anchors, shell.held, shell.verified, shell.book, shell.diligence) = kept_data;
+    (shell.checked, shell.held, shell.verified, shell.book, shell.diligence) = kept_data;
     let cards = boxes.iter().map(|(l, r)| (format!("{:?}", l.order), *r)).collect();
     let rows = parts.iter().map(|(l, r)| (format!("{:?}", l.order), *r)).collect();
     (shell, Geometry { widgets, texts, strays, cards, rows, lits, cut })
@@ -2287,12 +2364,12 @@ fn stage_data(win: &mut Win, d: DataScene) {
     match d {
         DataScene::CheckNoNode | DataScene::CheckSourceOpen => {
             let rows = win.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
-            let grant = rows.iter().find(|r| r.kind == zikaron::tokens::EntryType::Grant).map(|r| r.id.clone()).unwrap_or_default();
+            let grant = rows.iter().find(|r| r.kind == zikaron_glue::book::Kind::Grant).map(|r| r.id.clone()).unwrap_or_default();
             let (bytes, ledger) = match win.shell.home.as_ref() {
                 Some(h) => (crate::ledgerx::detail(h, &grant).map(|x| x.bytes).unwrap_or_default(), h.dir(crate::home::Slot::Ledger).display().to_string()),
                 None => (Vec::new(), String::new()),
             };
-            win.typed.ck_typed = zikaron_kit::badge::encode(&[bytes]).unwrap_or_default();
+            win.typed.ck_typed = zikaron_kit::v2::doc::badge_encode(&[bytes]).unwrap_or_default();
             win.typed.ck_ledgers = ledger;
             win.typed.ck_endpoints = String::new();
             win.typed.ck_registry = String::new();
@@ -2310,7 +2387,7 @@ fn stage_data(win: &mut Win, d: DataScene) {
             // A whole kit of this home's records, every one anchored and matching (the geometry home reads no
             // chain, so the reading is laid from its own ledger).
             let rows = win.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
-            let works: Vec<&crate::ledgerx::Row> = rows.iter().filter(|r| r.kind == zikaron::tokens::EntryType::History).collect();
+            let works: Vec<&crate::ledgerx::Row> = rows.iter().filter(|r| r.kind == zikaron_glue::book::Kind::History).collect();
             let at = win.shell.home.as_ref().map(|h| h.dir(crate::home::Slot::Kits).join("kit-geometry")).unwrap_or_default();
             win.typed.vf_path = at.display().to_string();
             let n = works.len();
@@ -2320,7 +2397,7 @@ fn stage_data(win: &mut Win, d: DataScene) {
                 .map(|r| {
                     let name = r.facts.note.clone().filter(|x| !x.trim().is_empty()).unwrap_or_else(|| r.id.clone());
                     let content = r.work.clone().unwrap_or_default();
-                    zikaron_glue::extract::Original { content: content.clone(), kept: zikaron_glue::extract::Kept::File, name: name.clone(), package_name: name.clone(), members: vec![zikaron_glue::extract::Member { path: name, rel: Vec::new(), sha: content }], names_hold: true }
+                    zikaron_glue::extract::Original { content: content.clone(), kept: zikaron_glue::extract::Kept::File, name: name.clone(), package_name: name.clone(), members: vec![zikaron_glue::extract::Member { path: name, rel: Vec::new(), sha: content }], names_hold: true, strict: true }
                 })
                 .collect();
             let records = works
@@ -2334,24 +2411,31 @@ fn stage_data(win: &mut Win, d: DataScene) {
                     first: None,
                 })
                 .collect();
-            let depth = zikaron::json::parse(format!(r#"{{"valid":true,"label":"COMPLETE","found":true,"earliest":{GEO_TIME},"deepest":4,"continuity":{{"anchored":{n},"span":{n}}}}}"#).as_bytes()).ok();
             win.shell.verified = Some(crate::verifyx::Verified {
                 path: win.typed.vf_path.clone(),
                 source: crate::verifyx::Source::Kit(at),
                 kit: Some(crate::verifyx::KitFacts { ok: true, entries: rows.len(), files: n, proofs: n, kit_id: works.first().map(|r| r.id.clone()).unwrap_or_default(), verdict: String::new(), subject: String::new(), invalid: Vec::new() }),
                 entries: rows.len(),
                 rejected: Vec::new(),
-                review: Ok(crate::verifyx::AnchorReview { label: zikaron::tokens::Label::Complete.as_str().to_string(), anchors: n, asked: n, unanchored: Vec::new(), anchored: n, unread: Vec::new() }),
+                review: Ok(crate::verifyx::AnchorReview { label: zikaron::v2::tokens::Label::Complete.as_str().to_string(), anchors: n, asked: n, unanchored: Vec::new(), anchored: n, unread: Vec::new() }),
                 work: String::new(),
-                depth,
+                work_found: None,
                 mismatches: Vec::new(),
                 records,
                 takes: Some(Ok(zikaron_glue::extract::Plan { take, left: Vec::new() })),
                 not_added: None,
                 missed: Vec::new(),
                 read: vec![31337],
+                basis: vec![crate::verifyx::BasisRead { chain: 31337, registries: vec![format!("0x{}", "5f".repeat(20))], from_block: 0, to_block: 64 }],
+                grant: None,
                 filed: None,
             });
+        }
+        DataScene::VerifyGrant => {
+            stage_data(win, DataScene::VerifyKit);
+            if let Some(v) = win.shell.verified.as_mut() {
+                v.grant = Some(crate::verifyx::GrantRead { package: Ok(()), verdict: Some(zikaron_kit::tokens::CheckVerdict::Green.as_str().to_string()), failed: Vec::new(), delivers: true, behind: false });
+            }
         }
         DataScene::OthersRead => stage_others(win),
         DataScene::OthersList => {
@@ -2360,18 +2444,12 @@ fn stage_data(win: &mut Win, d: DataScene) {
         }
         DataScene::OtherEntry => {
             stage_others(win);
-            let seq = win.shell.rows.as_ref().and_then(|(r, _)| r.iter().find(|x| x.kind == zikaron::tokens::EntryType::History).map(|x| x.seq)).unwrap_or(0);
+            let seq = win.shell.rows.as_ref().and_then(|(r, _)| r.iter().find(|x| x.kind == zikaron_glue::book::Kind::History).map(|x| x.seq)).unwrap_or(0);
             win.push(Route::Other(seq), 0.0);
         }
         DataScene::NewRecordBatch => {
             win.u3_new_anchor_open();
             win.typed.batch_files = vec!["/geometry/one.txt".into(), "/geometry/two.txt".into()];
-        }
-        DataScene::AdoptListed => {
-            win.u3_form_open(U3Form::Adopt);
-            win.ux.u3.adopt_asked = Some(String::new());
-            let row = crate::adoptx::AnchorRow { chain_id: 1, tx: format!("0x{}", "ab".repeat(32)), payload_kind: "single".into(), content: format!("0x{}", "cd".repeat(32)) };
-            win.shell.key_anchors = Some((String::new(), vec![crate::adoptx::KeyAnchor { row, block: 100, time: 1_760_000_000, in_ledger: false, proof: None }]));
         }
         DataScene::GrantDetail => {
             let grant = win.shell.grants.as_ref().and_then(|g| g.first().map(|r| r.id.clone())).unwrap_or_default();
@@ -2399,7 +2477,7 @@ fn stage_data(win: &mut Win, d: DataScene) {
             }
         }
         DataScene::WorkDetail | DataScene::EntryDetail => {
-            use zikaron::tokens::EntryType as E;
+            use zikaron_glue::book::Kind as E;
             let rows = win.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
             if d == DataScene::WorkDetail {
                 if let Some(r) = rows.iter().find(|r| r.kind == E::History) {
@@ -2453,7 +2531,7 @@ fn stage_others(win: &mut Win) {
     let timeline = win.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
     let grants = win.shell.grants.clone().unwrap_or_default();
     let anchors = timeline.iter().filter(|r| r.lamp == crate::ledgerx::Lamp::Anchored).count();
-    let label = zikaron::tokens::Label::Complete.as_str().to_string();
+    let label = zikaron::v2::tokens::Label::Complete.as_str().to_string();
     let from = Some((crate::supplyx::Level::Local, win.shell.home.as_ref().map(|h| h.dir(crate::home::Slot::Ledger).display().to_string()).unwrap_or_default()));
     let entries = timeline.len();
     if win.shell.settings.role == crate::roles::Role::Grantee {
@@ -2467,7 +2545,6 @@ fn stage_others(win: &mut Win) {
             timeline,
             grants,
             work: String::new(),
-            depth: None,
             window: None,
             clash: Vec::new(),
             successions: Vec::new(),
@@ -2546,13 +2623,60 @@ fn stage(win: &mut Win, scene: Scene) {
         }
         Scene::Sheet(_, s) => {
             let rows = win.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
-            let history = rows.iter().find(|r| r.kind == zikaron::tokens::EntryType::History).map(|r| r.id.clone()).unwrap_or_default();
+            let history = rows.iter().find(|r| r.kind == zikaron_glue::book::Kind::History).map(|r| r.id.clone()).unwrap_or_default();
             let grant = win.shell.grants.as_ref().and_then(|g| g.first().map(|r| r.id.clone())).unwrap_or_default();
             match s {
                 SheetScene::BackupExport => win.bk_open(Bk::Export),
                 SheetScene::RestoreFirstRun => win.bk_open(Bk::Restore(RestoreFrom::FirstRun)),
                 SheetScene::RestoreSettings => win.bk_open(Bk::Restore(RestoreFrom::Settings)),
                 SheetScene::Mirror => win.bk_open(Bk::Mirror),
+                SheetScene::Clean => {
+                    use zikaron_seal::exports::{Item, Kind, Plan, Why};
+                    let at = |n: &str| crate::home::machine_dir().map(|m| m.join(n).display().to_string()).unwrap_or_default();
+                    let remove = vec![
+                        Item { kind: Kind::Kit, path: at("kit-2026-10-28.zkit"), link: Some("https://example.org/kit-2026-10-28.zkit".into()) },
+                        Item { kind: Kind::GrantPackage, path: at("grant-0a1b2c3d4e.zkgrant"), link: None },
+                    ];
+                    let keep = vec![(Item { kind: Kind::Mirror, path: at("ledger-mirror"), link: None }, Why::Changed)];
+                    win.shell.cleaned = Some((Plan { remove, keep }, false));
+                    win.ux.clean_sheet = true;
+                }
+                SheetScene::AuditCard => win.ux.u3.audit_open = true,
+                SheetScene::Upgrade => {
+                    if win.shell.upgrade.is_none() {
+                        win.shell.upgrade = Some(crate::upgradex::Stage::Anchor { owed: 2 });
+                    }
+                    win.upgrade_sheet_open();
+                    // What it sends, as its estimate lands: three transactions.
+                    win.shell.upgrade_cost = Some((3, 1_260_000_000_000_000));
+                }
+                SheetScene::Rotate => {
+                    // A next key made, the book told, the next key holding nothing yet on the anchoring chain.
+                    let next = [0x5a; 20];
+                    if let Some(reg) = win.shell.identities.as_mut() {
+                        if let Some((id, seat)) = reg.current.clone() {
+                            if let Some(row) = reg.rows.iter_mut().find(|r| r.id == id) {
+                                let now = row.office(seat);
+                                let o = now.map(|o| crate::identity::Office { next: Some(next), ..o });
+                                match seat {
+                                    crate::roles::Role::Author => row.author_office = o,
+                                    crate::roles::Role::Grantee => row.grantee_office = o,
+                                }
+                            }
+                        }
+                    }
+                    let chain = win.shell.settings.chain_id.unwrap_or(1);
+                    let root = win.shell.anchor.map(|a| a.0).unwrap_or([0; 20]);
+                    win.shell.rotation = Some(vec![crate::rotatex::Chain { chain, book: crate::rotatex::Book::Read { pending: next, current: root }, need: Some(2_400_000_000_000_000), have: Some(0) }]);
+                    // Every entry on chain: nothing owed.
+                    win.shell.queue.items.clear();
+                    win.shell.audit = None;
+                    win.ux.rotate_open = true;
+                }
+                SheetScene::MoveChain => {
+                    win.ux.move_open = true;
+                    win.ux.move_cells = ["31338".into(), format!("0x{}", "36".repeat(20)), "0".into(), "https://node.example".into()];
+                }
                 SheetScene::Cli => win.cli_open(),
                 SheetScene::NewRecord => win.u3_new_anchor_open(),
                 SheetScene::NewRecordConfirm => {
@@ -2582,17 +2706,12 @@ fn stage(win: &mut Win, scene: Scene) {
                     win.sheets_clear();
                     win.clash_modal = true;
                 }
-                SheetScene::Adopt => {
-                    win.u3_form_open(U3Form::Adopt);
-                    win.ux.u3.adopt_asked = Some(String::new());
-                }
                 SheetScene::Succeed => win.u3_form_open(U3Form::Succeed),
                 SheetScene::SucceedConfirm => {
                     win.u3_form_open(U3Form::Succeed);
                     win.ux.u3.succeed_confirm = true;
                 }
                 SheetScene::Annotate => win.annotate_open(String::new()),
-                SheetScene::Attest => win.u3_form_open(U3Form::Attest),
                 SheetScene::GrantConfirm => {
                     win.sheets_clear();
                     win.typed.g_grantee = format!("0x{}", "33".repeat(20));
@@ -2753,7 +2872,7 @@ pub fn probe_picture(ctx: &egui::Context, shell: Shell, scene: Scene, width: f32
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     let kept = (win.shell.vault.clone(), win.shell.anchor.clone(), win.shell.rooted, win.shell.machine.backup.clone(), win.shell.primary.clone(), win.shell.backup_peek.clone(), win.shell.gas, win.shell.vault_recoverable);
-    let kept_data = (win.shell.checked.clone(), win.shell.key_anchors.clone(), win.shell.held.clone(), win.shell.verified.clone(), win.shell.book.clone(), win.shell.diligence.clone());
+    let kept_data = (win.shell.checked.clone(), win.shell.held.clone(), win.shell.verified.clone(), win.shell.book.clone(), win.shell.diligence.clone());
     stage(&mut win, scene);
     stage_memory(ctx, scene);
     ctx.set_pixels_per_point(ppp);
@@ -2784,7 +2903,7 @@ pub fn probe_picture(ctx: &egui::Context, shell: Shell, scene: Scene, width: f32
     zikaron_ui::menu::set(ctx, egui::Id::new("zikaron-id-menu"), false);
     let mut shell = win.shell;
     (shell.vault, shell.anchor, shell.rooted, shell.machine.backup, shell.primary, shell.backup_peek, shell.gas, shell.vault_recoverable) = kept;
-    (shell.checked, shell.key_anchors, shell.held, shell.verified, shell.book, shell.diligence) = kept_data;
+    (shell.checked, shell.held, shell.verified, shell.book, shell.diligence) = kept_data;
     (shell, Picture { prims, textures, ppp: out.pixels_per_point })
 }
 
@@ -2949,4 +3068,94 @@ pub fn probe_annotate_target(ctx: &egui::Context, shell: Shell, entry: &str, seq
     reading.wrote_second = press_on(&mut win, &mut run, t(Key::U3AnnotateGo));
     let _ = settle(&mut win, &mut run);
     (win.shell, reading)
+}
+
+/// What the first-run wizard's backup step says a backup carries, after its ledger step: the wizard open on the
+/// ledger step, the home's reading landed (taken before any ledger, as opening the home takes it); then the ledger
+/// created as the step's sheet creates it, and the wizard turned to its backup step and drawn, frame by frame in
+/// real time, until no reading is in flight. Returns what the backup step drew and what it carried
+/// (`Shell::backup_carries`), with what the reading carried before the ledger was created.
+pub fn probe_wizard_backup_after_genesis(ctx: &egui::Context, shell: Shell, place: Place, width: f32, height: f32) -> (Shell, Vec<String>, Option<(usize, usize, usize)>, Option<(usize, usize)>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(place, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut t = 0.0;
+    let mut run = |win: &mut Win| {
+        t += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+        (t, ctx.run_ui(input, |ui| win.draw(ui)))
+    };
+    let settle = |win: &mut Win, run: &mut dyn FnMut(&mut Win) -> (f64, egui::FullOutput)| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut out = run(win);
+        for _ in 0..3 {
+            out = run(win);
+        }
+        while win.shell.tasks.in_flight(crate::task::Kind::Archive) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            out = run(win);
+        }
+        for _ in 0..3 {
+            out = run(win);
+        }
+        out
+    };
+    win.wizard_open(crate::nav::Step::Genesis);
+    if win.shell.archive.is_none() {
+        let _ = crate::action::apply(&mut win.shell, Action::Measure);
+    }
+    let _ = settle(&mut win, &mut run);
+    let before = win.shell.archive.as_ref().and_then(|a| a.backed);
+    let now = run(&mut win).0;
+    win.act(Action::Genesis { statement: win.ux.wiz_statement.clone() }, now);
+    let _ = settle(&mut win, &mut run);
+    win.ux.wizard = Some(crate::nav::Step::Backup);
+    let (_, out) = settle(&mut win, &mut run);
+    let texts = texts_of(&out).into_iter().map(|d| d.text).collect();
+    let carried = win.shell.backup_carries();
+    (win.shell, texts, carried, before)
+}
+
+/// The "Clear plain exports" sheet opened as its row opens it, read the frame after its list landed: the delete
+/// key's phase (`idle`, `busy`, `done`, `fail`), what the list judged, and the sheet's drawn words.
+pub fn probe_clean_sheet_open(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, &'static str, usize, Vec<String>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut t = 0.0;
+    let mut run = |win: &mut Win| {
+        t += 0.05;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+        (t, ctx.run_ui(input, |ui| win.draw(ui)))
+    };
+    let (now, _) = run(&mut win);
+    // As the row's press opens it (`set_data`).
+    win.shell.cleaned = None;
+    win.ux.landed.remove(&crate::task::Kind::Clean);
+    win.ux.clean_sheet = true;
+    win.act(Action::CleanExports { yes: String::new() }, now);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let _ = run(&mut win);
+    while win.shell.cleaned.is_none() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let _ = run(&mut win);
+    }
+    let (_, out) = run(&mut win);
+    let phase = match win.phase_of(crate::task::Kind::Clean) {
+        Phase::Idle => "idle",
+        Phase::Busy { .. } => "busy",
+        Phase::Done { .. } => "done",
+        Phase::Fail { .. } => "fail",
+    };
+    let listed = win.shell.cleaned.as_ref().map(|(p, _)| p.remove.len()).unwrap_or(0);
+    let texts = texts_of(&out).into_iter().map(|d| d.text).collect();
+    (win.shell, phase, listed, texts)
 }

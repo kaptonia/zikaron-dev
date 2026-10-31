@@ -307,7 +307,10 @@ impl Win {
             Some(ref c) if c != crate::identity::NO_CREATED => c.get(0..10).unwrap_or(c).to_string(),
             _ => t(Key::IdCreatedNone).to_string(),
         };
-        let addr = self.shell.anchor.filter(|_| !unseated).map(|a| a.hex());
+        // The address this identity is known by is its seat's root, whichever key is in office; the key in office
+        // signs and anchors (shown in the details below).
+        let root = current.as_ref().and_then(|(r, _)| r.address(seat)).or(self.shell.anchor);
+        let addr = self.shell.anchor.filter(|_| !unseated).and(root).map(|a| a.hex());
         let gas = match self.chain_read() {
             Err(f) => (Mark::Bad, fill1(Key::SetReadFailedNow, f.human())),
             Ok(Some(Done::Chain { gas_wei: Some(w), .. })) => (if *w > 0 { Mark::Ok } else { Mark::Bad }, fill1(Key::SetGasSay, &eth_held(*w))),
@@ -374,7 +377,7 @@ impl Win {
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
                 copy = f.summary(ui, Glyph::Key, card::Tint::Blue, &name, None, &sub, |ui| addr.is_some() && key::key(ui, t(Key::IdDoCopy), Role::Secondary, true).clicked());
-                f.facts(ui, &[(t(Key::IdAddress), addr_fact), (t(Key::IdGas), gas_fact), (t(Key::IdBackupState), backed_fact)]);
+                f.facts(ui, &[(t(Key::IdRoot), addr_fact), (t(Key::IdGas), gas_fact), (t(Key::IdBackupState), backed_fact)]);
             });
         });
         // The passcode group: change passcode, the auto-lock switch, the idle time (only while on). Changes take
@@ -416,7 +419,11 @@ impl Win {
                 });
             });
         });
-        let (mut set_primary, mut switch, mut new, mut import, mut rename) = (false, false, false, false, false);
+        let (mut set_primary, mut switch, mut new, mut import, mut rename, mut rotate) = (false, false, false, false, false, false);
+        // The register read in its earlier shape and not written back yet: named here until a later read writes it.
+        if let Some(f) = crate::register::write_back_trouble() {
+            states::err_box(ui, "register-write-back", f.human(), &f.next(), t(Key::U3RawError), &f.raw());
+        }
         stagger(ui, 3, |ui| {
             card::section(ui, t(Key::IdGroup), "", |ui| {
                 card::form(ui, |ui, f| {
@@ -432,6 +439,7 @@ impl Win {
                     new = f.go(ui, t(Key::IdNewTitle), "", true, "").clicked();
                     import = f.go(ui, t(Key::IdImportTitle), "", true, "").clicked();
                     rename = f.go(ui, t(Key::IdDoRenameGo), "", current.is_some(), "").clicked();
+                    rotate = f.go(ui, t(Key::RotTitle), "", current.is_some() && !unseated, "").clicked();
                 });
             });
         });
@@ -441,7 +449,13 @@ impl Win {
         let seat_addr = |which: crate::roles::Role| current.as_ref().and_then(|(r, _)| r.address(which)).map(|a| Val::mono(a.hex())).unwrap_or_else(|| Val::text(t(Key::IdSeatEmpty)));
         let mut raw: Vec<(&str, Val)> = Vec::new();
         if let Some(a) = self.shell.anchor.filter(|_| !unseated) {
+            if let Some(r) = &addr {
+                raw.push((t(Key::IdRoot), Val::mono(r.clone())));
+            }
             raw.push((t(Key::IdAddress), Val::mono(a.hex())));
+            if let Some(o) = current.as_ref().and_then(|(r, _)| r.office(seat)) {
+                raw.push((t(Key::IdGeneration), Val::figure(o.generation.to_string())));
+            }
             // The public key under the key address, with its copy key: what someone sealing a record package to this
             // key fills in.
             if let Some(p) = self.shell.anchor_public {
@@ -478,9 +492,13 @@ impl Win {
                 card::form(ui, |ui, f| delete = f.danger(ui, t(Key::IdDoDeleteGo)).clicked());
             }
         });
+        if rotate {
+            self.ux.rotate_put_away = false;
+            self.rotate_sheet_open(now);
+        }
         if copy {
-            if let Some(a) = self.shell.anchor {
-                ui.ctx().copy_text(a.hex());
+            if let Some(a) = &addr {
+                ui.ctx().copy_text(a.clone());
                 self.toasts.say(t(Key::SaidCopiedAddress), Tone::Note, now);
             }
         }
@@ -576,7 +594,7 @@ impl Win {
         let nodes = s.endpoints.join(" ");
         let registry = s.registry.map(|a| a.hex());
         let phase = self.phase_of(crate::task::Kind::Chain);
-        let (mut read_chain, mut edit, mut copied, mut flip) = (false, false, None, false);
+        let (mut read_chain, mut edit, mut copied, mut flip, mut move_chain) = (false, false, None, false, false);
         // The overview: the network and its chain, how the last reading went, "read the chain".
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
@@ -600,6 +618,12 @@ impl Win {
                         None => f.info(ui, t(Key::SetRegistry), card::Show::Empty(t(Key::SetNone))),
                     };
                     flip = f.switch(ui, t(Key::SetAutoAnchor), "", s.auto_anchor, true);
+                    // The chains anchored on before: read with the rest of the basis.
+                    if !s.earlier.is_empty() {
+                        let said = s.earlier.iter().map(|e| format!("{} · {}", fill1(Key::ChainNumbered, &e.chain_id.to_string()), zikaron::hexfmt::encode(&e.registry))).collect::<Vec<_>>().join("\n");
+                        let _ = f.info(ui, t(Key::ChainEarlier), card::Show::Text(&said));
+                    }
+                    move_chain = f.go(ui, t(Key::ChainMoveTitle), "", !bare, "").clicked();
                 });
             });
         });
@@ -612,6 +636,10 @@ impl Win {
         }
         if edit {
             self.net_edit_open();
+        }
+        if move_chain {
+            self.sheets_clear();
+            self.ux.move_open = true;
         }
         stagger(ui, 2, |ui| self.set_read_nets(ui));
         stagger(ui, 3, |ui| self.set_publish(ui));
@@ -1289,22 +1317,17 @@ impl Win {
         self.set_old_data(ui, now);
         // What is here, how it is kept, how much room it takes (every number from the last background
         // measurement; the frame reads no disk). Measured again once the ledger moved, whoever wrote.
-        if self.shell.take_measure_due() {
-            self.auto(Action::Measure, now);
-        }
-        let ids = self.shell.identities.as_ref().map(|r| r.rows.len()).unwrap_or(0);
-        let archive = self.shell.archive.clone();
-        let content = match archive.as_ref() {
-            Some(a) => crate::lang::filln(Key::BackupContent, &[&ids.to_string(), &a.items.to_string(), &a.records.to_string()]),
-            None => t(Key::SetNotRead).to_string(),
-        };
+        self.measure_if_due(now);
+        let archive = self.shell.archive_now().cloned();
+        let content = self.data_content();
         let strays = archive.as_ref().filter(|a| a.skipped > 0).map(|a| fill2(Key::SetStraysSay, &a.items.to_string(), &a.skipped.to_string()));
         let usage = archive.as_ref().map(|a| fill2(Key::SetUsageHuman, &size_say(a.bytes), &size_say(self.shell.settings.cap_bytes))).unwrap_or_else(|| t(Key::SetNotRead).to_string());
         let over = archive.as_ref().is_some_and(|a| a.bytes > self.shell.settings.cap_bytes);
         // On an empty seat, keys that need a home or a key are disabled, as on the identity page
         // (`Shell::seat_unseated`).
         let seat_ok = !self.shell.seat_unseated();
-        let held = self.shell.pen != Pen::Granted;
+        // Writing waits while the home holds its read-only mark (the write gate on disk, `zikaron_send::shut`).
+        let held = self.shell.unfetched.is_some();
         let pen = if held { t(Key::SetPenHeld) } else { t(Key::SetPenOpen) };
         let head = format!("{} \u{b7} {pen}", t(Key::DataProtectOn));
         let entries = archive.as_ref().map(|a| a.items.to_string()).unwrap_or_else(|| t(Key::SetNotRead).to_string());
@@ -1361,7 +1384,7 @@ impl Win {
         // with "measure"; for the recorder, the switch that hides what a deletion leaves on this machine only.
         let root = self.shell.home.as_ref().map(|h| h.root().display().to_string());
         let measure_phase = self.phase_of(crate::task::Kind::Archive);
-        let (mut open, mut measure, mut flip) = (None, false, false);
+        let (mut open, mut measure, mut flip, mut clean) = (None, false, false, false);
         let hide = self.shell.settings.hide_local_deletions;
         stagger(ui, 2, |ui| {
             card::form(ui, |ui, f| {
@@ -1374,12 +1397,21 @@ impl Win {
                 if author {
                     flip = f.switch(ui, t(Key::SetHideLocalDeletions), "", hide, seat_ok);
                 }
+                // Clearing this machine's plain exports: its sheet lists what would go before anything does.
+                clean = f.go(ui, t(Key::CleanTitle), "", self.shell.unlocked(), "").clicked();
             });
             self.stage_line(ui, crate::task::Kind::Archive);
             if over {
                 states::okline(ui, Mark::Bad, &usage);
             }
         });
+        if clean {
+            self.shell.cleaned = None;
+            // A sheet opened afresh: its delete key follows only a deletion pressed on it.
+            self.ux.landed.remove(&crate::task::Kind::Clean);
+            self.ux.clean_sheet = true;
+            self.act(Action::CleanExports { yes: String::new() }, now);
+        }
         // Advanced: the usage limit in its row; move, adopt, import grants, check every anchor again: one key
         // each, a sheet for those that take a folder.
         let grantee = !author;
@@ -1518,7 +1550,7 @@ impl Win {
             self,
             |ui, me| {
                 sheet::title(ui, t(title), "");
-                let entries = me.shell.archive.as_ref().map(|a| a.items.to_string());
+                let entries = me.shell.archive_now().map(|a| a.items.to_string());
                 card::form(ui, |ui, f| {
                     if let (DirSheet::Migrate, Some(n)) = (d, entries.as_deref()) {
                         let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(n));
@@ -2108,4 +2140,79 @@ fn passing_line(ui: &mut egui::Ui, id: egui::Id, words: &str, bad: bool) {
     let line = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top() + tk::S2), egui::vec2(rect.width(), Type::Small.line()));
     let ink = if bad { c(C::BadInk) } else { c(C::Ink2) };
     paint::at(&ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())), ui, line.left_center(), egui::Align2::LEFT_CENTER, &said, Type::Small, ink.gamma_multiply(open), line.width());
+}
+
+impl Win {
+    /// "Clear plain exports": what this machine's lists name, judged in the background (`Action::CleanExports`):
+    /// those that would go, each by its name (a record package given a publish address says its copy there stays),
+    /// and those that stay, each with why. "Delete" removes what is still as written, judged again there; the sheet
+    /// then says what went and what stays, and that earlier exports are not listed.
+    pub(super) fn clean_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        if !self.ux.clean_sheet {
+            return;
+        }
+        let busy = self.shell.tasks.in_flight(crate::task::Kind::CleanList) || self.shell.tasks.in_flight(crate::task::Kind::Clean);
+        let got = self.shell.cleaned.clone();
+        let done = got.as_ref().is_some_and(|(_, d)| *d);
+        let plan = got.map(|(p, _)| p).unwrap_or_default();
+        let ready = !busy && !done && !plan.remove.is_empty();
+        let kind_word = |k: zikaron_seal::exports::Kind| match k {
+            zikaron_seal::exports::Kind::Kit => t(Key::PageKit),
+            zikaron_seal::exports::Kind::GrantPackage => t(Key::KindGrantPackage),
+            zikaron_seal::exports::Kind::Mirror => t(Key::PageMirror),
+        };
+        let (mut go, mut close) = (false, false);
+        let phase = self.phase_of(crate::task::Kind::Clean);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("clean-exports", tk::SHEET_W),
+            self,
+            |ui, _me| {
+                sheet::title(ui, t(Key::CleanTitle), "");
+                if busy && plan.remove.is_empty() && plan.keep.is_empty() {
+                    states::skeleton_lines(ui, &[0.5, 0.7]);
+                    return;
+                }
+                card::form(ui, |ui, f| {
+                    if plan.remove.is_empty() && plan.keep.is_empty() {
+                        let _ = f.info(ui, t(Key::CleanNone), card::Show::Empty(""));
+                        return;
+                    }
+                    if done {
+                        f.note(ui, &crate::lang::filln(Key::SaidCleaned, &[&plan.remove.len().to_string(), &plan.keep.len().to_string()]));
+                    } else {
+                        let _ = f.info(ui, t(Key::CleanWill), card::Show::Text(&fill1(Key::CleanCount, &plan.remove.len().to_string())));
+                    }
+                    for i in &plan.remove {
+                        let sub = if i.link.is_some() { format!("{} \u{b7} {}", kind_word(i.kind), t(Key::CleanPublished)) } else { kind_word(i.kind).to_string() };
+                        let _ = f.line(ui, None, &width::file_name(&i.path), &sub, false, false, c(C::Ink), |_| ());
+                    }
+                    for (i, why) in &plan.keep {
+                        let why = match why {
+                            zikaron_seal::exports::Why::Changed => t(Key::CleanChanged),
+                            zikaron_seal::exports::Why::Missing => t(Key::CleanMissing),
+                            zikaron_seal::exports::Why::Unremoved(_) => t(Key::CleanUnremoved),
+                        };
+                        let _ = f.info(ui, &width::file_name(&i.path), card::Show::Mark(Mark::Warn, why));
+                    }
+                    if done {
+                        f.note(ui, t(Key::CleanEarlier));
+                    }
+                });
+            },
+            |ui, _me| {
+                if !done {
+                    go = key::show(ui, key::Key::new(t(Key::V2DeleteGo), Role::Danger).enabled(ready).phase(phase)).clicked();
+                }
+                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+            },
+        );
+        if close || out.esc {
+            self.ux.clean_sheet = false;
+            return;
+        }
+        if go {
+            self.act(Action::CleanExports { yes: crate::exports::YES.to_string() }, now);
+        }
+    }
 }

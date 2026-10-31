@@ -59,7 +59,12 @@ pub fn boot_home(shell: &mut Shell) -> String {
 /// Set the machine directory aside, only over a key store that cannot be read; a new one is settled in its place,
 /// the shell lets go of what it read, and the first-run wizard opens.
 pub(super) fn set_machine_aside(shell: &mut Shell) -> Applied {
-    if !matches!(shell.vault, crate::shell::Vault::Damaged(_)) {
+    // The key store as it reads at this press, never as the shell last held it: one that reads now (restored by hand,
+    // finished syncing) is refused, and the shell, and with it the lock card, takes the reading.
+    let now = crate::shell::Vault::of(crate::keybox::state());
+    let damaged = matches!(now, crate::shell::Vault::Damaged(_));
+    shell.vault = now;
+    if !damaged {
         let at = crate::home::machine_dir().map(|p| p.display().to_string()).unwrap_or_default();
         return shell.trouble(crate::fault::Fault::known(crate::fault::Known::KeyboxNotEmpty, at));
     }
@@ -310,9 +315,7 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
         }
     }
     // Measure once after opening so the UI shows real numbers; the disk walk runs in the background.
-    if let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) {
-        shell.tasks.spawn(Kind::Archive, move || measure(&root));
-    }
+    let _ = remeasure(shell);
     // List the vault once too, so imported items never look missing.
     shell.held = None;
     shell.tasks.forget(Kind::Held);

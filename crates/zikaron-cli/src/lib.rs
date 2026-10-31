@@ -36,9 +36,9 @@ pub mod args;
 pub mod chain;
 pub mod codes;
 pub mod desk;
-pub mod docs;
 pub mod entropy;
 pub mod entry;
+pub mod grantpack;
 pub mod handoff;
 pub mod kitout;
 pub mod ledger;
@@ -49,4 +49,13 @@ pub mod sealed;
 pub mod sealedsend;
 /// What the direct `anchor` sent, kept so a rerun asks about it first: the sender's record (`zikaron_send::sent`).
 pub use zikaron_send::sent;
+
+/// `grant-package --originals`: the word that delivers the grant's work (the desktop's door reads the same word).
+pub const GRANT_ORIGINALS_ALL: &str = "all";
+
+/// `clean --yes`: its one value.
+pub const CLEAN_YES: &str = "yes";
+
+/// `clean`'s `unlisted` member: exports written before this machine listed them stay where they are.
+pub const CLEAN_UNLISTED: &str = "kept";
 pub mod verbs;

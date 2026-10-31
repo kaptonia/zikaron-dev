@@ -140,7 +140,7 @@ impl Originals {
             chosen
                 .items
                 .iter()
-                .filter_map(|b| zikaron::entry::check(b).ok())
+                .filter_map(|b| zikaron_glue::book::check(b).ok())
                 .filter_map(|e| crate::ledgerx::work_of(e.kind, &e.body))
                 .map(|c| c.to_ascii_lowercase())
                 .collect(),
@@ -197,8 +197,8 @@ pub fn originals(home: &Home, pick: &Pick) -> Result<Vec<Listed>, Fault> {
     let ids: BTreeSet<String> = chosen
         .items
         .iter()
-        .filter_map(|b| zikaron::entry::check(b).ok())
-        .filter(|e| e.kind == zikaron::tokens::EntryType::History)
+        .filter_map(|b| zikaron_glue::book::check(b).ok())
+        .filter(|e| e.kind == zikaron_glue::book::Kind::History)
         .map(|e| e.id_hex().to_ascii_lowercase())
         .collect();
     if ids.is_empty() {
@@ -220,7 +220,7 @@ pub fn preview(home: &Home, pick: &Pick) -> Result<(Vec<String>, Vec<String>), F
     let ids = got
         .items
         .iter()
-        .filter_map(|b| zikaron::entry::check(b).ok())
+        .filter_map(|b| zikaron_glue::book::check(b).ok())
         .map(|e| zikaron::hexfmt::encode(&e.id))
         .collect();
     Ok((ids, got.pulled))
@@ -307,10 +307,10 @@ pub fn digest_of(path: &Path) -> Result<Vec<[u8; 32]>, Fault> {
 /// attachment is refused (`NOT_AN_ORIGINAL`, with the path) and nothing is attached. The UI and the command
 /// line share this check.
 ///
-/// Kit names come from [`kit_rel`]; renamed items are recorded in `names` (original name, kit name) and
-/// written as [`NAMES_FILE`] at export. An item that cannot be converted is refused (`LANDING` ·
-/// `E_BAD_PATH`) and nothing is attached.
-pub fn attach(path: &Path, originals: &Originals, into: &mut Bundle, names: &mut Vec<(String, String)>) -> Result<usize, Fault> {
+/// Kit names come from [`kit_rel`]; a renamed item carries the name it had as its `name_md` (kit/2 §4.3), a
+/// directory as one original under its kit name with each file's path in it (§4.5). An item that cannot be
+/// converted is refused (`LANDING` · `E_BAD_PATH`) and nothing is attached.
+pub fn attach(path: &Path, originals: &Originals, into: &mut Bundle) -> Result<usize, Fault> {
     let name = path
         .file_name()
         .map(|x| x.to_string_lossy().to_string())
@@ -325,26 +325,15 @@ pub fn attach(path: &Path, originals: &Originals, into: &mut Bundle, names: &mut
         if !originals.admits(&crate::anchorx::file_digest(&bytes)) {
             return Err(stranger());
         }
-        zikaron_glue::kitnames::put_original(&name, bytes, into, names).map_err(|n| Fault::of_landing(zikaron_glue::pack::Trouble::BadPath(n)))?;
+        zikaron_glue::kitnames::put_original(&name, bytes, into).map_err(|n| Fault::of_landing(zikaron_glue::pack::Trouble::BadPath(n)))?;
     } else if md.is_dir() {
         if !originals.admits_any(&crate::anchorx::dir_digests(path)?) {
             return Err(stranger());
         }
         let mut got: Vec<(String, Vec<u8>)> = Vec::new();
-        pack::gather(path, &name, &mut got)
+        pack::gather(path, "", &mut got)
             .map_err(|t| Fault::of_landing(t))?;
-        let mut mapped: Vec<(String, String, Vec<u8>)> = Vec::new();
-        for (p, b) in got {
-            let inside = kit_rel(&p).ok_or_else(|| Fault::of_landing(zikaron_glue::pack::Trouble::BadPath(p.to_string())))?;
-            mapped.push((p, inside, b));
-        }
-        for (p, inside, b) in mapped {
-            if inside != p {
-                names.push((p, inside.clone()));
-            }
-            into.contents.push(inside.clone());
-            into.files.push((inside, b));
-        }
+        zikaron_glue::kitnames::put_directory(&name, got, into).map_err(|n| Fault::of_landing(zikaron_glue::pack::Trouble::BadPath(n)))?;
     } else {
         // Symbolic links and device files are refused: they could pull content from outside into the kit.
         return Err(Fault::known(
@@ -355,7 +344,6 @@ pub fn attach(path: &Path, originals: &Originals, into: &mut Bundle, names: &mut
     Ok(into.files.len() - before)
 }
 
-pub use zikaron_glue::kitnames::{names_member, names_table};
 
 /// The most recent kit in the home's kits directory (the one whose manifest was modified last). "Check
 /// publication" uses it when no local kit was chosen.
@@ -379,6 +367,15 @@ pub fn anchored_on(home: &Home) -> Result<Option<crate::kitsindex::AnchoredOn>, 
     })
 }
 
+/// The `anchors` a package's manifest names (kit/2 §4.3): for each ledger entry the home's last self-audit found
+/// anchored (both segments), the chain and transaction of its earliest counted anchor
+/// (`lastread::load_anchored`, the same set the start-up lamps read). A home never audited names none.
+pub fn kit_anchors(home: &Home) -> Result<Vec<zikaron_glue::pack::Anchor>, Fault> {
+    Ok(crate::lastread::load_anchored(home)?
+        .map(|a| a.rows.into_iter().map(|(entry_id, (chain_id, tx))| zikaron_glue::pack::Anchor { entry_id, chain_id, tx }).collect())
+        .unwrap_or_default())
+}
+
 /// The result of an export.
 pub struct Made {
     pub path: String,
@@ -393,6 +390,8 @@ pub struct Made {
     /// What the kits index records of this package, read from the plain package before it was sealed (when it was):
     /// the original digests, the author's note, where it says it is anchored (`kitsindex::RowFacts`).
     pub facts: crate::kitsindex::RowFacts,
+    /// Where its `zikaron.kit/1` companion was written, when one was.
+    pub companion: Option<String>,
 }
 
 /// Export: choose, attach, and hand to the glue crate to write.
@@ -413,7 +412,7 @@ pub fn export(
     out: &Path,
     form: zikaron_glue::pack::Form,
 ) -> Result<Made, Fault> {
-    export_to(_pass, home, pick, attachments, note, out, form, None)
+    export_to(_pass, home, pick, attachments, note, out, form, None, false)
 }
 
 /// [`export`], the one-file package sealed to `to` when given (`addressedx::seal_out`): the plain package is laid
@@ -430,6 +429,7 @@ pub fn export_to(
     out: &Path,
     form: zikaron_glue::pack::Form,
     to: Option<&[u8; 33]>,
+    companion: bool,
 ) -> Result<Made, Fault> {
     if to.is_some() && form == zikaron_glue::pack::Form::Folder {
         return Err(Fault::known(Known::AddressedFolder, out.display().to_string()));
@@ -445,10 +445,16 @@ pub fn export_to(
         ));
     }
     let originals = Originals::of(&chosen);
-    // The home's current anchoring point travels with the kit as the note's last line.
-    let note = crate::kitsindex::note_with(note, anchored_on(home)?.as_ref());
-    let mut b = Bundle { entries: chosen.items.clone(), note, ..Default::default() };
-    let mut names: Vec<(String, String)> = Vec::new();
+    // The manifest names the ledger's root, the home's anchoring point, and each chosen entry's earliest counted
+    // anchor as the last self-audit read it (kit/2 §4.3); the note is the author's text alone.
+    let mut b = Bundle {
+        entries: chosen.items.clone(),
+        note: note.to_string(),
+        root: crate::auditx::root_of(&pile).ok(),
+        anchored_on: anchored_on(home)?,
+        anchors: kit_anchors(home)?,
+        ..Default::default()
+    };
     let mut attached: Vec<String> = Vec::new();
     for one in attachments {
         let t = one.trim();
@@ -456,18 +462,14 @@ pub fn export_to(
             continue;
         }
         let before = b.files.len();
-        attach(Path::new(t), &originals, &mut b, &mut names)?;
+        attach(Path::new(t), &originals, &mut b)?;
         attached.extend(b.files[before..].iter().map(|(p, _)| p.clone()));
-    }
-    // Renamed items get a name table (a file in the manifest, not record content).
-    if !names.is_empty() {
-        b.files.push((NAMES_FILE.to_string(), names_table(&names)));
     }
     // Terms documents kept when the selected grants were signed travel with the kit (path from
     // `termsx::doc_rel`), so a verifier can recompute their digest and check exclusivity.
     for bytes in &chosen.items {
-        let Ok(e) = zikaron::entry::check(bytes) else { continue };
-        if e.kind != zikaron::tokens::EntryType::Grant {
+        let Ok(e) = zikaron_glue::book::check(bytes) else { continue };
+        if e.kind != zikaron_glue::book::Kind::Grant {
             continue;
         }
         let found = match crate::termsx::record(home, &e.id_hex())? {
@@ -480,11 +482,18 @@ pub fn export_to(
             }
         }
     }
+    // The ledger's old segment for readers still on 0.1.x (W29): a `zikaron.kit/1` package beside this one, when the
+    // choice holds `zikaron/1` entries and it was asked for.
+    let old = if companion { pack::companion_v1(&b) } else { None };
     let Some(to) = to else {
         let landed = pack::export_as(out, b, form).map_err(|t| {
             Fault::of_landing(t)
         })?;
         let facts = crate::kitsindex::RowFacts::of_kit(out)?;
+        let companion = match old {
+            Some(c) => Some(write_companion(out, &c, None)?),
+            None => None,
+        };
         return Ok(Made {
             path: out.display().to_string(),
             kit_id: landed.kit_id,
@@ -494,6 +503,7 @@ pub fn export_to(
             dropped: landed.dropped,
             originals: attached,
             facts,
+            companion,
         });
     };
     let pulled = chosen.pulled.clone();
@@ -504,6 +514,10 @@ pub fn export_to(
         Ok((landed, facts))
     })?;
     facts.one_time = Some(zikaron::hexfmt::encode(&one_time));
+    let companion = match old {
+        Some(c) => Some(write_companion(out, &c, Some(to))?),
+        None => None,
+    };
     Ok(Made {
         path: out.display().to_string(),
         kit_id: landed.kit_id,
@@ -513,7 +527,32 @@ pub fn export_to(
         dropped: landed.dropped,
         originals: attached,
         facts,
+        companion,
     })
+}
+
+/// Where a package's `zikaron.kit/1` companion goes: beside it, in the same folder, named after it
+/// (`<name>-kit1.zkit`).
+pub fn companion_path(out: &Path) -> std::path::PathBuf {
+    let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    out.with_file_name(format!("{stem}-kit1.{}", zikaron_glue::container::EXT_KIT))
+}
+
+/// Write a package's companion ([`companion_path`]) the one way files land, sealed to `to` as the package is when it
+/// is; returns where. Plain, it is listed for the clean-up (`exports`).
+fn write_companion(out: &Path, c: &Bundle, to: Option<&[u8; 33]>) -> Result<String, Fault> {
+    let at = companion_path(out);
+    let bytes = pack::companion_bytes(c).map_err(Fault::of_landing)?;
+    match to {
+        None => {
+            zikaron_glue::landing::land_bytes(&at, &bytes).map_err(Fault::of_landing)?;
+            crate::exports::record_plain(&at, crate::exports::Kind::Kit)?;
+        }
+        Some(k) => {
+            crate::addressedx::seal_out(k, &at, |plain| zikaron_glue::landing::land_bytes(plain, &bytes).map_err(Fault::of_landing))?;
+        }
+    }
+    Ok(at.display().to_string())
 }
 
 
@@ -523,8 +562,9 @@ mod stem_tests {
 
     fn row(seq: u64, id: &str, work: Option<&str>) -> crate::ledgerx::Row {
         crate::ledgerx::Row {
+            law: zikaron_glue::book::Law::Two,
             seq,
-            kind: zikaron::tokens::EntryType::History,
+            kind: zikaron_glue::book::Kind::History,
             id: id.to_string(),
             prev: None,
             author: String::new(),

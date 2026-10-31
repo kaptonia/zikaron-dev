@@ -346,7 +346,7 @@ pub fn verify(bundle: &std::path::Path) -> Result<Vec<(EntryName, Vec<u8>)>, Fau
             return Err(Fault::known(Known::MirrorEntry, crate::lang::filln(crate::lang::Key::Tail192, &[&(r.name).to_string()])));
         }
         // The core's check; its error token is reported as is.
-        if let Err(token) = k1::check(&bytes) {
+        if let Err(token) = zikaron_glue::book::check(&bytes) {
             return Err(Fault::mirror_entry(&r.name, token));
         }
         let id = hexfmt::encode(&k1::entry_id(&bytes));

@@ -4,8 +4,8 @@
 //!
 //! - **The read-only mark** (`zikaron_seal::unfetched`): a restored identity's home not yet fetched, or one whose
 //!   chain holds anchors its ledger lacks, sends nothing until its tail is checked.
-//! - **A broken ledger**: its own entries give a hard finding (the core's offline audit, the label
-//!   `BROKEN_CHAIN`); anchoring them would put the break on chain.
+//! - **A broken ledger**: its own entries give a hard finding (the one ledger reading offline,
+//!   `zikaron_glue::book`, the label `BROKEN_CHAIN`); anchoring them would put the break on chain.
 //! - **Handed off** (`zikaron_seal::pens`): a ledger this machine handed to another place is not written here
 //!   until it comes back.
 
@@ -25,7 +25,8 @@ pub fn check<E: End>(end: &E) -> Result<(), E::Fail> {
     if !names.is_empty() {
         return Err(Trouble::new(Code::Broken, Why::Text(names.join(" "))).into());
     }
-    let Some(root) = pile.iter().filter_map(|b| zikaron::entry::check(b).ok()).find(|e| e.seq == 0).map(|e| e.id) else { return Ok(()) };
+    // The pen is kept under the earliest genesis's id (a continued ledger's `zikaron/1` genesis).
+    let Some(root) = zikaron_glue::book::root_entry(&pile).map(|e| e.id) else { return Ok(()) };
     match zikaron_seal::pens::may_write(&end.machine()?, &root) {
         Err(t) if t.code == zikaron_seal::Code::HandedOff => Err(Trouble::text(Code::HandedOff, t.tail).into()),
         // The list itself not read: the sealed layer's own trouble, as the end words it, not one of the gates.
@@ -34,28 +35,17 @@ pub fn check<E: End>(end: &E) -> Result<(), E::Fail> {
     }
 }
 
-/// The hard findings the core's offline audit gives this pile (sorted, each name once): what makes its label
-/// `BROKEN_CHAIN` (`zikaron::audit::label_of`). A pile with no single genesis is not audited here, and gives none.
+/// The hard findings the one ledger reading gives this pile offline (sorted, each name once): what makes its
+/// label `BROKEN_CHAIN`. A pile with no single root is not read here, and gives none.
 pub fn breaks(pile: &[Vec<u8>]) -> Vec<String> {
-    let mut roots: Vec<String> = pile.iter().filter_map(|b| zikaron::entry::check(b).ok()).filter(|e| e.seq == 0).map(|e| e.author.clone()).collect();
-    roots.sort();
-    roots.dedup();
-    let [root] = roots.as_slice() else { return Vec::new() };
-    let empty = zikaron_anchor::scan::Scanned { anchors: Vec::new(), evidence: Vec::new(), basis: empty_basis() };
-    let hex: Vec<String> = pile.iter().map(|b| zikaron::hexfmt::encode(b)).collect();
-    let Some(input) = zikaron_anchor::input::assemble(&zikaron_anchor::scan::fragment(&empty), root, &hex, &[]) else { return Vec::new() };
-    let Some(out) = zikaron::audit::audit_full(&input) else { return Vec::new() };
-    let mut names: Vec<String> = out.findings.iter().filter(|f| f.hard).map(|f| f.name.as_str().to_string()).collect();
+    let Ok(read) = zikaron_glue::book::read(pile, &zikaron_glue::book::empty_fragment()) else { return Vec::new() };
+    let mut names: Vec<String> = read
+        .rows("findings")
+        .iter()
+        .filter(|f| matches!(f.member("hard"), Some(Value::Bool(true))))
+        .filter_map(|f| f.member("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
     names.sort();
     names.dedup();
     names
-}
-
-/// The three members of a law §9.4 basis, every table empty.
-fn empty_basis() -> Value {
-    Value::Obj(vec![
-        ("adoptionChains".to_string(), Value::Arr(Vec::new())),
-        ("bareTx".to_string(), Value::Arr(Vec::new())),
-        ("chains".to_string(), Value::Arr(Vec::new())),
-    ])
 }

@@ -7,7 +7,7 @@
 use crate::fault::Fault;
 use std::path::PathBuf;
 
-pub use zikaron_send::gate::{Ask, Exit, Pass, Reading};
+pub use zikaron_send::gate::{Ask, Exit, Lane, Pass, Reading};
 
 /// Takes what the gate needs from the shell (no chain read here). A missing setting is refused by name: an
 /// exit cannot pass without reading the chain.
@@ -25,7 +25,7 @@ pub fn ask_for_home(home: &crate::home::Home, own: Option<String>) -> Result<Ask
 }
 
 fn ask_from(root: PathBuf, s: &crate::settings::Settings, eps: &[crate::chainx::Endpoint], own: Option<String>) -> Result<Ask, Fault> {
-    Ok(zikaron_send::gate::ask(root, s.chain_id, s.registry.map(|r| r.0), s.from_block, eps, own)?)
+    Ok(zikaron_send::gate::ask(root, &s.ground(), eps, own)?)
 }
 
 /// Reads the chain now and judges (`zikaron_send::gate::read`), for the home the question names.

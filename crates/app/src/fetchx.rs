@@ -237,13 +237,13 @@ pub fn fetch_kit(base: &Base) -> Result<Remote, Fault> {
         }
         pairs.push((rel, bytes));
     }
-    match zikaron_kit::kitdir::verify_enumeration(&pairs) {
-        zikaron_kit::kitdir::KitVerdict::Ok { .. } => Ok(Remote { url: base.as_str().to_string(), files: pairs.len(), pairs }),
-        zikaron_kit::kitdir::KitVerdict::Fail { verdict, subject } => Err(Fault::known(
-            Known::RemoteKit,
-            format!("{}{} · {}", verdict.as_str(), subject.map(|s| format!(":{s}")).unwrap_or_default(), base.as_str()),
-        )),
+    // Judged under the law its manifest names, as a package on disk is (`verifyx::kit_facts_of`).
+    let facts = crate::verifyx::kit_facts_of(&pairs);
+    if facts.ok {
+        return Ok(Remote { url: base.as_str().to_string(), files: pairs.len(), pairs });
     }
+    let subject = if facts.subject.is_empty() { String::new() } else { format!(":{}", facts.subject) };
+    Err(Fault::known(Known::RemoteKit, format!("{}{subject} · {}", facts.verdict, base.as_str())))
 }
 
 /// One "check publication" reading.

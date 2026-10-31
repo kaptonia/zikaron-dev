@@ -424,6 +424,7 @@ impl Win {
             }
             // What the backup holds, in one row.
             Step::Backup => {
+                self.measure_if_due(now);
                 let content = self.data_content();
                 zikaron_ui::fields::rows(ui, |ui, f| {
                     super::backup::content_row(f, ui, &content);
@@ -512,11 +513,11 @@ impl Win {
 
 /// Entry kinds in plain words on lists: genesis is "create the ledger", history "record", succession
 /// "change key or hand over"; others as on the ledger.
-pub(super) fn user_kind_key(k: zikaron::tokens::EntryType) -> Key {
+pub(super) fn user_kind_key(k: zikaron_glue::book::Kind) -> Key {
     match k {
-        zikaron::tokens::EntryType::Genesis => Key::WizGenesisTitle,
-        zikaron::tokens::EntryType::History => Key::TagAnchor,
-        zikaron::tokens::EntryType::Succession => Key::TagHandover,
+        zikaron_glue::book::Kind::Genesis => Key::WizGenesisTitle,
+        zikaron_glue::book::Kind::History => Key::TagAnchor,
+        zikaron_glue::book::Kind::Succession => Key::TagHandover,
         other => kind_key(other),
     }
 }

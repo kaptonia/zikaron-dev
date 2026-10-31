@@ -248,10 +248,10 @@ fn row(item: Item, light: Light, n: u64, detail: String, gap: Option<Gap>) -> Ro
 /// can be read, this returns an empty string; the row still alerts once and not again (the empty string is
 /// the same episode).
 fn broken_at(report: &Value) -> String {
-    let mut ids: Vec<String> = crate::auditx::rows_of(report, zikaron::tokens::Key::Findings)
+    let mut ids: Vec<String> = crate::auditx::rows_of(report, zikaron::v2::tokens::Key::Findings)
         .iter()
-        .filter(|r| matches!(member(r, zikaron::tokens::Key::Hard.as_str()), Some(Value::Bool(true))))
-        .filter_map(|r| match member(r, zikaron::tokens::Key::EntryId.as_str()) {
+        .filter(|r| matches!(member(r, zikaron::v2::tokens::Key::Hard.as_str()), Some(Value::Bool(true))))
+        .filter_map(|r| match member(r, zikaron::v2::tokens::Key::EntryId.as_str()) {
             Some(Value::Str(x)) => Some(x.to_ascii_lowercase()),
             _ => None,
         })
@@ -269,7 +269,7 @@ fn member<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
 }
 
 /// How many rows one table in the self-audit report has.
-fn table_len(report: &Value, k: zikaron::tokens::Key) -> u64 {
+fn table_len(report: &Value, k: zikaron::v2::tokens::Key) -> u64 {
     crate::auditx::rows_of(report, k).len() as u64
 }
 
@@ -378,13 +378,13 @@ pub fn author(
     out.push(match audit {
         None => row(Item::AuditLabel, Light::Unknown, 0, String::new(), gap(Say::AuditRun, 1, None, Page::Audit)),
         Some((label, report, unanswered)) => {
-            use zikaron::tokens::Label;
+            use zikaron::v2::tokens::Label;
             if label == Label::Complete.as_str() {
                 row(Item::AuditLabel, Light::Ok, 0, label.to_string(), None)
             } else if label == Label::Gaps.as_str() {
-                let n = table_len(report, zikaron::tokens::Key::Missing);
+                let n = table_len(report, zikaron::v2::tokens::Key::Missing);
                 row(Item::AuditLabel, Light::Bad, n, label.to_string(), gap(Say::AuditGaps, n.max(1), None, Page::Audit))
-            } else if label == Label::Unavailable.as_str() {
+            } else if label == Label::Unproven.as_str() {
                 let n = unanswered.len() as u64;
                 row(Item::AuditLabel, Light::Warn, n, label.to_string(), gap(Say::AuditUnavailable, n.max(1), None, Page::Identity))
             } else {
@@ -472,7 +472,7 @@ pub fn grantee(
             let mut authors: Vec<Ring> = c
                 .iter()
                 .filter(|x| {
-                    x.upstream_label == zikaron::tokens::Label::BrokenChain.as_str()
+                    x.upstream_label == zikaron::v2::tokens::Label::BrokenChain.as_str()
                         || x.failed.iter().any(|f| f == zikaron_kit::tokens::Check::BrokenLedger.as_str())
                 })
                 .map(|x| Ring {

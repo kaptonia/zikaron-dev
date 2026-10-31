@@ -1,0 +1,103 @@
+//! The exit gate's question and its count of what a home lacks, and the key in office of a ledger this
+//! machine holds: each laid here once, for the desktop and the command line alike.
+
+use zikaron::json::Value;
+use zikaron_glue::book::{self, Law};
+
+const A: [u8; 32] = [0x11; 32];
+const S: [u8; 32] = [0x33; 32];
+
+fn addr(k: &[u8; 32]) -> String {
+    zikaron::hexfmt::encode(&zikaron::cryptox::address_of_privkey(k).expect("an address"))
+}
+
+fn st(x: &str) -> Value {
+    Value::Str(x.to_string())
+}
+
+fn genesis(key: &[u8; 32]) -> Vec<u8> {
+    let sealed = book::seal::<()>(Law::Two, &addr(key), "genesis", 0, None, Value::Obj(vec![("statement_md".into(), st("开端"))]), |pre, domain| {
+        let (_, digest) = zikaron::entry::presig_and_digest(pre, domain);
+        let (r, s, v) = zikaron::cryptox::sign_digest(key, &digest).ok_or(())?;
+        let mut raw = r.to_vec();
+        raw.extend_from_slice(&s);
+        raw.push(v);
+        Ok(zikaron::hexfmt::encode(&raw))
+    });
+    match sealed {
+        book::Sealed::Done(e) => e.bytes,
+        _ => panic!("sealed"),
+    }
+}
+
+fn record(hash: &str, block: u64, sender: &str) -> Value {
+    Value::Obj(vec![
+        ("blockNumber".into(), Value::Int(block)),
+        ("blockTimestamp".into(), Value::Int(100 + block)),
+        ("chainId".into(), Value::Int(31337)),
+        ("hash".into(), st(hash)),
+        ("sender".into(), st(sender)),
+        ("tx".into(), st(&format!("0x{block:064x}"))),
+        ("verdict".into(), st("counted")),
+    ])
+}
+
+fn fragment(records: Vec<Value>, senders: &[String]) -> Value {
+    let chain = Value::Obj(vec![
+        ("chainId".into(), Value::Int(31337)),
+        ("fromBlock".into(), Value::Int(0)),
+        ("registries".into(), Value::Arr(vec![st(&format!("0x{}", "11".repeat(20)))])),
+        ("senders".into(), Value::Arr(senders.iter().map(|x| st(x)).collect())),
+        ("toBlock".into(), Value::Int(1000)),
+    ]);
+    Value::Obj(vec![("anchors".into(), Value::Arr(records)), ("basis".into(), Value::Obj(vec![("chains".into(), Value::Arr(vec![chain]))]))])
+}
+
+fn bare(x: &str) -> String {
+    x.trim_start_matches("0x").to_ascii_lowercase()
+}
+
+/// What a home lacks is what the audit counts: an anchor of the lineage with no entry here is missing; one the lineage
+/// trim discards (a stranger's) is not, unless it is the identity's own key outside this ledger's lineage.
+#[test]
+fn the_gate_counts_missing_as_the_audit_does() {
+    let g = genesis(&A);
+    let mine = book::entry_id(&g);
+    let lost = format!("0x{}", "77".repeat(32));
+    let stray = format!("0x{}", "88".repeat(32));
+    let mut senders = vec![addr(&A), addr(&S)];
+    senders.sort();
+    let frag = fragment(vec![record(&zikaron::hexfmt::encode(&mine), 1, &addr(&A)), record(&lost, 2, &addr(&A)), record(&stray, 3, &addr(&S))], &senders);
+    let mut anchored = vec![bare(&zikaron::hexfmt::encode(&mine)), bare(&lost), bare(&stray)];
+    anchored.sort();
+    let verified = vec![bare(&zikaron::hexfmt::encode(&mine))];
+    let missing = zikaron_send::gate::missing_of(&[g.clone()], &frag, None, &anchored, &verified);
+    assert_eq!(missing, vec![bare(&lost)], "the lineage's anchor without an entry, never the stranger's");
+    let own = zikaron_send::gate::missing_of(&[g], &frag, Some(&addr(&S)), &anchored, &verified);
+    assert_eq!(own, vec![bare(&lost), bare(&stray)], "the identity's own key outside the lineage counts");
+    assert_eq!(zikaron_send::gate::missing_of(&[], &frag, Some(&addr(&A)), &anchored, &[]), anchored, "no ledger yet: every anchor read");
+}
+
+/// The gate's question is every chain of the basis, each with the registry and start block the home reads it with; the
+/// anchoring chain must have a node, an earlier one may have none (it is named unread when read).
+#[test]
+fn the_gate_asks_every_chain_of_the_basis() {
+    use zikaron_seal::ground::{Earlier, Ground};
+    let ground = Ground { chain_id: Some(2), registry: Some([0x22; 20]), from_block: 50, earlier: vec![Earlier { chain_id: 1, registry: [0x11; 20], from_block: 5 }], ..Default::default() };
+    let eps = vec![zikaron_send::node::Endpoint::at(2, "http://127.0.0.1:1")];
+    let ask = zikaron_send::gate::ask("/h".into(), &ground, &eps, None).expect("asked");
+    let lanes: Vec<(u64, [u8; 20], u64, usize)> = ask.lanes.iter().map(|l| (l.chain, l.registry, l.from_block, l.eps.len())).collect();
+    assert_eq!(lanes, vec![(2, [0x22; 20], 50, 1), (1, [0x11; 20], 5, 0)]);
+    assert_eq!((ask.from_block_of(1), ask.from_block_of(2), ask.from_block_of(9)), (5, 50, 50), "a batch's chain is asked from that chain's start");
+    assert!(zikaron_send::gate::ask("/h".into(), &ground, &[], None).is_err(), "no node of the anchoring chain");
+}
+
+/// The key in office of a ledger this machine holds: a seat's, else a kept ledger's as the one reading reads it; none.
+#[test]
+fn a_held_ledger_names_its_key_in_office() {
+    let root = zikaron::cryptox::address_of_privkey(&A).expect("root");
+    let other = [0x44; 20];
+    assert_eq!(zikaron_send::recipient::held(&root, &[(root, other)], &[]), Some(other), "a seat's key in office");
+    assert_eq!(zikaron_send::recipient::held(&root, &[], &[vec![genesis(&A)]]), Some(root), "a kept ledger's");
+    assert_eq!(zikaron_send::recipient::held(&other, &[], &[vec![genesis(&A)]]), None, "none held");
+}

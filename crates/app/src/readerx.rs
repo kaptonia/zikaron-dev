@@ -81,7 +81,7 @@ pub fn bytes_from(dir: &std::path::Path) -> Result<Vec<Vec<u8>>, Fault> {
                 continue;
             }
             if let Ok(b) = std::fs::read(&p) {
-                if zikaron::entry::check(&b).is_ok() {
+                if zikaron_glue::book::check(&b).is_ok() {
                     out.push(b);
                 }
             }
@@ -108,6 +108,52 @@ pub fn basis_for(
     let line = crate::auditx::senders_of(bytes);
     g.senders = if line.is_empty() { vec![who.hex()] } else { line };
     g
+}
+
+/// The networks the succession book is read on for someone else's root: the main network (its chain and nodes)
+/// and every read-only network, as a package's recipient key is looked for (`chainx::key_for_root`).
+pub fn book_offer(main: Option<(&[crate::chainx::Endpoint], &crate::auditx::Ground)>, nets: &[crate::readnets::Net]) -> Vec<crate::chainx::RecipientNet> {
+    let mut out: Vec<crate::chainx::RecipientNet> = Vec::new();
+    if let Some((eps, g)) = main {
+        out.push(crate::chainx::RecipientNet { chain: g.chain, registry: g.registry.0, from_block: g.from_block, nodes: eps.iter().filter(|e| e.chain == g.chain).map(|e| e.url.clone()).collect() });
+    }
+    out.extend(nets.iter().map(|n| crate::chainx::RecipientNet { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block, nodes: n.nodes.iter().map(|u| crate::chainx::NodeAddr::new(u.as_str())).collect() }));
+    out
+}
+
+/// The key in office the succession book names for `root` on a network on offer ([`book_offer`]), when it is another
+/// key than the root; `None` when no book on offer names one.
+pub fn book_key(root: &str, offer: &[crate::chainx::RecipientNet]) -> Option<String> {
+    let r = crate::key::Address::parse(root)?;
+    crate::chainx::book_current(&r.0, offer).map(|k| crate::key::Address(k).hex())
+}
+
+/// The senders a scan of someone else's ledger declares (`zikaron.kit/2` §7.2 check 4, "covering"): every key of
+/// both segments' lineages its bytes name (`auditx::senders_of`), and the key in office the succession book names
+/// for its root ([`book_key`]) when that key is not among them: a ledger whose holder moved to a key this machine's
+/// bytes do not name yet has its anchors, a revocation among them, read too. The one reading of "whose anchors to
+/// read" for the grant check, the vault's re-check and the verifier alike.
+pub fn senders_with_book(root: &str, bytes_senders: Vec<String>, offer: &[crate::chainx::RecipientNet]) -> Vec<String> {
+    with_key(bytes_senders, book_key(root, offer).as_deref())
+}
+
+/// `senders` with `key` among them, sorted and deduplicated.
+pub fn with_key(senders: Vec<String>, key: Option<&str>) -> Vec<String> {
+    let mut out = senders;
+    if let Some(k) = key {
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(k)) {
+            out.push(k.to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether a copy of an issuer's ledger is behind the succession book (`zikaron_glue::book::behind_book`, the command
+/// line's too).
+pub fn behind_book(copy: &[Vec<u8>], key: Option<&str>) -> bool {
+    zikaron_glue::book::behind_book(copy, key)
 }
 
 /// Scan and read one ledger on the main network.
@@ -157,7 +203,10 @@ pub fn scan_wide(
     bytes: &[Vec<u8>],
     nets: &[crate::readnets::Net],
 ) -> Result<(crate::auditx::Scanned1, Vec<crate::widex::Missed>), Fault> {
-    let g = basis_for(ground, who, bytes);
+    let mut g = basis_for(ground, who, bytes);
+    // The key in office the succession book names for this root joins the senders, as for the grant check
+    // (`senders_with_book`): a holder who moved to a key these bytes do not name yet has its anchors read too.
+    g.senders = senders_with_book(&who.hex(), g.senders, &book_offer(Some((eps, ground)), nets));
     let w = crate::widex::scan(Some((eps, &g)), nets, &g.senders, crate::widex::Ask::First)?;
     Ok((crate::auditx::Scanned1 { anchors: w.anchors, asked: w.asked, fragment: w.fragment }, w.missed))
 }
@@ -208,8 +257,8 @@ pub fn read_scanned(
     let mut grants: Vec<crate::grantx::Row> = Vec::new();
     let revoked: Vec<String> = bytes
         .iter()
-        .filter_map(|b| zikaron::entry::check(b).ok())
-        .filter(|e| e.kind == zikaron::tokens::EntryType::Revocation)
+        .filter_map(|b| zikaron_glue::book::check(b).ok())
+        .filter(|e| e.kind == zikaron_glue::book::Kind::Revocation)
         .filter_map(|e| match &e.body {
             Value::Obj(m) => m.iter().find(|(k, _)| k == "grant").and_then(|(_, x)| match x {
                 Value::Str(s) => Some(s.clone()),
@@ -219,10 +268,11 @@ pub fn read_scanned(
         })
         .collect();
     for b in bytes {
-        let Ok(e) = zikaron::entry::check(b) else { continue };
+        let Ok(e) = zikaron_glue::book::check(b) else { continue };
         let id = zikaron::hexfmt::encode(&e.id);
         let tx = anchored.iter().find(|(h, _)| *h == id).map(|(_, t)| t.clone());
         timeline.push(crate::ledgerx::Row {
+            law: e.law,
             seq: e.seq,
             kind: e.kind,
             summary: crate::ledgerx::summarize(e.kind, &e.body),
@@ -240,7 +290,7 @@ pub fn read_scanned(
             id: id.clone(),
             anchored_at: None,
         });
-        if e.kind == zikaron::tokens::EntryType::Grant {
+        if e.kind == zikaron_glue::book::Kind::Grant {
             let g = |k: &str| -> String {
                 match &e.body {
                     Value::Obj(m) => m
@@ -273,7 +323,7 @@ pub fn read_scanned(
             });
         }
     }
-    timeline.sort_by(|a, b| (b.seq, &a.id).cmp(&(a.seq, &b.id)));
+    timeline.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
     crate::ledgerx::stamp(&mut timeline, bytes, &scanned.fragment);
     grants.sort_by(|a, b| (b.seq, &a.id).cmp(&(a.seq, &b.id)));
     Ok(Book {

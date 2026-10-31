@@ -6,7 +6,6 @@
 //! open under them; while the passcode gate is up no sheet is drawn.
 
 use super::*;
-use zikaron_ui::sheetparts as parts;
 
 impl Win {
     // ─── Which sheet is open ───
@@ -25,10 +24,14 @@ impl Win {
             || self.ux.id_modal.is_some()
             || self.ux.confirm_genesis
             || self.ux.confirm_adopt
+            || self.ux.upgrade_open
+            || self.ux.rotate_open
+            || self.ux.move_open
             || self.net_sheet_open()
             || self.ux.dir_sheet.is_some()
             || self.ux.snapshot_sheet
             || self.ux.out_sheet.is_some()
+            || self.ux.clean_sheet
     }
 
     /// Close every sheet; the wizard stays.
@@ -51,6 +54,9 @@ impl Win {
         }
         self.ux.confirm_genesis = false;
         self.ux.confirm_adopt = false;
+        self.ux.upgrade_open = false;
+        self.ux.rotate_open = false;
+        self.ux.move_open = false;
         self.ux.sheet_shake = None;
         self.ux.bk_clear();
         self.cli_close();
@@ -60,6 +66,7 @@ impl Win {
         self.ux.snapshot_sheet = false;
         self.ux.out_sheet = None;
         self.ux.out_waiting = false;
+        self.ux.clean_sheet = false;
     }
 
     /// Whether any sheet is up (Esc belongs to it, not to the layer under it).
@@ -68,6 +75,9 @@ impl Win {
             || self.ux.bk.is_some()
             || self.ux.confirm_genesis
             || self.ux.confirm_adopt
+            || self.ux.upgrade_open
+            || self.ux.rotate_open
+            || self.ux.move_open
             || self.ux.wiz_exit_ask
             || self.ux.u3.new_anchor.is_some()
             || self.ux.u3.confirm.is_some()
@@ -81,6 +91,7 @@ impl Win {
             || self.ux.dir_sheet.is_some()
             || self.ux.snapshot_sheet
             || self.ux.out_sheet.is_some()
+            || self.ux.clean_sheet
     }
 
     /// Close every sheet and the wizard.
@@ -209,6 +220,7 @@ impl Win {
             to: self.typed.g_to.clone(),
             scope_md: self.typed.g_scope.clone(),
             upstream: self.typed.g_upstream.clone(),
+            ledger: String::new(),
         }
     }
 
@@ -289,6 +301,7 @@ impl Win {
         self.publish_sheet(ctx, now);
         self.publish_edit_sheet(ctx, now);
         self.extract_sheet(ctx, now);
+        self.clean_sheet(ctx, now);
         self.dir_sheet(ctx, now);
         self.estimate_due(ctx);
         self.new_anchor_sheet(ctx, now);
@@ -303,10 +316,8 @@ impl Win {
             None => {}
         }
         match self.ux.u3.form {
-            Some(U3Form::Adopt) => self.adopt_sheet(ctx, now),
             Some(U3Form::Succeed) => self.succeed_sheet(ctx, now),
             Some(U3Form::Annotate) => self.annotate_sheet(ctx, now),
-            Some(U3Form::Attest) => self.attest_sheet(ctx, now),
             None => {}
         }
         self.kit_pick_sheet(ctx);
@@ -317,6 +328,413 @@ impl Win {
         self.id_sheets(ctx, now);
         self.genesis_sheet(ctx, now);
         self.wizard_adopt_sheet(ctx, now);
+        self.upgrade_sheet(ctx, now);
+        self.rotate_sheet(ctx, now);
+        self.move_sheet(ctx, now);
+    }
+
+    /// Move the home's anchoring to another chain: its chain, registry, start block and nodes; the chains before stay
+    /// in the basis. When the old segment of a continued ledger cannot go on the new chain (the key in office is not of
+    /// its lineage), the sheet says what the new chain's readers will not see.
+    fn move_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        if !self.ux.move_open {
+            return;
+        }
+        let rows = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
+        let me = self.shell.anchor.map(|a| a.hex()).unwrap_or_default();
+        let old: Vec<&crate::ledgerx::Row> = rows.iter().filter(|r| r.law == zikaron_glue::book::Law::One).collect();
+        let lineage = old.iter().any(|r| (r.seq == 0 && r.author.eq_ignore_ascii_case(&me)) || r.facts.to.as_deref().is_some_and(|to| to.eq_ignore_ascii_case(&me)));
+        let left_out = !old.is_empty() && !lineage;
+        let (mut go, mut close) = (false, false);
+        let mono = fields::Look::default();
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("move-chain", tk::SHEET_W),
+            self,
+            |ui, me| {
+                sheet::title(ui, t(Key::ChainMoveTitle), "");
+                fields::stack(ui, |ui, st| {
+                    let [c, r, f, n] = &mut me.ux.move_cells;
+                    st.field(ui, t(Key::BasisChain), None, None, |ui, w| fields::line(ui, c, "", w, mono));
+                    st.field(ui, t(Key::SetRegistry), None, None, |ui, w| fields::line(ui, r, "", w, mono));
+                    st.field(ui, t(Key::BasisFrom), None, None, |ui, w| fields::line(ui, f, "", w, mono));
+                    st.field(ui, t(Key::SetNodes), None, None, |ui, w| fields::line(ui, n, "", w, mono));
+                });
+                if left_out {
+                    card::form(ui, |ui, f| f.note(ui, t(Key::ChainOldUnread)));
+                }
+            },
+            |ui, _me| {
+                go = page::Page::new().primary(ui, t(Key::ChainMoveGo)).1.clicked();
+                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+            },
+        );
+        if close || out.esc {
+            self.ux.move_open = false;
+        } else if go {
+            let [c, r, f, n] = self.ux.move_cells.clone();
+            let a = self.act(Action::MoveChain { chain: c, registry: r, from_block: f, nodes: n }, now);
+            if matches!(a, Applied::Moved { .. }) {
+                self.ux.move_open = false;
+                self.ux.move_cells = Default::default();
+            }
+        }
+    }
+
+    /// Open the key change sheet and read where the change stands on the chain.
+    pub(super) fn rotate_sheet_open(&mut self, now: f64) {
+        self.sheets_clear();
+        self.ux.rotate_open = true;
+        self.ux.rot_words = 0;
+        self.rot_pending_read();
+        self.act(Action::Rotate { step: crate::action::RotateStep::Look }, now);
+    }
+
+    /// Whether this identity's change to new recovery words is under way (`action::words_pending`).
+    /// Also whether a seat of it holds no ledger (`action::holds_ledger`): read here, as the sheet opens or a step lands,
+    /// never on every frame.
+    fn rot_pending_read(&mut self) {
+        let id = self.shell.identities.as_ref().and_then(|r| r.now()).map(|(r, _)| r.id.clone()).unwrap_or_default();
+        self.ux.rot_pending = !id.is_empty() && crate::action::words_pending(&id);
+        self.ux.rot_unhomed = self.shell.identities.as_ref().and_then(|r| r.now()).is_some_and(|(r, _)| r.seats().into_iter().any(|s| !crate::action::holds_ledger(r, s)));
+    }
+
+    /// The key change (`rotatex`): four steps each with where it stands (new key and book, the new key's fees, the
+    /// change written, on chain and taken up), read off the register, the ledger and the chain, and one key that takes
+    /// the next step. Before a change: where the next key comes from (the same words, new words copied first, or a key
+    /// drawn for an identity of one key).
+    fn rotate_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        use crate::action::RotateStep;
+        use crate::rotatex::{Source, Stage};
+        if !self.ux.rotate_open {
+            return;
+        }
+        let stage = crate::action::rotation_stage(&self.shell).unwrap_or(Stage::Ready);
+        let busy = self.shell.tasks.in_flight(crate::task::Kind::Rotate) || self.shell.tasks.in_flight(crate::task::Kind::Anchor);
+        let words = self.shell.identities.as_ref().and_then(|r| r.now()).map(|(r, _)| r.kind() == crate::identity::Kind::Words).unwrap_or(false);
+        let next = self.shell.identities.as_ref().and_then(|r| r.now()).and_then(|(r, s)| r.office(s)).and_then(|o| o.next).map(crate::key::Address);
+        let fresh = self.shell.new_words.as_ref().map(|f| (f.words(), f.picks));
+        // A seat of this identity with no ledger: new words move its address (said before the words are confirmed).
+        let unhomed = self.ux.rot_unhomed;
+        let pending = self.ux.rot_pending;
+        let (mut go, mut close, mut look) = (None::<Action>, false, false);
+        let at = stage.step().unwrap_or(0);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("rotate", tk::SHEET_W),
+            self,
+            |ui, me| {
+                sheet::title(ui, t(Key::RotTitle), "");
+                if me.ux.rot_words > 0 {
+                    if unhomed {
+                        card::form(ui, |ui, f| f.note(ui, t(Key::RotUnhomedNote)));
+                    }
+                    fields::stack(ui, |ui, st| {
+                        if me.ux.rot_words == 1 {
+                            let w = fresh.as_ref().map(|(w, _)| w.clone());
+                            if st.field(ui, t(Key::IdTabWords), None, None, |ui, _| zikaron_ui::sheetparts::words(ui, "rot-words", w.as_deref(), me.ux.rot_words_open, t(Key::IdShowNewWords)).clicked()) {
+                                me.ux.rot_words_open = true;
+                            }
+                        } else if let Some((_, picks)) = fresh.as_ref() {
+                            for (k, p) in picks.iter().enumerate() {
+                                st.field(ui, &fill1(Key::IdWordN, &(p + 1).to_string()), None, None, |ui, w| input::secret_line_w_marked(ui, &mut me.ux.rot_confirm[k], "", w, false));
+                            }
+                        }
+                    });
+                    return;
+                }
+                card::form(ui, |ui, f| {
+                    if let Stage::Owed { n } = &stage {
+                        f.note(ui, &format!("{} ({n})", t(Key::FaultWhatRotateOwed)));
+                        return;
+                    }
+                    if stage == Stage::Behind {
+                        f.note(ui, t(Key::FaultWhatAuditBehind));
+                        return;
+                    }
+                    if let Stage::Bookless { chains } = &stage {
+                        let named: Vec<String> = chains.iter().map(|(c, _)| c.to_string()).collect();
+                        f.note(ui, &format!("{} ({})", t(Key::FaultWhatRotateBookless), named.join(", ")));
+                        return;
+                    }
+                    let steps = [Key::RotStepKey, Key::RotStepGas, Key::RotStepWrite, Key::RotStepChain];
+                    if at > 0 {
+                        for (i, k) in steps.iter().enumerate() {
+                            let n = i + 1;
+                            let (mark, said) = if n < at || stage == Stage::Done {
+                                (Mark::Ok, String::new())
+                            } else if n == at {
+                                match &stage {
+                                    Stage::Fund { need, have, .. } => (Mark::Todo, fill2(Key::RotNeed, &eth_cap(*need), &eth_held(*have))),
+                                    // A chain not read: being read now, or not read (each chain must be, before anything is written).
+                                    Stage::Unread { .. } if busy => (Mark::Busy, t(Key::RotReading).to_string()),
+                                    Stage::Unread { chain } => (Mark::Warn, fill1(Key::RotUnread, &chain.to_string())),
+                                    Stage::Anchoring { .. } => (Mark::Busy, t(Key::UpWaiting).to_string()),
+                                    _ => (Mark::Todo, String::new()),
+                                }
+                            } else {
+                                (Mark::Todo, String::new())
+                            };
+                            let _ = f.info(ui, t(*k), card::Show::Mark(mark, &said));
+                        }
+                    }
+                    if let Some(n) = next {
+                        let _ = f.info(ui, t(Key::RotNewKey), card::Show::Text(&n.hex()));
+                    }
+                    // New words under way and not yet on every seat: the old words still hold a seat.
+                    if pending {
+                        f.note(ui, t(Key::RotOldWordsKept));
+                    }
+                });
+            },
+            |ui, me| {
+                if me.ux.rot_words == 1 {
+                    if page::Page::new().primary_with(ui, t(Key::IdDoCopied), me.ux.rot_words_open).1.clicked() {
+                        me.ux.rot_words = 2;
+                    }
+                    close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                    return;
+                }
+                if me.ux.rot_words == 2 {
+                    if page::Page::new().primary_with(ui, t(Key::IdDoConfirm), !busy).1.clicked() {
+                        let answers = fresh.as_ref().map(|(_, picks)| picks.iter().zip(me.ux.rot_confirm.iter()).map(|(i, w)| (*i, w.clone())).collect()).unwrap_or_default();
+                        go = Some(Action::Rotate { step: RotateStep::Begin { source: Source::NewWords, answers } });
+                    }
+                    close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                    return;
+                }
+                match &stage {
+                    Stage::Owed { .. } | Stage::Bookless { .. } | Stage::Done => close = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked(),
+                    Stage::Behind => {
+                        if page::Page::new().primary_with(ui, t(Key::DoReconcile), !busy && !me.shell.tasks.in_flight(crate::task::Kind::Audit)).1.clicked() {
+                            go = Some(Action::Audit);
+                        }
+                    }
+                    Stage::Unread { .. } => look = key::key(ui, t(Key::RotCheck), Role::Secondary, !busy).clicked(),
+                    Stage::Ready if words => {
+                        if page::Page::new().primary_with(ui, t(Key::RotSourceSame), !busy).1.clicked() {
+                            go = Some(Action::Rotate { step: RotateStep::Begin { source: Source::SameWords, answers: Vec::new() } });
+                        }
+                        // New words another seat already moved to are taken up as they are, not made again.
+                        if key::key(ui, t(Key::RotSourceNew), Role::Secondary, !busy).clicked() {
+                            if pending {
+                                go = Some(Action::Rotate { step: RotateStep::Begin { source: Source::NewWords, answers: Vec::new() } });
+                            } else {
+                                go = Some(Action::NewIdentity);
+                                me.ux.rot_words = 1;
+                                me.ux.rot_words_open = false;
+                                me.ux.rot_confirm = Default::default();
+                            }
+                        }
+                    }
+                    Stage::Ready => {
+                        if page::Page::new().primary_with(ui, t(Key::RotStart), !busy).1.clicked() {
+                            go = Some(Action::Rotate { step: RotateStep::Begin { source: Source::Drawn, answers: Vec::new() } });
+                        }
+                    }
+                    Stage::Declare { chain } => {
+                        if page::Page::new().primary_with(ui, t(Key::RotGo), !busy).1.clicked() {
+                            go = Some(Action::Rotate { step: RotateStep::Declare { chain: *chain } });
+                        }
+                    }
+                    Stage::Fund { chain, .. } => {
+                        if page::Page::new().primary_with(ui, t(Key::RotFund), !busy).1.clicked() {
+                            go = Some(Action::Rotate { step: RotateStep::Fund { chain: *chain } });
+                        }
+                        look = key::key(ui, t(Key::RotCheck), Role::Secondary, !busy).clicked();
+                    }
+                    Stage::Write => {
+                        if page::Page::new().primary_with(ui, t(Key::RotGo), !busy).1.clicked() {
+                            go = Some(Action::Rotate { step: RotateStep::Write });
+                        }
+                    }
+                    Stage::Anchoring { .. } => {
+                        if page::Page::new().primary_with(ui, t(Key::RotGo), !busy && me.shell.sendable_now() > 0).1.clicked() {
+                            let n = me.shell.sendable_now();
+                            me.u3_open_confirm(U3Confirm::Send { count: n });
+                        }
+                        look = key::key(ui, t(Key::RotCheck), Role::Secondary, !busy).clicked();
+                    }
+                    Stage::Accede { chain } => {
+                        if page::Page::new().primary_with(ui, t(Key::RotGo), !busy).1.clicked() {
+                            go = Some(Action::Rotate { step: RotateStep::Accede { chain: *chain } });
+                        }
+                    }
+                }
+                if next.is_some() && foot_left(ui, t(Key::RotCancel)) {
+                    go = Some(Action::Rotate { step: RotateStep::Cancel });
+                }
+                if !matches!(stage, Stage::Owed { .. } | Stage::Bookless { .. } | Stage::Done) {
+                    close |= key::key(ui, t(Key::WizLater), Role::Secondary, true).clicked();
+                }
+            },
+        );
+        if close || out.esc {
+            self.ux.rotate_open = false;
+            self.ux.rotate_put_away = true;
+            if self.ux.rot_words > 0 {
+                self.ux.rot_words = 0;
+                self.act(Action::DropFresh, now);
+            }
+            return;
+        }
+        if look {
+            self.act(Action::Rotate { step: RotateStep::Look }, now);
+        }
+        if let Some(a) = go {
+            let begin = matches!(a, Action::Rotate { step: RotateStep::Begin { .. } | RotateStep::Cancel });
+            let wrote = matches!(a, Action::Rotate { step: RotateStep::Write });
+            self.act(a, now);
+            if begin {
+                self.ux.rot_words = 0;
+                self.act(Action::Rotate { step: RotateStep::Look }, now);
+            }
+            if begin || wrote {
+                self.rot_pending_read();
+            }
+        }
+    }
+
+    /// Open the upgrade sheet (the ledger page's key, or by itself once per start), and estimate what it still sends.
+    pub(super) fn upgrade_sheet_open(&mut self) {
+        self.sheets_clear();
+        self.ux.upgrade_open = true;
+        let now = self.ux.now;
+        self.act(Action::UpgradeCost, now);
+    }
+
+    /// The upgrade to the new law (`upgradex::Stage`): four steps each with where it stands, read off the seat's
+    /// ledger and the chain, and before anything is sent one confirmation that names every transaction the upgrade
+    /// still sends (the old entries, the closing succession on each chain, the continuing genesis) and their estimated
+    /// cost. Once confirmed it walks itself to the end ([`Win::upgrade_walk`]): each step written, each batch estimated
+    /// and sent, the wait for a later block time shown on the step. A key that cannot close the ledger says so and the
+    /// way out.
+    fn upgrade_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        if !self.ux.upgrade_open {
+            return;
+        }
+        let stage = self.shell.upgrade.clone().unwrap_or(crate::upgradex::Stage::Nothing);
+        let at = stage.step().unwrap_or(0);
+        let auto = self.ux.upgrade_auto;
+        let early = self.shell.failed.get(&crate::task::Kind::Anchor).is_some_and(|f| f.which() == Some(crate::fault::Known::TooEarly));
+        let cost = self.shell.upgrade_cost;
+        let stopped = self.shell.failed.clone();
+        let (mut go, mut close) = (false, false);
+        let handed = stage == crate::upgradex::Stage::Handed;
+        let done = stage == crate::upgradex::Stage::Done;
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("upgrade", tk::SHEET_W),
+            self,
+            |ui, _me| {
+                sheet::title(ui, t(Key::UpTitle), "");
+                card::form(ui, |ui, f| {
+                    if handed {
+                        f.note(ui, t(Key::FaultWhatUpgradeHanded));
+                        f.note(ui, t(Key::FaultNextUpgradeHanded));
+                        return;
+                    }
+                    let steps = [Key::UpStepOld, Key::UpStepClose, Key::UpStepGenesis, Key::UpStepWrite];
+                    for (i, k) in steps.iter().enumerate() {
+                        let n = i + 1;
+                        let (mark, said) = if n < at || done {
+                            (Mark::Ok, String::new())
+                        } else if n == at {
+                            match &stage {
+                                crate::upgradex::Stage::Anchor { owed } => (if auto { Mark::Busy } else { Mark::Todo }, fill1(Key::UpOwed, &owed.to_string())),
+                                crate::upgradex::Stage::Closing { .. } | crate::upgradex::Stage::Continuing { .. } => (Mark::Busy, t(if early { Key::UpWaitBlock } else { Key::UpWaiting }).to_string()),
+                                _ => (if auto { Mark::Busy } else { Mark::Todo }, String::new()),
+                            }
+                        } else {
+                            (Mark::Todo, String::new())
+                        };
+                        let _ = f.info(ui, t(*k), card::Show::Mark(mark, &said));
+                    }
+                    if !auto && !done {
+                        if let Some((txs, wei)) = cost {
+                            f.note(ui, &fill2(Key::UpConfirmSends, &txs.to_string(), &eth_cap(wei)));
+                        }
+                    }
+                    // Where the walk stopped: the step refused, by its own words.
+                    if !auto && !done {
+                        if let Some(f2) = crate::upgradex::WALKED.iter().find_map(|k| stopped.get(k)).filter(|f| f.which() != Some(crate::fault::Known::TooEarly)) {
+                            let _ = f.info(ui, t(Key::UpStopped), card::Show::Mark(Mark::Bad, &f2.human()));
+                        }
+                    }
+                });
+            },
+            |ui, _me| {
+                if done || handed {
+                    close = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked();
+                } else {
+                    if !auto {
+                        go = page::Page::new().primary_with(ui, t(Key::UpConfirmGo), cost.is_some()).1.clicked();
+                    }
+                    close = key::key(ui, t(Key::WizLater), Role::Secondary, true).clicked();
+                }
+            },
+        );
+        if close || out.esc {
+            self.ux.upgrade_open = false;
+            self.ux.upgrade_put_away = true;
+        } else if go {
+            // The one confirmation: from here the upgrade walks itself.
+            self.ux.upgrade_auto = true;
+            for k in crate::upgradex::WALKED {
+                self.shell.failed.remove(&k);
+            }
+            self.upgrade_walk(now);
+        }
+    }
+
+    /// The confirmed upgrade's next move, taken when nothing it waits on is running: a batch queued is estimated and
+    /// then sent (the send card's gate, without the card: the confirmation covered it); with nothing queued, the next
+    /// step is written (`Action::Upgrade`), or, while a step is written and not yet read on chain, the chain is read
+    /// again. Stops when done, and at any refusal but a fence not yet passed (which only waits for a later block).
+    pub(super) fn upgrade_walk(&mut self, now: f64) {
+        use crate::task::Kind;
+        use crate::upgradex::Stage;
+        if !self.ux.upgrade_auto {
+            return;
+        }
+        let stage = self.shell.upgrade.clone().unwrap_or(Stage::Nothing);
+        if matches!(stage, Stage::Nothing | Stage::Done | Stage::Handed) {
+            self.ux.upgrade_auto = false;
+            return;
+        }
+        if [Kind::Anchor, Kind::Audit, Kind::Ledger, Kind::Gas].iter().any(|k| self.shell.tasks.in_flight(*k)) {
+            return;
+        }
+        // Every step the walk starts (an estimate, a send, a written step's read of the chain) that is refused stops
+        // it, a fence not yet passed alone excepted: the refusal stays named on the card.
+        if crate::upgradex::WALKED.iter().any(|k| self.shell.failed.get(k).is_some_and(|f| f.which() != Some(crate::fault::Known::TooEarly))) {
+            self.ux.upgrade_auto = false;
+            return;
+        }
+        let n = self.shell.sendable_now();
+        if n > 0 {
+            if self.shell.gas.map(|(c, _)| c) == Some(n) {
+                self.act(Action::SendBatch { count: n }, now);
+            } else {
+                self.act(Action::EstimateGas { count: n }, now);
+            }
+            return;
+        }
+        match stage {
+            Stage::Anchor { .. } | Stage::Close | Stage::Genesis => {
+                if let Applied::Trouble(_) = self.act(Action::Upgrade, now) {
+                    self.ux.upgrade_auto = false;
+                }
+            }
+            Stage::Closing { .. } | Stage::Continuing { .. } => {
+                // Read the chain again, not more often than every few seconds.
+                if now - self.ux.upgrade_read_at > 5.0 {
+                    self.ux.upgrade_read_at = now;
+                    let _ = self.act(Action::Audit, now);
+                }
+            }
+            Stage::Nothing | Stage::Done | Stage::Handed => {}
+        }
     }
 
     /// Start the send sheet's gas estimate once the sheet is up. A failed estimate is reported on the sheet
@@ -935,252 +1353,6 @@ impl Win {
         }
     }
 
-    /// Import existing records: anchors this key sent earlier, or another key's anchors with that key holder's
-    /// signature; one switch per anchor, and "import n" writes one adoption entry.
-    fn adopt_sheet(&mut self, ctx: &egui::Context, now: f64) {
-        use crate::adoptx::RowState;
-        let want = self.typed.ad_key.trim().to_ascii_lowercase();
-        let other = !want.is_empty();
-        let formed = !other || crate::key::Address::parse(&want).is_some();
-        let busy = self.shell.tasks.in_flight(crate::task::Kind::Adopt);
-        let can_list = !self.shell.endpoints.is_empty() && (other || self.shell.audit.is_some());
-        if formed && can_list && !busy && self.ux.u3.adopt_asked.as_deref() != Some(want.as_str()) {
-            self.ux.u3.adopt_asked = Some(want.clone());
-            self.auto(Action::ListKeyAnchors { address: want.clone() }, now);
-        }
-        if self.ux.u3.sig_paste {
-            let pasted = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None }));
-            if let Some(p) = pasted {
-                self.typed.ad_sig = p.trim().to_string();
-                self.ux.u3.sig_paste = false;
-            }
-        }
-        let listed: Option<Vec<crate::adoptx::KeyAnchor>> = self.shell.key_anchors.as_ref().filter(|(a, _)| *a == want).map(|(_, r)| r.clone());
-        let failed = if listed.is_none() && !busy && self.ux.u3.adopt_asked.as_deref() == Some(want.as_str()) { self.shell.failed.get(&crate::task::Kind::Adopt).cloned() } else { None };
-        let key_of = |k: &crate::adoptx::KeyAnchor| format!("{}|{}", k.row.tx.to_ascii_lowercase(), k.row.content.to_ascii_lowercase());
-        let chosen: Vec<crate::adoptx::AnchorRow> = listed
-            .iter()
-            .flatten()
-            .filter(|k| k.state() == Some(RowState::Passed) && !self.ux.u3.adopt_off.contains(&key_of(k)))
-            .map(|k| k.row.clone())
-            .collect();
-        // Rows typed by hand join only once all of them pass the check against the current text.
-        let hand = self.typed.ad_rows.trim().to_string();
-        let hand_ok = !hand.is_empty()
-            && self.ux.u3.adopt_checked.as_deref() == Some(hand.as_str())
-            && self.shell.proofs_rows.as_deref() == Some(hand.as_str())
-            && self.shell.proofs.as_ref().map(|p| !p.is_empty() && p.iter().all(|x| x.ok())).unwrap_or(false);
-        let hand_rows: Vec<crate::adoptx::AnchorRow> = if hand_ok { crate::adoptx::rows_of(&hand).unwrap_or_default() } else { Vec::new() };
-        let mut all_rows = chosen.clone();
-        all_rows.extend(hand_rows);
-        // The other key holder's signature: the text follows the selection and the ledger head; a pasted signature
-        // is checked at once (`adoptx::cosigned`).
-        let head = self.shell.rows.as_ref().and_then(|(r, _)| r.iter().max_by_key(|x| x.seq).map(|x| x.id.clone()));
-        let me_key = self.shell.anchor;
-        let text = match (other, me_key, head.as_ref()) {
-            (true, Some(me), Some(h)) if !all_rows.is_empty() => Some(crate::adoptx::claim_text(&me, &all_rows, h)),
-            _ => None,
-        };
-        let sig = self.typed.ad_sig.trim().to_string();
-        let sig_ok = match (me_key, head.as_ref()) {
-            (Some(me), Some(h)) if other && !sig.is_empty() && !all_rows.is_empty() => Some(crate::adoptx::cosigned(&me, &all_rows, h, &want, &sig).is_ok()),
-            _ => None,
-        };
-        let chain = self.shell.settings.chain_id;
-        let chain_name = chain
-            .and_then(|c| crate::deploy::KNOWN.iter().find(|d| d.chain_id == c).map(|d| t(d.label).to_string()))
-            .or_else(|| chain.map(|c| c.to_string()))
-            .unwrap_or_default();
-        let book: Vec<String> = self.recent_addresses();
-        let n = all_rows.len();
-        let (mut go, mut close, mut select_all, mut verify_hand, mut paste) = (false, false, false, false, false);
-        let mut flip: Option<String> = None;
-        let mut copy: Option<String> = None;
-        let mut booked: Option<String> = None;
-        // Whose anchors: this machine's key, or another key (its address typed, the field kept while empty).
-        let mode_id = egui::Id::new("zikaron-adopt-other");
-        let other_mode = other || ctx.data(|d| d.get_temp::<bool>(mode_id)).unwrap_or(false);
-        let mut mode_to: Option<bool> = None;
-        // The anchors found: a head row (what they are, how many, "select all"), one row per anchor with its state
-        // and its switch, the raw values under details.
-        let list = |ui: &mut egui::Ui, off: &std::collections::BTreeSet<String>, flip: &mut Option<String>, select_all: &mut bool| {
-            let title = t(if other { Key::U3AdOnChain } else { Key::U3AdEarlier });
-            zikaron_ui::fields::rows(ui, |ui, f| match (&listed, &failed) {
-                (Some(rows), _) => {
-                    let count = fill2(Key::U3AdCount, &chain_name, &rows.len().to_string());
-                    let _ = f.line(ui, None, title, count.trim_start_matches(|ch: char| ch == '\u{b7}' || ch.is_whitespace()), false, false, c(C::Ink), |ui| {
-                        if !rows.is_empty() && key::key(ui, t(Key::U3AdSelectAll), Role::Secondary, true).clicked() {
-                            *select_all = true;
-                        }
-                    });
-                    if rows.is_empty() {
-                        let _ = f.info(ui, t(Key::Nothing), card::Show::Empty(""));
-                        return;
-                    }
-                    for k in rows {
-                        let state = k.state();
-                        let passed = state == Some(RowState::Passed);
-                        let on = passed && !off.contains(&key_of(k));
-                        let (say, tone) = match state {
-                            Some(RowState::Passed) => (t(Key::AuditPass), PillTone::Ok),
-                            Some(RowState::NoSuchTx) => (t(Key::U3AdNoTx), PillTone::Bad),
-                            Some(RowState::WrongSender) => (t(Key::U3AdWrongSender), PillTone::Bad),
-                            Some(RowState::WrongDigest) => (t(Key::U3AdWrongDigest), PillTone::Bad),
-                            Some(RowState::InLedger) => (t(Key::U3AdInLedger), PillTone::Grey),
-                            None => (t(Key::None_), PillTone::Grey),
-                        };
-                        // The anchor's time leads its row in the monospace face.
-                        let (row, flipped) = f.line(ui, None, "", "", false, false, c(C::Ink), |ui| {
-                            let s = toggle::switch(ui, on, passed).clicked();
-                            mark::pill(ui, say, tone);
-                            s
-                        });
-                        ui.painter().text(egui::pos2(row.rect.left(), row.rect.center().y), egui::Align2::LEFT_CENTER, crate::when::when(k.time), Type::MonoSmall.font(), c(C::Ink));
-                        if flipped {
-                            *flip = Some(key_of(k));
-                        }
-                    }
-                    let raw: Vec<(String, String)> = rows.iter().map(|k| (crate::when::when(k.time), fill2(Key::AdBlockAt, &k.block.to_string(), &crate::ledgerx::short(&k.row.content)))).collect();
-                    let raw_rows: Vec<(&str, Val)> = raw.iter().map(|(a, b)| (a.as_str(), Val::figure(b.clone()))).collect();
-                    details_row(ui, f, "adopt-rows-details", &raw_rows);
-                }
-                (None, Some(fl)) => {
-                    let _ = f.line(ui, Some(card::Lead::Mark(Mark::Bad)), title, fl.human(), false, false, c(C::Ink), |_| ());
-                }
-                (None, None) => {
-                    // Do not query an address still being typed: say what it should look like instead of "verifying".
-                    let say = if !formed {
-                        Key::FaultNextAddressShape
-                    } else if can_list {
-                        Key::VaultBusy
-                    } else {
-                        Key::U4ChainUnread
-                    };
-                    let _ = f.line(ui, None, title, t(say), false, false, c(C::Ink), |_| ());
-                }
-            });
-        };
-        let out = sheet::show(
-            ctx,
-            sheet::Spec::new("adopt", tk::SHEET_XWIDE),
-            self,
-            |ui, me| {
-                if let Some(i) = parts::title_seg(ui, t(Key::U3AdoptTitle), "adopt-mode", &[t(Key::U3AdOwnKey), t(Key::U3AdOtherKey)], usize::from(other_mode)) {
-                    mode_to = Some(i == 1);
-                }
-                let off = me.ux.u3.adopt_off.clone();
-                fields::stack(ui, |ui, st| {
-                    if other_mode {
-                        // Another key's anchors: its address (the address book beside it), the holder's signature (its
-                        // state, the text to send and the signature pasted back, both under details), then the anchors.
-                        st.field(ui, t(Key::IdAddress), None, None, |ui, w| {
-                            let heads: Vec<String> = book.iter().map(|a| head_tail(a)).collect();
-                            let items: Vec<menu::Item> = heads.iter().map(|h| menu::Item::Row(menu::Row { lead: t(Key::Address), label: h, mono: true, ..Default::default() })).collect();
-                            let spec = pick::Spec { hint: t(Key::SearchAddress), empty: t(Key::SearchNone), w: PICK_W, dates: None };
-                            let keep = |i: usize, q: &str, _: &str, _: &str| matches(q, &[&book[i]]);
-                            let mut picked = None;
-                            ui.allocate_ui_with_layout(egui::vec2(w, tk::INPUT_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                width::then(
-                                    ui,
-                                    |ui| picked = pick::key(ui, "adopt-book", t(Key::U3SeenBeforeDots), !book.is_empty(), true, &spec, &items, &keep),
-                                    |ui, room| fields::line(ui, &mut me.typed.ad_key, "0x\u{2026}", room, fields::Look { mono: true, ..Default::default() }),
-                                );
-                            });
-                            if let Some(i) = picked {
-                                booked = book.get(i).cloned();
-                            }
-                        });
-                        zikaron_ui::fields::rows(ui, |ui, f| {
-                            let (word, tone) = match sig_ok {
-                                None => (t(Key::U3AdWait), PillTone::Warn),
-                                Some(true) => (t(Key::AuditPass), PillTone::Ok),
-                                Some(false) => (t(Key::DeliveryMismatch), PillTone::Bad),
-                            };
-                            let _ = f.info(ui, t(Key::U3AdCosign), card::Show::Pill(word, tone));
-                            if f.act(ui, t(Key::ChannelText), "", key::Key::new(t(Key::U3AdCopy), Role::Secondary).enabled(text.is_some())).clicked() {
-                                copy = text.clone();
-                            }
-                            paste = f.act(ui, t(Key::U3AdSig), "", key::Key::new(t(Key::U3AdPaste), Role::Secondary)).clicked();
-                            details_row(
-                                ui,
-                                f,
-                                "adopt-sig-details",
-                                &[
-                                    (t(Key::ChannelText), text.clone().map(Val::mono).unwrap_or_else(|| Val::text(t(Key::None_)))),
-                                    (t(Key::U3AdSig), if sig.is_empty() { Val::text(t(Key::None_)) } else { Val::mono(sig.clone()) }),
-                                ],
-                            );
-                        });
-                    }
-                    list(ui, &off, &mut flip, &mut select_all);
-                    // Rows typed by hand: opened in place in its own group, what the check found on the fold's row.
-                    let proved = match (me.shell.proofs.as_ref(), me.shell.proofs_rows.as_deref()) {
-                        (Some(p), Some(rows)) if rows == hand => fill2(Key::SaidProofs, &p.len().to_string(), &p.iter().filter(|x| x.ok()).count().to_string()),
-                        _ => String::new(),
-                    };
-                    zikaron_ui::fields::rows(ui, |ui, f| {
-                        f.fold(ui, "adopt-hand", t(Key::U3AdByHand), &proved, |ui, f| {
-                            f.free(ui, |ui| input::area_hint(ui, &mut me.typed.ad_rows, 2, t(Key::AdHandHint)));
-                            f.keys(ui, |ui| verify_hand = key::key(ui, t(Key::U3AdCheckHand), Role::Secondary, !hand.is_empty() && !busy).clicked());
-                        });
-                    });
-                });
-            },
-            |ui, _me| {
-                go = page::Pen::new().press(ui, &fill1(Key::U3AdGo, &n.to_string()), n > 0).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
-            },
-        );
-        match mode_to {
-            Some(true) => {
-                ctx.data_mut(|d| d.insert_temp(mode_id, true));
-            }
-            // This machine's key: the address typed for another key is let go.
-            Some(false) => {
-                ctx.data_mut(|d| d.insert_temp(mode_id, false));
-                self.typed.ad_key.clear();
-                self.typed.ad_sig.clear();
-            }
-            None => {}
-        }
-        if close || out.esc || go {
-            ctx.data_mut(|d| d.insert_temp(mode_id, false));
-        }
-        if let Some(k) = flip {
-            if !self.ux.u3.adopt_off.remove(&k) {
-                self.ux.u3.adopt_off.insert(k);
-            }
-        }
-        if select_all {
-            self.ux.u3.adopt_off.clear();
-        }
-        if let Some(a) = booked {
-            self.typed.ad_key = a;
-        }
-        if let Some(x) = copy {
-            ctx.copy_text(x);
-            self.toasts.say(t(Key::U3CopiedText), Tone::Note, now);
-        }
-        if paste {
-            self.ux.u3.sig_paste = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-        }
-        if verify_hand {
-            self.ux.u3.adopt_checked = Some(hand.clone());
-            self.act(Action::VerifyAnchors { rows: hand }, now);
-        }
-        if close || out.esc {
-            self.ux.u3.form = None;
-        } else if go {
-            let rows: Vec<String> = all_rows.iter().map(crate::adoptx::line_of).collect();
-            // The co-signature is included only when it checked; without it the entries are still valid, just
-            // unproven.
-            let (attestor, attestation) = if sig_ok == Some(true) { (want.clone(), sig.clone()) } else { (String::new(), String::new()) };
-            self.ux.u3.form = None;
-            self.act(Action::AdoptAnchors { rows: rows.join("\n"), attestor, attestation }, now);
-        }
-    }
-
     /// Change key or hand over. Step one: the new key's address (scanned once well formed; a key that has sent
     /// anchors cannot be chosen), the kind and a statement. Step two: what will be written, the address under
     /// details, "back", and the commit.
@@ -1357,105 +1529,6 @@ impl Win {
                 // Refused: the sheet stays, shakes, and the refusal is reported.
                 _ => self.ux.sheet_shake = Some(now),
             }
-        }
-    }
-
-    /// Sign a claim for someone (the other key holder's side): paste the text they sent; the sheet shows how
-    /// many anchors (claimant, anchors and ledger head under details); sign with this machine's passcode; copy
-    /// the signature to send back.
-    fn attest_sheet(&mut self, ctx: &egui::Context, now: f64) {
-        let text = self.typed.at_text.trim().to_string();
-        if !text.is_empty() && self.ux.u3.at_read.as_deref() != Some(text.as_str()) && !self.shell.tasks.in_flight(crate::task::Kind::Adopt) {
-            self.ux.u3.at_read = Some(text.clone());
-            self.ux.u3.attest_trouble = match self.act(Action::ReadClaim { text: text.clone() }, now) {
-                Applied::Trouble(f) => Some(f),
-                _ => None,
-            };
-        }
-        let claim = self.shell.claim.clone().filter(|_| self.ux.u3.at_read.as_deref() == Some(text.as_str()) && !text.is_empty());
-        let signed = self.shell.attested.clone();
-        let busy = self.shell.tasks.in_flight(crate::task::Kind::Vault);
-        let trouble = self.ux.u3.attest_trouble.clone();
-        let pin_full = self.ux.pin.chars() == crate::keybox::PIN_LEN;
-        let (mut sign, mut close) = (false, false);
-        // The passcode's last character signs, as the key does.
-        let mut filled = false;
-        let mut copy: Option<String> = None;
-        let out = sheet::show(
-            ctx,
-            sheet::Spec::new("attest", tk::SHEET_W),
-            self,
-            |ui, me| {
-                sheet::title(ui, t(Key::U3AttestTitle), "");
-                // The text pasted (why it does not read under it); who claims and how many anchors, their details
-                // folded in the same group; then the passcode that signs, or the signature to copy back.
-                fields::stack(ui, |ui, st| {
-                    let line = trouble.as_ref().map(|f| (f.human(), true));
-                    st.field(ui, t(Key::U3AttestPaste), None, line, |ui, _| input::area(ui, &mut me.typed.at_text, 3));
-                    let Some((cl, blocks)) = &claim else { return };
-                    let anchors: Vec<String> = cl
-                        .rows
-                        .iter()
-                        .zip(blocks.iter())
-                        .map(|(r, b)| format!("{} \u{b7} {}", b.map(|x| x.to_string()).unwrap_or_else(|| t(Key::None_).to_string()), crate::ledgerx::short(&r.content)))
-                        .collect();
-                    let mut copied = None;
-                    zikaron_ui::fields::rows(ui, |ui, f| {
-                        copied = f.info(ui, t(Key::U3AttestWho), card::Show::Short(&cl.adopter));
-                        let _ = f.info(ui, t(Key::U3AttestAnchors), card::Show::Text(&fill1(Key::AnchorsN, &cl.rows.len().to_string())));
-                        details_row(
-                            ui,
-                            f,
-                            "attest-details",
-                            &[
-                                (t(Key::U3AttestWho), kv::Val::mono(cl.adopter.clone())),
-                                (t(Key::U3AttestAnchors), kv::Val::mono(anchors.join("\n"))),
-                                (t(Key::U3AttestHead), kv::Val::mono(cl.prev.clone())),
-                            ],
-                        );
-                    });
-                    tell_copied(ui.ctx(), copied);
-                    match &signed {
-                        Some((_, s)) => {
-                            zikaron_ui::fields::rows(ui, |ui, f| {
-                                if f.act(ui, t(Key::U3AttestDone), "", key::Key::new(t(Key::U3AdCopy), Role::Secondary)).clicked() {
-                                    copy = Some(s.clone());
-                                }
-                            });
-                        }
-                        None => {
-                            let row = pin_field(st, ui, t(Key::U3AttestPin), None, "attest-pin", &mut me.ux.pin, me.ux.pin_shake, !busy);
-                            filled = row.full && row.changed;
-                        }
-                    }
-                });
-            },
-            |ui, _me| {
-                if signed.is_some() {
-                    close = page::Page::new().primary(ui, t(Key::CfBack)).1.clicked();
-                } else {
-                    sign = page::Pen::new().press(ui, t(Key::U3AdSig), claim.is_some() && pin_full && !busy).clicked();
-                    close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
-                }
-            },
-        );
-        if let Some(x) = copy {
-            ctx.copy_text(x);
-            self.toasts.say(t(Key::U3CopiedSig), Tone::Note, now);
-        }
-        sign |= filled && claim.is_some() && !busy;
-        if sign {
-            let pin = std::mem::take(&mut self.ux.pin);
-            let r = self.act(Action::AttestFor { text: text.clone(), pin }, now);
-            self.vault_or(VaultSite::Attest, r, now);
-        }
-        if close || out.esc {
-            self.ux.u3.form = None;
-            self.typed.at_text.clear();
-            self.ux.u3.at_read = None;
-            self.ux.u3.attest_trouble = None;
-            self.shell.attested = None;
-            self.ux.pin.clear();
         }
     }
 

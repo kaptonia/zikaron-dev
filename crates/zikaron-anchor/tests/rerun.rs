@@ -189,7 +189,7 @@ fn a_send_lands_its_hash_before_the_broadcast() {
             landed.push((n, *h));
             Ok(())
         };
-        let got = send::anchor_landed(&mut ep, &key, 31337, send::Form::Bare, None, &[[0xaa; 32]], None, std::time::Duration::ZERO, nonce, &mut land);
+        let got = send::anchor_landed(&mut ep, &key, 31337, send::Form::Registry, Some([0x11; 20]), &[[0xaa; 32]], None, std::time::Duration::ZERO, nonce, &mut land);
         (got.map(|(s, _)| s.tx), landed, asked)
     };
     let (got, landed, asked) = go(sends, None, false);

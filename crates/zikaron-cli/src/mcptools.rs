@@ -14,21 +14,22 @@ pub static TABLE: Table = Table {
     paths: &PATHS,
     joined: &JOINED,
     sends: &SENDS,
+    alone_home: ALONE_HOME,
+    alone_more: &[],
     told,
 };
 
 /// The verbs the desktop does under `--home` (`verbs::HOME`) that are no write tool: `init` (the home has its genesis
-/// already) and `attest` (it asks for the passcode, on the desktop alone). Every other row of `HOME` is a write tool.
-const NOT_WRITES: [&str; 2] = ["init", "attest"];
+/// already). Every other row of `HOME` is a write tool.
+const NOT_WRITES: [&str; 1] = ["init"];
 
 /// The read tools, each with the flags of its row it does not take.
-const READS: [(&str, &[&str]); 9] = [
+const READS: [(&str, &[&str]); 8] = [
     ("show", &[]),
     ("audit", &["out"]),
-    ("scan", &["endpoint", "fixture", "basis", "adoptions", "proxy"]),
+    ("scan", &["endpoint", "fixture", "basis", "proxy"]),
     ("check-grant", &[]),
     ("chain-check", &[]),
-    ("depth", &[]),
     ("badge", &["encode"]),
     ("kit-verify", &["ledger", "key"]),
     ("contract", &[]),
@@ -47,14 +48,15 @@ const HOME_OPTIONAL: [&str; 1] = ["kit-verify"];
 const AS_HOME: [(&str, &str); 1] = [("scan", "ledger")];
 
 /// The parameters whose values are paths (any tool when the tool is empty).
-const PATHS: [(&str, &str); 13] = [
+const PATHS: [(&str, &str); 14] = [
     ("", "home"),
     ("", "ledger"),
     ("", "input"),
     ("", "fragment"),
+    ("", "book"),
     ("history", "file"),
-    ("adopt", "anchors"),
     ("kit-export", "out"),
+    ("grant-package", "out"),
     ("kit-verify", "kit"),
     ("kit-verify", "originals-to"),
     ("show", "path"),
@@ -66,6 +68,9 @@ const PATHS: [(&str, &str); 13] = [
 /// A `hop` is one path or two joined by `=`.
 const JOINED: [&str; 1] = ["hop"];
 
+/// A write tool with the credential names its home's ledger folder (`--ledger <home>/ledger`, section 12).
+const ALONE_HOME: (&str, &str) = ("ledger", zikaron_seal::envelope::LEDGER_DIR);
+
 /// `anchor` sends this home's queue, spending this identity's gas when sending is automatic.
 const SENDS: [&str; 1] = ["anchor"];
 
@@ -75,7 +80,6 @@ fn told(tool: &str) -> &'static str {
         "history" => ("为一个文件在本家账本里记一条存证", "Record a file in this home's ledger"),
         "grant" => ("签发一份授权", "Issue a grant"),
         "revoke" => ("撤销一份授权", "Revoke a grant"),
-        "adopt" => ("收编已在链上的存证", "Adopt anchors already on chain"),
         "annotate" => ("给一条记录添加注记", "Annotate a record"),
         "retract" => ("删除一条记录(写一条撤回)", "Retract a record (write a retraction)"),
         "kit-export" => ("把记录包导出到给定位置;给了接收方即加密给它", "Export a record kit to the given place; given a recipient, encrypt it to them"),
@@ -88,13 +92,14 @@ fn told(tool: &str) -> &'static str {
         "scan" => ("读链上的存证,用本家的链设置", "Read anchors on chain with this home's chain settings"),
         "check-grant" => ("核验一份授权", "Check a grant"),
         "chain-check" => ("核验一条转授权链", "Check a chain of grants"),
-        "depth" => ("读一条记录的上链深度", "Read an entry's anchoring depth"),
         "badge" => ("解读一份授权码", "Decode a grant code"),
         "kit-verify" => (
             "核验一份记录包,加密的经本家打开;给了位置即把原件取到那里",
             "Verify a record kit, an encrypted one opened through this home; given a place, take its originals out there",
         ),
         "contract" => ("读命令行的契约:动词、旗与退出码", "Read the command line's contract: verbs, flags and exit codes"),
+        "grant-package" => ("把一份授权导出为授权包;给了根地址即加密给它", "Export a grant as a grant package; given a root, encrypt it to its key"),
+        "clean" => ("列出或清理本机未加密的导出件", "List or clear this machine's plain exports"),
         _ => ("", ""),
     };
     out::say(zh, en)

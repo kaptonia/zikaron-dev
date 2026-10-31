@@ -24,7 +24,7 @@ use crate::roles::Role;
 use std::path::{Path, PathBuf};
 use zikaron::json::Value;
 
-pub use zikaron_seal::identities::{Kind, NO_BACKUP_AT, NO_CREATED, NO_LABEL, SHAPE, UNSEATED};
+pub use zikaron_seal::identities::{Kind, Office, NO_BACKUP_AT, NO_CREATED, NO_LABEL, SHAPE, SHAPE_V1, UNSEATED};
 use zikaron_seal::identities::{Book, Line};
 
 fn seat_of(s: &str) -> Option<Role> {
@@ -77,8 +77,11 @@ pub struct Row {
     /// The identity's name: the address of an occupied seat (`0x` plus 40 lowercase hex); the author seat's
     /// when both are occupied.
     pub id: String,
-    /// Which seats this identity's keys occupy (kind and slot shape follow from it).
+    /// Which seats this identity's keys occupy, each by its root (kind and slot shape follow from it).
     pub keys: Keys,
+    /// Each occupied seat's key in office, as the register names it (`None`: the seat's root, generation 0).
+    pub author_office: Option<Office>,
+    pub grantee_office: Option<Office>,
     /// The author seat's home; [`UNSEATED`] when empty.
     pub author_home: String,
     /// The grantee seat's home; [`UNSEATED`] when empty.
@@ -148,9 +151,27 @@ impl Row {
         self.keys.kind()
     }
 
-    /// The signing address of this seat; `None` for an empty seat.
+    /// This seat's root: the address it is known by everywhere outside (the identity page, the address book,
+    /// "copy address", the backup folder, the mirror, the record index), for as long as it lives; `None` for an
+    /// empty seat.
     pub fn address(&self, seat: Role) -> Option<Address> {
         self.keys.address(seat)
+    }
+
+    /// This seat's key in office: its generation and the key that signs and anchors for it; `None` for an empty
+    /// seat.
+    pub fn office(&self, seat: Role) -> Option<Office> {
+        let root = self.address(seat)?;
+        let written = match seat {
+            Role::Author => self.author_office.clone(),
+            Role::Grantee => self.grantee_office.clone(),
+        };
+        Some(written.unwrap_or(Office::root(root.0)))
+    }
+
+    /// The key in office's address: what signs and anchors for this seat.
+    pub fn current(&self, seat: Role) -> Option<Address> {
+        self.office(seat).map(|o| Address(o.current))
     }
 
     /// The seats this row occupies (in [`Role::ALL`] order).
@@ -173,14 +194,34 @@ impl Row {
         Some(PathBuf::from(h))
     }
 
-    /// Which slot this seat's key lives in; `None` for an empty seat.
+    /// Which slot this seat's signing key lives in (the key in office's); `None` for an empty seat.
     pub fn account(&self, seat: Role) -> Option<String> {
-        Some(crate::places::key_slot(&self.address(seat)?))
+        Some(crate::places::key_slot(&self.current(seat)?))
+    }
+
+    /// The slots this identity signs and recovers with: each seat's key in office, and the seed of a recovery-word
+    /// identity. A key that held a seat before may be gone (removed on purpose once the seat moved on) and the identity
+    /// still signs.
+    pub fn needed_accounts(&self) -> Vec<String> {
+        let mut v: Vec<String> = Role::ALL.iter().filter_map(|r| self.account(*r)).collect();
+        v.dedup();
+        if self.kind() == Kind::Words {
+            v.push(crate::places::seed_slot(&self.id));
+        }
+        v
     }
 
     /// Every slot this identity occupies (dropped one by one on delete).
     pub fn accounts(&self) -> Vec<String> {
         let mut v: Vec<String> = Role::ALL.iter().filter_map(|r| self.account(*r)).collect();
+        // The keys that held a seat before, and one made ready to take it next: this identity's slots too.
+        for r in Role::ALL {
+            if let Some(o) = self.office(r) {
+                for a in o.former.iter().chain(o.next.iter()) {
+                    v.push(crate::places::key_slot(&Address(*a)));
+                }
+            }
+        }
         v.dedup();
         if self.kind() == Kind::Words {
             v.push(crate::places::seed_slot(&self.id));
@@ -265,6 +306,8 @@ impl Registry {
                     id: r.id.clone(),
                     author: r.address(Role::Author).map(|a| a.0),
                     grantee: r.address(Role::Grantee).map(|a| a.0),
+                    author_office: r.office(Role::Author),
+                    grantee_office: r.office(Role::Grantee),
                     author_home: r.author_home.clone(),
                     grantee_home: r.grantee_home.clone(),
                     backed_words: r.backed_words,
@@ -280,6 +323,7 @@ impl Registry {
             current: self.current.as_ref().map(|(id, seat)| (id.clone(), seat.as_str())),
             lines,
             left: self.left.iter().map(|(id, seat, home)| (id.clone(), seat.as_str(), home.clone())).collect(),
+            upgraded: false,
         }
         .to_bytes()
     }
@@ -288,7 +332,14 @@ impl Registry {
     /// (`zikaron_seal::identities::Book::parse`); here its seats become keys and roles and the network cell a
     /// choice. Recovery-word rows read as [`Keys::Both`]; an existing key occupies one seat ([`Keys::One`]).
     pub fn parse(bytes: &[u8]) -> Result<Registry, String> {
+        Registry::parse_shaped(bytes).map(|(r, _)| r)
+    }
+
+    /// [`Registry::parse`], and whether the bytes were the earlier register (`identities/1`), which the reader
+    /// writes back once in this version's shape (`register::read`).
+    pub fn parse_shaped(bytes: &[u8]) -> Result<(Registry, bool), String> {
         let book = Book::parse(bytes)?;
+        let upgraded = book.upgraded;
         let role = |w: &str| seat_of(w).ok_or_else(|| w.to_string());
         let mut rows = Vec::with_capacity(book.lines.len());
         for l in book.lines {
@@ -315,6 +366,9 @@ impl Registry {
             rows.push(Row {
                 id: l.id,
                 keys,
+                // Generation 0 with no rotation under way is the root in office itself, held as no office of its own.
+                author_office: l.author_office.filter(|o| o.generation != 0 || o.next.is_some() || !o.former.is_empty()),
+                grantee_office: l.grantee_office.filter(|o| o.generation != 0 || o.next.is_some() || !o.former.is_empty()),
                 author_home: l.author_home,
                 grantee_home: l.grantee_home,
                 backed_words: l.backed_words,
@@ -331,8 +385,86 @@ impl Registry {
             None => None,
         };
         let left = book.left.into_iter().map(|(id, seat, home)| Ok((id, role(seat)?, home))).collect::<Result<_, String>>()?;
-        Ok(Registry { current, rows, left })
+        Ok((Registry { current, rows, left }, upgraded))
     }
+}
+
+/// The office written on a row's seat, for a change of it.
+fn office_mut(row: &mut Row, seat: Role) -> Result<&mut Option<Office>, Fault> {
+    if row.address(seat).is_none() {
+        return Err(Fault::known(Known::SeatUnseated, crate::lang::t(crate::lang::Key::IdSeatEmpty).to_string()));
+    }
+    Ok(match seat {
+        Role::Author => &mut row.author_office,
+        Role::Grantee => &mut row.grantee_office,
+    })
+}
+
+/// Name the key made ready to take this seat next (`None`: the change is given up), in the given table (written by
+/// the caller, `register::change`). Its key is in the vault already; nothing signs with it until the succession that
+/// names it is written ([`take_office`]).
+pub fn set_next(reg: &mut Registry, id: &str, seat: Role, next: Option<Address>) -> Result<Row, Fault> {
+    let row = reg.rows.iter_mut().find(|r| r.id.eq_ignore_ascii_case(id)).ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    let now = row.office(seat).ok_or_else(|| Fault::known(Known::SeatUnseated, id.to_string()))?;
+    let slot = office_mut(row, seat)?;
+    let mut o = now;
+    o.next = next.map(|a| a.0);
+    *slot = if o.generation == 0 && o.next.is_none() && o.former.is_empty() { None } else { Some(o) };
+    Ok(row.clone())
+}
+
+/// The key made ready takes the seat: the succession naming it is written. The key it replaces joins the former keys
+/// (unless it is the root), the generation moves one on, and nothing is ready next.
+pub fn take_office(reg: &mut Registry, id: &str, seat: Role) -> Result<Row, Fault> {
+    let row = reg.rows.iter_mut().find(|r| r.id.eq_ignore_ascii_case(id)).ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    let root = row.address(seat).ok_or_else(|| Fault::known(Known::SeatUnseated, id.to_string()))?;
+    let now = row.office(seat).ok_or_else(|| Fault::known(Known::SeatUnseated, id.to_string()))?;
+    let next = now.next.ok_or_else(|| Fault::known(Known::NoIdentity, format!("{id} next")))?;
+    let mut former = now.former.clone();
+    if now.current != root.0 && !former.contains(&now.current) {
+        former.push(now.current);
+    }
+    *office_mut(row, seat)? = Some(Office { generation: now.generation + 1, current: next, next: None, former });
+    Ok(row.clone())
+}
+
+/// Whether a seat holds a ledger: its home is there and its ledger has its first entry. A seat with no home, or a home
+/// whose ledger is empty, has no succession to write: its root itself moves to new words.
+pub fn holds_ledger(row: &Row, seat: Role) -> bool {
+    row.home(seat).and_then(|h| crate::home::Home::open(&h).ok()).is_some_and(|home| crate::ledgerx::head(&home).ok().flatten().is_some())
+}
+
+/// Give a grantee seat that holds no ledger a new root (`new`, its key in the vault already): an identity that changes
+/// its recovery words moves every seat to the new words, and a seat with no ledger has no succession to write, so its
+/// root itself is the new words' key. The root it had stays a former key, to open what was sealed to it. Only a
+/// grantee seat beside an author seat moves so: the identity is named by its author seat's root, which never changes
+/// here, so the identity keeps its name, its seed slot and its key slots.
+pub fn reroot(reg: &mut Registry, id: &str, new: Address) -> Result<Row, Fault> {
+    let row = reg.rows.iter_mut().find(|r| r.id.eq_ignore_ascii_case(id)).ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    let Keys::Both { author, grantee } = row.keys else { return Err(Fault::known(Known::IdentitiesShape, id.to_string())) };
+    // A seat holding a ledger moves by a succession, never by a new root.
+    if holds_ledger(row, Role::Grantee) {
+        return Err(Fault::known(Known::IdentitiesShape, id.to_string()));
+    }
+    row.keys = Keys::Both { author, grantee: new };
+    row.grantee_office = Some(Office { generation: 0, current: new.0, next: None, former: vec![grantee.0] });
+    Ok(row.clone())
+}
+
+/// Name the seat's key in office as its ledger reads it (a key recovered from recovery words, its generation the
+/// ledger's count of the seat's moves): the keys of this identity that held it before stay former keys.
+pub fn put_office(reg: &mut Registry, id: &str, seat: Role, generation: u64, current: Address) -> Result<Row, Fault> {
+    let row = reg.rows.iter_mut().find(|r| r.id.eq_ignore_ascii_case(id)).ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    let root = row.address(seat).ok_or_else(|| Fault::known(Known::SeatUnseated, id.to_string()))?;
+    let now = row.office(seat).ok_or_else(|| Fault::known(Known::SeatUnseated, id.to_string()))?;
+    let mut former = now.former.clone();
+    if now.current != root.0 && now.current != current.0 && !former.contains(&now.current) {
+        former.push(now.current);
+    }
+    former.retain(|a| *a != current.0);
+    let generation = if current == root { 0 } else { generation.max(1) };
+    *office_mut(row, seat)? = if generation == 0 && former.is_empty() { None } else { Some(Office { generation, current: current.0, next: None, former }) };
+    Ok(row.clone())
 }
 
 /// Which row and seat is current now.
@@ -403,6 +535,11 @@ pub struct Fresh {
 }
 
 impl Fresh {
+    /// The words' entropy, for the vault and the derivation alone.
+    pub(crate) fn entropy(&self) -> &[u8; ENTROPY_BYTES] {
+        &self.entropy
+    }
+
     /// A copy handed to the background task (each wiped when dropped). Not `Clone`: copying a secret must be
     /// written out at the call site.
     pub fn twin(&self) -> Fresh {
@@ -533,7 +670,7 @@ pub fn meets(reg: &Registry, keys: &Keys, label: &str) -> Result<Option<Row>, Fa
 /// judged by slots, not by the registry row: after a machine change, a vault reset or a test cleanup, the row
 /// can remain while the slots are gone, and the identity can no longer sign here.
 pub fn slots_present(row: &Row) -> Result<bool, Fault> {
-    for acct in row.accounts() {
+    for acct in row.needed_accounts() {
         // `present` checks slot names only (no master key), so it answers while the vault is locked or
         // absent, as the "key not in the local vault" line and the first-run lamps need.
         if !crate::keybox::present(&acct)? {
@@ -574,7 +711,7 @@ fn seat_in_use(reg: &Registry) -> Role {
 /// the source of truth.
 fn verify_back(row: &Row) -> Result<(), Fault> {
     for seat in row.keys.seats() {
-        let (Some(acct), Some(want)) = (row.account(seat), row.address(seat)) else { continue };
+        let (Some(acct), Some(want)) = (row.account(seat), row.current(seat)) else { continue };
         match crate::key::load_at(&acct)? {
             Some(s) if s.address() == Some(want) => {}
             _ => return Err(Fault::known(Known::KeyNotStored, acct)),
@@ -603,14 +740,31 @@ fn enroll(reg: &mut Registry, row: Row) -> Result<Row, Fault> {
 /// registry row in the given table (written by the caller, `register::change`); the current seat becomes its
 /// author seat. Collisions with the register are judged by [`meets`] under the given name (`label`).
 pub fn add_words(reg: &mut Registry, f: &Fresh, backed_words: bool, label: &str) -> Result<Row, Fault> {
+    add_words_rooted(reg, f, backed_words, label, [None, None])
+}
+
+/// The words' two seat keys (group 0), each seat's address it is known by: its root as the family's succession book
+/// reads it for that key (`roots`, author then grantee; `None`: the key is its own root). New recovery words that took a
+/// seat over (a key change) recover a key in office whose root is another key.
+pub fn derived_pair(f: &Fresh) -> Option<(Address, Address)> {
+    let a = crate::key::derived(&f.entropy, Role::Author)?.address()?;
+    let g = crate::key::derived(&f.entropy, Role::Grantee)?.address()?;
+    Some((a, g))
+}
+
+/// [`add_words`], each seat named by the root given for its key (`roots`, author then grantee), its key in office the
+/// words' key: the identity of new recovery words whose seats' roots the family's succession book names.
+pub fn add_words_rooted(reg: &mut Registry, f: &Fresh, backed_words: bool, label: &str, roots: [Option<Address>; 2]) -> Result<Row, Fault> {
     let malformed = || Fault::known(Known::KeyMalformed, crate::lang::t(crate::lang::Key::Tail013).to_string());
     let author = crate::key::derived(&f.entropy, Role::Author).ok_or_else(malformed)?;
     let grantee = crate::key::derived(&f.entropy, Role::Grantee).ok_or_else(malformed)?;
     let a = author.address().ok_or_else(malformed)?;
     let g = grantee.address().ok_or_else(malformed)?;
+    let (ra, rg) = (roots[0].unwrap_or(a), roots[1].unwrap_or(g));
+    let office = |root: Address, key: Address| (root != key).then(|| Office { generation: 1, current: key.0, next: None, former: Vec::new() });
     // The same words and kind with missing slots: fill the slots, keep the row. Anything else the register
     // already has is refused by name (`meets`).
-    if let Some(had) = meets(reg, &Keys::Both { author: a, grantee: g }, label)? {
+    if let Some(had) = meets(reg, &Keys::Both { author: ra, grantee: rg }, label)? {
         if !crate::keybox::present(&crate::places::seed_slot(&had.id))? {
             crate::keybox::put(&crate::places::seed_slot(&had.id), &f.entropy)?;
         }
@@ -621,12 +775,14 @@ pub fn add_words(reg: &mut Registry, f: &Fresh, backed_words: bool, label: &str)
         fill_key(&crate::places::key_slot(&g), &grantee)?;
         return restored(reg, had, backed_words, false);
     }
-    let id = a.hex();
+    let id = ra.hex();
     let row = Row {
         author_home: crate::home::identity_home(&id, Role::Author)?.display().to_string(),
         grantee_home: crate::home::identity_home(&id, Role::Grantee)?.display().to_string(),
         id,
-        keys: Keys::Both { author: a, grantee: g },
+        keys: Keys::Both { author: ra, grantee: rg },
+        author_office: office(ra, a),
+        grantee_office: office(rg, g),
         backed_words,
         backed_file: false,
         backup_at: NO_BACKUP_AT.to_string(),
@@ -678,6 +834,8 @@ pub fn add_existing(reg: &mut Registry, s: &Secret, seat: Role, backed_file: boo
         grantee_home,
         id,
         keys: Keys::One { seat, addr: a },
+        author_office: None,
+        grantee_office: None,
         backed_words: false,
         backed_file,
         backup_at: NO_BACKUP_AT.to_string(),
@@ -980,6 +1138,8 @@ mod tests {
         Row {
             id: addr.hex(),
             keys,
+            author_office: None,
+            grantee_office: None,
             author_home: format!("/x/{a}/author"),
             grantee_home: match kind {
                 Kind::Words => format!("/x/{a}/grantee"),

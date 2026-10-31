@@ -13,7 +13,7 @@ pub(super) fn record_work(shell: &mut Shell, note_md: &str, target: Option<&crat
         })?;
     let m = crate::anchorx::mode();
     let body = crate::anchorx::history_body_for(&content, &m, note_md, target);
-    let id = append_entry(shell, zikaron::tokens::EntryType::History, body)?;
+    let id = append_entry(shell, zikaron_glue::book::Kind::History, body)?;
     let n = queue_it(shell, &id);
     // A signed file is recorded in the local index (file name and path).
     if let Some(c) = shell.content.clone().filter(|c| c.source == crate::anchorx::Source::File) {
@@ -61,7 +61,7 @@ pub(super) fn record_files(
     for (i, (p, c)) in files.into_iter().enumerate() {
         let one = c.and_then(|c| {
             let body = crate::anchorx::history_body_for(&c.digest, &m, note_md, target);
-            append_entry(shell, zikaron::tokens::EntryType::History, body).map(|id| (c, id))
+            append_entry(shell, zikaron_glue::book::Kind::History, body).map(|id| (c, id))
         });
         match one {
             Ok((c, id)) => {
@@ -85,7 +85,7 @@ pub(super) fn index_record(shell: &mut Shell, c: &crate::anchorx::Content, id: &
             .pile()?
             .items
             .iter()
-            .filter_map(|b| zikaron::entry::check(b).ok())
+            .filter_map(|b| zikaron_glue::book::check(b).ok())
             .find(|e| e.id_hex().eq_ignore_ascii_case(id))
             .map(|e| e.seq)
             .unwrap_or(0);

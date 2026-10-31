@@ -26,8 +26,11 @@ use std::path::Path;
 
 pub use crate::onefile::Bad;
 
-/// File header.
-pub const MAGIC: &str = "zikaron-kit-file/1\n";
+/// File header (kit law §4.1a; spelled once, in the kit/2 core).
+pub const MAGIC: &str = match std::str::from_utf8(zikaron_kit::v2::tokens::ONE_FILE_MAGIC) {
+    Ok(m) => m,
+    Err(_) => panic!("the one-file head of kit law §4.1a is ASCII"),
+};
 /// Grant file extension (without the dot).
 pub const EXT: &str = "zkgrant";
 /// Record package extension (without the dot).
@@ -217,7 +220,7 @@ mod tests {
         shuffled.reverse();
         assert_eq!(a, encode(&shuffled), "同一份枚举装出同一份字节");
         let back = decode(&a).ok().expect("拆得开");
-        assert!(matches!(zikaron_kit::kitdir::verify_enumeration(&back), zikaron_kit::kitdir::KitVerdict::Ok { .. }));
+        assert!(matches!(zikaron_kit::v2::kit::verify_kit(&back.iter().cloned().collect()), zikaron_kit::v2::kit::KitVerdict::Ok { .. }));
         assert_eq!(back[0].0, crate::names::MANIFEST, "清单在先");
     }
 
@@ -264,7 +267,7 @@ mod tests {
         let at = flipped.windows(5).position(|w| w == b"hello").expect("有这一段");
         flipped[at] ^= 1;
         let back = decode(&flipped).ok().expect("拆得开");
-        assert!(matches!(zikaron_kit::kitdir::verify_enumeration(&back), zikaron_kit::kitdir::KitVerdict::Fail { .. }));
+        assert!(matches!(zikaron_kit::v2::kit::verify_kit(&back.iter().cloned().collect()), zikaron_kit::v2::kit::KitVerdict::Fail { .. }));
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {
@@ -289,7 +292,7 @@ mod tests {
         let left: Vec<String> = std::fs::read_dir(&w).ok().expect("列").filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left, vec!["k.zkit".to_string()], "排版那一份文件夹清掉了");
         assert_eq!(unpack_to(&w.join("k.zkit"), &w.join("back")), Ok(landed.files + 1), "清单与各件逐件读出");
-        assert!(matches!(zikaron_kit::kitdir::verify_kit(&w.join("back")), zikaron_kit::kitdir::KitVerdict::Ok { .. }));
+        assert!(crate::book::kit_verdict(&w.join("back")).is_ok());
         assert_eq!(std::fs::read(w.join("back/files/big.bin")).ok(), Some(big));
         // An existing target: refused, untouched.
         let before = std::fs::read(w.join("k.zkit")).ok();

@@ -46,8 +46,6 @@ impl Win {
         let in_pick: Vec<crate::ledgerx::Row> = rows.iter().filter(|r| picked.iter().any(|i| i.eq_ignore_ascii_case(&r.id))).cloned().collect();
         let mut open_picker = false;
         let mut anchor_now: Vec<(String, bool)> = Vec::new();
-        let reading_work = in_pick.iter().find(|r| r.kind == zikaron::tokens::EntryType::History).and_then(|r| r.work.clone().map(|w| (w, r.seq, human_summary(r))));
-        let mut read_depth: Option<String> = None;
         let mut blocked = false;
         // Files dropped on the page are attachments (the page takes drops itself; none while a sheet is up).
         let mut got: Vec<String> = if sheet::up(ui.ctx()) { Vec::new() } else { drop::take_dropped(ui.ctx()) };
@@ -218,38 +216,15 @@ impl Win {
                         if f.switch(ui, t(Key::KitAddressed), "", sealed, true) {
                             self.ux.u3.kit_addressed = !sealed;
                         }
+                        // A ledger with an old segment: its `zikaron/1` entries also go as a package 0.1.x reads.
+                        let old = self.shell.rows.as_ref().is_some_and(|(r, _)| r.iter().any(|x| x.law == zikaron_glue::book::Law::One));
+                        if old && f.switch(ui, t(Key::KitCompanion), "", !self.ux.u3.kit_no_companion, true) {
+                            self.ux.u3.kit_no_companion = !self.ux.u3.kit_no_companion;
+                        }
                     });
                 });
             }
             card::Side::Side => {
-                // The reading against its baseline (kit law §9): shown only here; the export carries none of it.
-                if let Some((work, seq, name)) = reading_work.clone() {
-                    let depth = self.shell.depth.clone().filter(|(w, _)| w.eq_ignore_ascii_case(&work)).map(|(_, v)| crate::depthx::three(v));
-                    let phase = self.phase_of(crate::task::Kind::Depth);
-                    stagger(ui, 5, |ui| {
-                        card::section(ui, t(Key::KitReadingTitle), "", |ui| {
-                            card::form(ui, |ui, f| {
-                                let _ = f.info(ui, &fill1(Key::KitReadingOf, &format!("#{seq} \u{b7} {name}")), card::Show::Empty(""));
-                                match &depth {
-                                    Some(x) => {
-                                        let first = x.earliest.map(crate::when::day).unwrap_or_else(|| t(Key::None_).to_string());
-                                        let _ = f.info(ui, t(Key::U3FirstAnchored), card::Show::Mono(&first));
-                                        let _ = f.info(ui, t(Key::U3Deepest), card::Show::Text(&x.deepest.to_string()));
-                                        let _ = f.info(ui, t(Key::U3Continuity), card::Show::Text(&format!("{} / {}", x.anchored, x.span)));
-                                        let basis = if x.label.is_empty() { t(Key::None_).to_string() } else { label_human(&x.label) };
-                                        let _ = f.info(ui, &fill1(Key::KitReadingBasis, &basis), card::Show::Empty(""));
-                                    }
-                                    None => {
-                                        if f.act(ui, t(Key::U3Deepest), "", key::Key::new(t(Key::DoReadDepth), Role::Secondary).phase(phase)).clicked() {
-                                            read_depth = Some(work.clone());
-                                        }
-                                    }
-                                }
-                            });
-                            self.stage_line(ui, crate::task::Kind::Depth);
-                        });
-                    });
-                }
                 stagger(ui, 6, |ui| self.kits_index(ui));
             }
         });
@@ -267,7 +242,8 @@ impl Win {
             });
             self.stage_line(ui, crate::task::Kind::Kit);
             if let Some(Done::Kit { entries, files, left_out, unreadable, .. }) = self.shell.kit.clone() {
-                motion::swap(ui, egui::Id::new("kit-made"), 1, |ui| {
+                // The banner enters as it appears (an entrance, not a swap: its content has no key to change).
+                motion::stagger(ui, egui::Id::new("kit-made"), 1, 0, |ui| {
                     states::banner(ui, states::Banner::Ok, &fill2(Key::KitMadeBanner, &entries.to_string(), &files.to_string()), |_| ());
                 });
                 for p in &left_out {
@@ -300,9 +276,6 @@ impl Win {
             self.back(now);
         }
         let export = self.kit_sheets(ui.ctx(), in_pick.len(), ready);
-        if let Some(work) = read_depth {
-            self.act(Action::ReadDepth { work }, now);
-        }
         if !anchor_now.is_empty() {
             // Queue the entries not yet queued, then open the confirmation for the last of them.
             for (id, fresh) in &anchor_now {
@@ -367,6 +340,7 @@ impl Win {
                 recipient: if sealed { self.typed.kit_to.trim().to_string() } else { String::new() },
                 recipient_key: if sealed { self.typed.kit_to_key.trim().to_string() } else { String::new() },
                 originals: "none".to_string(),
+                companion: !self.ux.u3.kit_no_companion,
             };
             // The sheet stays up, its key running, until the export lands (an encrypted one's key shows its check a
             // moment first).

@@ -4,9 +4,9 @@
 //! Every free name this crate prints (keys, refusals, exit names, field names) is written once in this file;
 //! everything else uses these `as_str()`. `CLI-SCHEMA.md` is the readable form of these tables.
 //!
-//! The law's own bytes are not copied: `zikaron/1` comes from [`zikaron::tokens::SPEC`], the seven type names
-//! from [`zikaron::tokens::EntryType::as_str`], signing domains from [`zikaron::tokens::Domain::as_str`], the
-//! three kit specs and `KIT_OK` / `BADGE_OK` from [`zikaron_kit::tokens`].
+//! The law's own bytes are not copied: the spec literals, the type names and the signing domains come from the
+//! one ledger reading (`zikaron_glue::book::{Law, Kind}`, each core's own table), the kit specs and `KIT_OK` /
+//! `BADGE_OK` from [`zikaron_kit::tokens`].
 
 /// Exit codes. Five, closed.
 ///
@@ -86,6 +86,12 @@ pub enum Reason {
     /// More than one entry at the highest seq: the ledger forked, and this layer does not guess which to
     /// follow.
     TipForked,
+    /// The ledger holds `zikaron/1` entries alone: it has not moved to `zikaron/2` (`migrate`), and takes no new
+    /// entry until it does.
+    NotMoved,
+    /// `migrate`: the ledger is a `zikaron/2` ledger already (its own genesis, or one continuing it); nothing is
+    /// written.
+    AlreadyMoved,
     /// The anchoring crate declined the scan (with its code).
     Scan,
     /// Multi-endpoint readings disagree.
@@ -100,13 +106,11 @@ pub enum Reason {
     /// never be included; nothing new was sent by this answer (the desktop's entries are back in its queue; the
     /// direct `anchor` sends afresh when run again).
     TxVoid,
-    /// The kit core refused the document we built (with its token).
-    Doc,
     /// The kit core judged the kit invalid (with the kit law verdict).
     Kit,
     /// The kit core refused encoding or decoding a payload (with its token).
     Badge,
-    /// The fragment lacks one of anchors / basis / evidence and cannot become an audit input.
+    /// The fragment lacks one of anchors / basis and cannot become an audit input.
     Fragment,
     /// `init`: this ledger already has a root (the core recognizes exactly one seq 0 entry). One ledger, one
     /// root.
@@ -169,6 +173,10 @@ pub enum Reason {
     /// on another side, the desktop or another place): nothing is sent; `names` are those hashes, `tx` and
     /// `blockNumber` the earliest such anchor.
     OnChain,
+    /// `anchor`, on every road: the chain's head is not yet later in time than this key's latest anchor there
+    /// (law §5.7: each batch at a later block time than the last), after a bounded wait; nothing was sent, and run
+    /// again after the next block it goes. `detail` names the chain, the head's time and the time it must pass.
+    TooEarly,
     /// `anchor` sending a home's queue, with the credential (`--ledger`) or through the desktop (`--home`): refused
     /// before anything went out (`token` the code, spelled as the desktop's closed table spells it; `detail` its
     /// evidence).
@@ -177,6 +185,19 @@ pub enum Reason {
     /// entries elsewhere) or its ledger's own entries break its chain (`token` the code as the desktop spells it,
     /// `detail` its evidence); nothing was written.
     ReadOnly,
+    /// `grant`: the one gate every road asks before a grant is signed refused it (`token`: `E_GRANT_WORK_DELETED` every
+    /// record of the work in this ledger deleted, `E_GRANT_EXCLUSIVE_CLASH` its window overlaps an exclusive grant of
+    /// the same work, `names` those grants); nothing was written.
+    GrantWithheld,
+    /// `revoke`: the writing rule of a revocation refused it (`token`: `E_REVOKE_NOT_IN_LEDGER`, `E_REVOKE_NOT_A_GRANT`;
+    /// `entryId` the grant named); nothing was written.
+    Revocation,
+    /// `annotate`: the writing rule of an annotation's subject refused it (`token`: `E_NAME_SHAPE`,
+    /// `E_NAME_NOT_IN_LEDGER`, `E_NAME_NOT_A_TARGET`; `entryId` the subject); nothing was written.
+    Annotation,
+    /// `succeed` on a plain ledger folder: `to` is the ledger's root or a key of its lineage (`token`
+    /// `E_SUCCEED_TO_IN_LINEAGE`, `detail` the `to`); nothing was written.
+    Succession,
     /// `kit-verify --originals-to`: the originals were not taken out (`token` says why, as `zikaron_glue::extract` codes it;
     /// `names` the names already in the folder or clashing, `detail` the path or the system's words); nothing was written.
     Extract,
@@ -200,13 +221,14 @@ impl Reason {
             Reason::TipAbsent => "E_TIP_ABSENT",
             Reason::EntryAbsent => "E_ENTRY_ABSENT",
             Reason::TipForked => "E_TIP_FORKED",
+            Reason::NotMoved => "E_NOT_MOVED",
+            Reason::AlreadyMoved => "E_ALREADY_MOVED",
             Reason::Scan => "E_SCAN",
             Reason::EndpointsDisagree => "E_ENDPOINTS_DISAGREE",
             Reason::Unreachable => "E_UNREACHABLE",
             Reason::TxStatus => "E_TX_STATUS",
             Reason::TxNotYet => "E_TX_NOT_YET",
             Reason::TxVoid => "E_TX_VOID",
-            Reason::Doc => "E_DOC",
             Reason::Kit => "E_KIT",
             Reason::Badge => "E_BADGE",
             Reason::Fragment => "E_FRAGMENT",
@@ -230,14 +252,19 @@ impl Reason {
             Reason::HandedOff => "E_HANDED_OFF",
             Reason::Handoff => "E_HANDOFF",
             Reason::OnChain => "E_ON_CHAIN",
+            Reason::TooEarly => "E_TOO_EARLY",
             Reason::SendRefused => "E_SEND_REFUSED",
             Reason::ReadOnly => "E_READ_ONLY",
+            Reason::GrantWithheld => "E_GRANT_WITHHELD",
+            Reason::Revocation => "E_REVOCATION",
+            Reason::Annotation => "E_ANNOTATION",
+            Reason::Succession => "E_SUCCESSION",
             Reason::Extract => "E_EXTRACT",
             Reason::Addressed => "E_ADDRESSED",
         }
     }
 
-    pub const ALL: [Reason; 43] = [
+    pub const ALL: [Reason; 49] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -247,13 +274,14 @@ impl Reason {
         Reason::TipAbsent,
         Reason::EntryAbsent,
         Reason::TipForked,
+        Reason::NotMoved,
+        Reason::AlreadyMoved,
         Reason::Scan,
         Reason::EndpointsDisagree,
         Reason::Unreachable,
         Reason::TxStatus,
         Reason::TxNotYet,
         Reason::TxVoid,
-        Reason::Doc,
         Reason::Kit,
         Reason::Badge,
         Reason::Fragment,
@@ -277,8 +305,13 @@ impl Reason {
         Reason::HandedOff,
         Reason::Handoff,
         Reason::OnChain,
+        Reason::TooEarly,
         Reason::SendRefused,
         Reason::ReadOnly,
+        Reason::GrantWithheld,
+        Reason::Revocation,
+        Reason::Annotation,
+        Reason::Succession,
         Reason::Extract,
         Reason::Addressed,
     ];
@@ -305,19 +338,24 @@ pub enum Key {
     Ledger,
     Entries,
     Files,
-    Proofs,
     KitId,
     Path,
     Fragment,
     Sources,
     SingleSource,
     SingleSourceChains,
+    /// `scan`: the rounds no node answered, and the chains left out of a home's basis, each named.
+    Unanswered,
+    /// `scan`: the key in office the succession book names for a root among the basis senders (`root`, `key`).
+    Book,
+    /// `scan`: the chains whose succession book was not read, each named.
+    BookUnread,
+    /// A `book` row's root.
+    Root,
+    /// A `book` row's key in office.
+    InOffice,
     Tx,
     BlockNumber,
-    Attestor,
-    Attestation,
-    DocId,
-    Doc,
     Payload,
     Count,
     Written,
@@ -333,6 +371,22 @@ pub enum Key {
     Handoff,
     /// `kit-verify --originals-to`: the names the originals were taken out under, in order.
     Taken,
+    /// `migrate`: the `zikaron/1` succession that closes the ledger (law §12.6).
+    Closing,
+    /// `migrate`: the `zikaron/2` genesis that continues it.
+    Continuing,
+    /// `clean`: the plain exports removed (or, without `--yes`, `Planned`), and those kept.
+    Removed,
+    Planned,
+    Kept,
+    /// `clean`: one export's kind word, the address it was given to publish at (left untouched), why it stays.
+    Kind,
+    Link,
+    Why,
+    /// `clean`: that exports written before this machine listed them are not in its lists and stay.
+    Unlisted,
+    /// `grant-package`: whether the package was sealed to the root asked.
+    Sealed,
 }
 
 impl Key {
@@ -355,19 +409,19 @@ impl Key {
             Key::Ledger => "ledger",
             Key::Entries => "entries",
             Key::Files => "files",
-            Key::Proofs => "proofs",
             Key::KitId => "kitId",
             Key::Path => "path",
             Key::Fragment => "fragment",
             Key::Sources => "sources",
             Key::SingleSource => "singleSource",
             Key::SingleSourceChains => "singleSourceChains",
+            Key::Unanswered => "unanswered",
+            Key::Book => "book",
+            Key::BookUnread => "bookUnread",
+            Key::Root => "root",
+            Key::InOffice => "key",
             Key::Tx => "tx",
             Key::BlockNumber => "blockNumber",
-            Key::Attestor => "attestor",
-            Key::Attestation => "attestation",
-            Key::DocId => "docId",
-            Key::Doc => "doc",
             Key::Payload => "payload",
             Key::Count => "count",
             Key::Written => "written",
@@ -382,10 +436,20 @@ impl Key {
             Key::LeftOut => "leftOut",
             Key::Handoff => "handoff",
             Key::Taken => "taken",
+            Key::Closing => "closing",
+            Key::Continuing => "continuing",
+            Key::Removed => "removed",
+            Key::Planned => "planned",
+            Key::Kept => "kept",
+            Key::Kind => "kind",
+            Key::Link => "link",
+            Key::Why => "why",
+            Key::Unlisted => "unlisted",
+            Key::Sealed => "sealed",
         }
     }
     /// The whole set; `CLI-SCHEMA.md` section 7 lists it cell by cell (checked by the tests).
-    pub const ALL: [Key; 44] = [
+    pub const ALL: [Key; 54] = [
         Key::Ok,
         Key::Reason,
         Key::Detail,
@@ -403,19 +467,19 @@ impl Key {
         Key::Ledger,
         Key::Entries,
         Key::Files,
-        Key::Proofs,
         Key::KitId,
         Key::Path,
         Key::Fragment,
         Key::Sources,
         Key::SingleSource,
         Key::SingleSourceChains,
+        Key::Unanswered,
+        Key::Book,
+        Key::BookUnread,
+        Key::Root,
+        Key::InOffice,
         Key::Tx,
         Key::BlockNumber,
-        Key::Attestor,
-        Key::Attestation,
-        Key::DocId,
-        Key::Doc,
         Key::Payload,
         Key::Count,
         Key::Written,
@@ -430,6 +494,16 @@ impl Key {
         Key::LeftOut,
         Key::Handoff,
         Key::Taken,
+        Key::Closing,
+        Key::Continuing,
+        Key::Removed,
+        Key::Planned,
+        Key::Kept,
+        Key::Kind,
+        Key::Link,
+        Key::Why,
+        Key::Unlisted,
+        Key::Sealed,
     ];
 
 }
@@ -440,8 +514,9 @@ impl Key {
 /// The answer is one object: `exits` (each exit code as `{code, name}`, [`Exit::ALL`] in order, `name` from
 /// [`Exit::name`]), `reasons` ([`Reason::ALL`] as `as_str`, in order), `standsFor` (each flag that gives
 /// another flag's value another way as `{flag, for}`, from `args::STANDS_FOR`: a verb that takes `for` takes
-/// `flag` too) and `verbs` (each verb as `{name, flags}`, `verbs::VERBS` in order, `flags` that verb's closed
-/// list from `verbs::accepts`).
+/// `flag` too) and `verbs` (each verb as `{name, flags, required}`, `verbs::VERBS` in order, `flags` that verb's
+/// closed list from `verbs::accepts`, `required` its row's flags that must be given, each a list of the flags
+/// that give it, from `verbs::required`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Contract {
     Exits,
@@ -454,6 +529,7 @@ pub enum Contract {
     Verbs,
     Flags,
     HomeFlags,
+    Required,
 }
 
 impl Contract {
@@ -469,11 +545,12 @@ impl Contract {
             Contract::Verbs => "verbs",
             Contract::Flags => "flags",
             Contract::HomeFlags => "homeFlags",
+            Contract::Required => "required",
         }
     }
 
     /// The whole set.
-    pub const ALL: [Contract; 10] = [
+    pub const ALL: [Contract; 11] = [
         Contract::Exits,
         Contract::Code,
         Contract::Name,
@@ -484,22 +561,20 @@ impl Contract {
         Contract::Verbs,
         Contract::Flags,
         Contract::HomeFlags,
+        Contract::Required,
     ];
 }
 
-/// The shell's own words: the flag values it recognizes. Closed, one spelling each for `--form` and the two
-/// `badge` sides.
+/// The shell's own words: the flag values it recognizes. Closed, one spelling for `--form`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Word {
     Registry,
-    Bare,
 }
 
 impl Word {
     pub fn as_str(self) -> &'static str {
         match self {
             Word::Registry => "registry",
-            Word::Bare => "bare",
         }
     }
 }
@@ -574,31 +649,20 @@ pub enum Field {
     ScopeMd,
     Grant,
     Case,
-    Anchors,
-    ChainId,
     Tx,
-    PayloadKind,
-    Attestor,
-    Attestation,
     Kind,
     Effective,
     Subject,
     // The member the kit reading adds to a grant body (parent law §6.10 treats it as data).
     Upstream,
-    // The three tables of a law §9.4 basis (the offline lineage reading uses a basis with all three empty).
-    AdoptionChains,
-    BareTx,
+    // The root of the ledger a grant is published in (law §6.3, §7.3).
+    Ledger,
+    // The table of a law §9.4 basis.
     Chains,
-    // Kit documents (kit law §4, §5).
-    Rows,
-    Recipient,
-    Variant,
-    Fpm,
     // Kit manifest (kit law §7.3).
     Entries,
     Files,
     Contents,
-    Proofs,
     Root,
     Sha256,
     Size,
@@ -631,27 +695,16 @@ impl Field {
             Field::ScopeMd => "scope_md",
             Field::Grant => "grant",
             Field::Case => "case",
-            Field::Anchors => "anchors",
-            Field::ChainId => "chainId",
             Field::Tx => "tx",
-            Field::PayloadKind => "payloadKind",
-            Field::Attestor => "attestor",
-            Field::Attestation => "attestation",
             Field::Kind => "kind",
             Field::Effective => "effective",
             Field::Subject => "subject",
             Field::Upstream => "upstream",
-            Field::AdoptionChains => "adoptionChains",
-            Field::BareTx => "bareTx",
+            Field::Ledger => "ledger",
             Field::Chains => "chains",
-            Field::Rows => "rows",
-            Field::Recipient => "recipient",
-            Field::Variant => "variant",
-            Field::Fpm => "fpm",
             Field::Entries => "entries",
             Field::Files => "files",
             Field::Contents => "contents",
-            Field::Proofs => "proofs",
             Field::Root => "root",
             Field::Sha256 => "sha256",
             Field::Size => "size",

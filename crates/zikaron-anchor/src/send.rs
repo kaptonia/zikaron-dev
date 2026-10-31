@@ -1,9 +1,6 @@
-//! Anchoring: one path for each of the two forms (§9.1).
-//!
-//! - Registry form: a call to a contract that emits `Anchored(address indexed, bytes32 indexed)`; each
-//! anchored 32-byte word must sit at an aligned offset of the calldata the sender signs (plain ABI encoding
-//! puts every argument at a multiple of 32).
-//! - Bare form: a transaction to oneself whose calldata is exactly `k × 32` bytes, each word one anchor.
+//! Anchoring in the one form of law §9.1: a call to a registry contract that emits `Anchored(address indexed,
+//! bytes32 indexed)`; each anchored 32-byte word must sit at an aligned offset of the calldata the sender signs
+//! (plain ABI encoding puts every argument at a multiple of 32).
 //!
 //! The anchor key never holds funds beyond fees, never delegates and never has code (law §5.7, §9.3). This
 //! module signs bytes in the chain's form; where the key comes from and whether to send are decided above.
@@ -15,13 +12,11 @@ use zikaron::cryptox;
 use zikaron::hexfmt;
 use zikaron::json::Value;
 
-/// The two anchoring forms.
+/// The anchoring form (law §9.1 names one).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
     /// Call `anchor` / `anchorMany` on a registry contract.
     Registry,
-    /// Send to oneself; calldata is the words.
-    Bare,
 }
 
 /// The highest priority fee an anchor pays, and the one it pays when the chain's priority fees cannot be read
@@ -32,14 +27,30 @@ pub const PRIORITY_FEE: u64 = 1_000_000_000;
 pub const MAX_FEE: u64 = 3_000_000_000;
 /// The most gas an anchor ever carries: the ceiling of [`limit_for`], and the limit a transaction carries when
 /// no estimate stands behind it (the command line's `anchor`, the fallback pair). An estimate above it is
-/// refused before anything is shown or sent.
+/// refused before anything is shown or sent. It holds anchors only: a transaction that is not an anchor (the
+/// succession book's `declare` and `accede`, a transfer of gas to a key) carries what its estimate gives
+/// ([`plain_limit_for`]).
 pub const GAS_LIMIT: u64 = 200_000;
+
+/// The largest estimate of a transaction that is not an anchor whose limit, one and a half times it rounded up,
+/// still fits the transaction's 64-bit gas field (that limit is exactly `u64::MAX`). The bound of the field, not
+/// a ceiling of what such a transaction may cost: that is held by the balance check before sending and the amount
+/// the confirmation card shows.
+pub const PLAIN_GAS_MAX: u64 = u64::MAX / 3 * 2;
 
 /// The gas limit a transaction carries for the node's estimate: one and a half times the estimate, rounded
 /// up, held at [`GAS_LIMIT`]. The one place this number is worked out: the balance check before sending, the
 /// confirmation card and the signed transaction all read it through [`Fees::gas_limit`].
 pub fn limit_for(estimate: u64) -> u64 {
     estimate.saturating_mul(3).div_ceil(2).min(GAS_LIMIT)
+}
+
+/// The gas limit a transaction that is not an anchor carries for the node's estimate: one and a half times the
+/// estimate, rounded up, the rule of [`limit_for`] without the anchor's ceiling. An estimate past
+/// [`PLAIN_GAS_MAX`] never comes here ([`estimate_plain_gas`] refuses it); were one to, the limit is the field's
+/// largest.
+pub fn plain_limit_for(estimate: u64) -> u64 {
+    u64::try_from((estimate as u128 * 3).div_ceil(2)).unwrap_or(u64::MAX)
 }
 /// Why an estimate gives no gas figure to send with. Closed; each caller says each member in its own terms.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,7 +64,8 @@ pub enum NoGas<E> {
     NotText(Value),
     /// The text is not a `0x` quantity of at most 128 bits.
     Unreadable(String),
-    /// Above [`GAS_LIMIT`]: on chain it would run out of gas with the fee still paid.
+    /// Above [`GAS_LIMIT`] for an anchor (on chain it would run out of gas with the fee still paid), or above
+    /// [`PLAIN_GAS_MAX`] for a transaction that is not one (its limit would not fit the gas field).
     OverCap(u128),
 }
 
@@ -94,6 +106,24 @@ pub fn estimate_gas<E>(
         return Err(NoGas::OverCap(n));
     }
     Ok(n as u64)
+}
+
+/// [`estimate_gas`] for a transaction that is not an anchor (the succession book's `declare` and `accede`, a
+/// transfer of gas to a key): the same question at the same pinned head, read the same way, without the anchor's
+/// ceiling. An estimate the anchor's ceiling refuses carries its own number ([`NoGas::OverCap`]), and here it
+/// stands up to [`PLAIN_GAS_MAX`]; one past that is refused (its limit would not fit the gas field). What such a
+/// transaction may spend is held by the balance check and the confirmation card, which read the limit it carries
+/// ([`Fees::with_plain_estimate`]).
+pub fn estimate_plain_gas<E>(
+    head: impl FnOnce() -> Result<u64, E>,
+    ask: impl FnOnce(&Value) -> Result<Value, E>,
+    call: Value,
+    is_network: impl Fn(&E) -> bool,
+) -> Result<u64, NoGas<E>> {
+    match estimate_gas(head, ask, call, is_network) {
+        Err(NoGas::OverCap(n)) if n <= PLAIN_GAS_MAX as u128 => Ok(n as u64),
+        other => other,
+    }
 }
 
 /// A `0x` quantity that fits in 128 bits (hex digits in either case after a lowercase `0x`).
@@ -161,6 +191,12 @@ impl Fees {
     /// [`limit_for`]`(estimate)`; the fee fields stay.
     pub fn with_estimate(self, estimate: u64) -> Fees {
         Fees { gas_limit: limit_for(estimate), ..self }
+    }
+
+    /// These fees for a transaction that is not an anchor, estimated at `estimate` gas
+    /// ([`estimate_plain_gas`]): the gas limit becomes [`plain_limit_for`]`(estimate)`; the fee fields stay.
+    pub fn with_plain_estimate(self, estimate: u64) -> Fees {
+        Fees { gas_limit: plain_limit_for(estimate), ..self }
     }
 
     /// The most this transaction can spend in wei: fee cap times the gas limit it carries. The balance check
@@ -296,15 +332,6 @@ pub fn registry_calldata(hashes: &[[u8; 32]]) -> Vec<u8> {
     let mut len = [0u8; 32];
     len[24..].copy_from_slice(&(hashes.len() as u64).to_be_bytes());
     out.extend_from_slice(&len);
-    for h in hashes {
-        out.extend_from_slice(h);
-    }
-    out
-}
-
-/// Bare-form calldata: the words back to back.
-pub fn bare_calldata(hashes: &[[u8; 32]]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(hashes.len() * 32);
     for h in hashes {
         out.extend_from_slice(h);
     }
@@ -710,16 +737,22 @@ pub fn sign_at(
     unsigned.sign(key).ok_or(Trouble::Transport(Broke::Unsigned))
 }
 
-/// Where this transaction goes and what it carries: a registry's `anchor`/`anchorMany`, or to oneself with the
-/// words. The one place signing, estimating and the command line's record of what it sent ([`earlier`]) take
+/// Sign one transaction that is not an anchor (a call to the succession book, or a plain transfer of `value` wei with
+/// no call data) at the nonce given; returns the raw bytes and hash. Nothing is sent.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_plain(key: &[u8; 32], chain_id: u64, to: [u8; 20], value: u64, data: &[u8], fees: Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), Trouble> {
+    let unsigned = Unsigned { chain_id, nonce, max_priority_fee: fees.priority, max_fee: fees.max_fee, gas: fees.gas_limit, to, value, data: data.to_vec() };
+    unsigned.sign(key).ok_or(Trouble::Transport(Broke::Unsigned))
+}
+
+/// Where this transaction goes and what it carries: a registry's `anchor`/`anchorMany`. The one place signing, estimating and the command line's record of what it sent ([`earlier`]) take
 /// them from, so the estimate is of the sent bytes and a rerun is known by them.
-pub fn target(form: Form, registry: Option<[u8; 20]>, hashes: &[[u8; 32]], calldata_override: Option<Vec<u8>>, from: [u8; 20]) -> Result<([u8; 20], Vec<u8>), Trouble> {
+pub fn target(form: Form, registry: Option<[u8; 20]>, hashes: &[[u8; 32]], calldata_override: Option<Vec<u8>>, _from: [u8; 20]) -> Result<([u8; 20], Vec<u8>), Trouble> {
     Ok(match form {
         Form::Registry => {
             let r = registry.ok_or(Trouble::Transport(Broke::NoRegistry))?;
             (r, calldata_override.unwrap_or_else(|| registry_calldata(hashes)))
         }
-        Form::Bare => (from, calldata_override.unwrap_or_else(|| bare_calldata(hashes))),
     })
 }
 
@@ -986,39 +1019,109 @@ impl NotSaid {
 }
 
 /// Which of `hashes` the sender `from` already anchored through `registry` on chain `chain`, as the registry's
-/// logs say from block `start` to the head: the anchor scan's own reader (`scan::logs_over_window`: asked with
-/// patience, the range shrunk where the node limits it, never fewer logs than asked), every log judged here again
-/// (the registry, topic 0, this sender, one of these hashes; the node's filtering is not trusted). Each hash once,
-/// with the transaction and block of its earliest log. A head that does not read, or a range the node does not
-/// answer, is [`NotSaid`], with what the node met: whether a hash is on chain is never guessed, so nothing is to be
-/// sent on a guess.
+/// logs say from block `start` to the head ([`held`]'s `found`). Each hash once, with the transaction and block of
+/// its earliest log. A head that does not read, or a range the node does not answer, is [`NotSaid`], with what the
+/// node met: whether a hash is on chain is never guessed, so nothing is to be sent on a guess.
 pub fn on_chain(ep: &mut dyn Endpoint, chain: u64, registry: &[u8; 20], from: &[u8; 20], hashes: &[[u8; 32]], start: u64) -> Result<Vec<OnChain>, NotSaid> {
-    crate::seam();
     if hashes.is_empty() {
         return Ok(Vec::new());
     }
+    held(ep, chain, registry, from, hashes, start).map(|h| h.found)
+}
+
+/// What one log question says of the sender `from` through `registry` on chain `chain`, from block `start` to the
+/// head: which of `hashes` it anchored already ([`OnChain`], each with its earliest log), and the block of its
+/// latest anchor of anything, the record a next anchor from this key must follow in time (law §5.7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub found: Vec<OnChain>,
+    pub latest: Option<u64>,
+}
+
+/// [`Held`] as the registry's logs say it: the anchor scan's own reader (`scan::logs_over_window`: asked with
+/// patience, the range shrunk where the node limits it, never fewer logs than asked) over every log of this sender,
+/// every log judged here again (the registry, topic 0, this sender; the node's filtering is not trusted). A head
+/// that does not read, or a range the node does not answer, is [`NotSaid`].
+pub fn held(ep: &mut dyn Endpoint, chain: u64, registry: &[u8; 20], from: &[u8; 20], hashes: &[[u8; 32]], start: u64) -> Result<Held, NotSaid> {
+    crate::seam();
     let head = head_of(ep).map_err(NotSaid::Head)?;
     let mut sender = [0u8; 32];
     sender[12..].copy_from_slice(from);
     let t0 = crate::scan::topic0();
-    let filter = crate::scan::LogFilter { addresses: vec![*registry], topics: vec![crate::scan::Topic::One(t0), crate::scan::Topic::One(sender), crate::scan::Topic::AnyOf(hashes.to_vec())] };
+    let filter = crate::scan::LogFilter { addresses: vec![*registry], topics: vec![crate::scan::Topic::One(t0), crate::scan::Topic::One(sender), crate::scan::Topic::Any] };
     let logs = crate::scan::logs_over_window(ep, chain, &filter, start.min(head), head).map_err(NotSaid::Logs)?;
     let h32 = |w: Option<&crate::wire::W>| -> Option<[u8; 32]> { hexfmt::decode(w?.as_str()?)?.try_into().ok() };
-    let mut found: Vec<OnChain> = Vec::new();
+    let mut out = Held::default();
     for log in &logs {
         let address = log.member("address").and_then(|a| a.as_str()).and_then(hexfmt::decode);
         let topics = log.member("topics").and_then(|t| t.as_arr()).unwrap_or(&[]);
         let (Some(t), Some(s), Some(hash)) = (h32(topics.first()), h32(topics.get(1)), h32(topics.get(2))) else { continue };
-        if address.as_deref() != Some(&registry[..]) || t != t0 || s != sender || !hashes.contains(&hash) {
+        if address.as_deref() != Some(&registry[..]) || t != t0 || s != sender {
             continue;
         }
         let (Some(tx), Some(block)) = (h32(log.member("transactionHash")), log.member("blockNumber").and_then(|b| b.as_str()).and_then(quantity)) else { continue };
-        match found.iter_mut().find(|f| f.hash == hash) {
+        out.latest = Some(out.latest.map_or(block, |l| l.max(block)));
+        if !hashes.contains(&hash) {
+            continue;
+        }
+        match out.found.iter_mut().find(|f| f.hash == hash) {
             Some(f) if f.block <= block => {}
             Some(f) => *f = OnChain { hash, tx, block },
-            None => found.push(OnChain { hash, tx, block }),
+            None => out.found.push(OnChain { hash, tx, block }),
         }
     }
-    found.sort_by_key(|f| (f.block, f.hash));
-    Ok(found)
+    out.found.sort_by_key(|f| (f.block, f.hash));
+    Ok(out)
+}
+
+/// The block of the latest record, on chain `chain` through `registry` from block `start` to the head, of any of
+/// `hashes` sent by any of `senders` (law §5.7: what a batch at a boundary must follow in block time is every record of
+/// what went before it, whoever sent it; a basis reads the senders it declares). `None`: no such record. A head that
+/// does not read, or a range the node does not answer, is [`NotSaid`].
+pub fn latest_of(ep: &mut dyn Endpoint, chain: u64, registry: &[u8; 20], senders: &[[u8; 20]], hashes: &[[u8; 32]], start: u64) -> Result<Option<u64>, NotSaid> {
+    crate::seam();
+    if senders.is_empty() || hashes.is_empty() {
+        return Ok(None);
+    }
+    let head = head_of(ep).map_err(NotSaid::Head)?;
+    let words: Vec<[u8; 32]> = senders
+        .iter()
+        .map(|a| {
+            let mut w = [0u8; 32];
+            w[12..].copy_from_slice(a);
+            w
+        })
+        .collect();
+    let t0 = crate::scan::topic0();
+    let filter = crate::scan::LogFilter { addresses: vec![*registry], topics: vec![crate::scan::Topic::One(t0), crate::scan::Topic::AnyOf(words.clone()), crate::scan::Topic::Any] };
+    let logs = crate::scan::logs_over_window(ep, chain, &filter, start.min(head), head).map_err(NotSaid::Logs)?;
+    let h32 = |w: Option<&crate::wire::W>| -> Option<[u8; 32]> { hexfmt::decode(w?.as_str()?)?.try_into().ok() };
+    let mut latest: Option<u64> = None;
+    for log in &logs {
+        let address = log.member("address").and_then(|a| a.as_str()).and_then(hexfmt::decode);
+        let topics = log.member("topics").and_then(|t| t.as_arr()).unwrap_or(&[]);
+        let (Some(t), Some(s), Some(hash)) = (h32(topics.first()), h32(topics.get(1)), h32(topics.get(2))) else { continue };
+        if address.as_deref() != Some(&registry[..]) || t != t0 || !words.contains(&s) || !hashes.contains(&hash) {
+            continue;
+        }
+        if let Some(block) = log.member("blockNumber").and_then(|b| b.as_str()).and_then(quantity) {
+            latest = Some(latest.map_or(block, |l| l.max(block)));
+        }
+    }
+    Ok(latest)
+}
+
+/// The time of block `number` as one node says it (`eth_getBlockByNumber`, its `timestamp`): the node's trouble as
+/// it came, or an answer with no time (`Broke::Unread`).
+pub fn block_time(ep: &mut dyn Endpoint, number: u64) -> Result<u64, Trouble> {
+    crate::seam();
+    let w = crate::patience::ask(ep, "eth_getBlockByNumber", &block_time_params(number))?;
+    crate::wire::to_core(&crate::wire::project(&w, &["timestamp"]))
+        .and_then(|v| v.member("timestamp").and_then(|t| t.as_str()).and_then(quantity))
+        .ok_or_else(|| Trouble::Transport(Broke::Unread { method: "eth_getBlockByNumber".into() }))
+}
+
+/// The question for block `number`'s time: the block by number, without its transactions.
+pub fn block_time_params(number: u64) -> Value {
+    Value::Arr(vec![Value::Str(format!("0x{number:x}")), Value::Bool(false)])
 }

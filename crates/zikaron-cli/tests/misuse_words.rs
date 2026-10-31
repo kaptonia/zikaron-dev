@@ -54,27 +54,23 @@ fn first_line(r: &Ran) -> &str {
     r.err.lines().next().unwrap_or("")
 }
 
-/// `--form registry` without `--registry`, and `--registry` with `--form bare`, are misuse naming `--registry`,
-/// refused before any node is contacted (no connection, nothing on stdout).
+/// `--form registry` without `--registry` is misuse naming `--registry`, refused before any node is contacted (no
+/// connection, nothing on stdout).
 #[test]
 fn the_registry_flag_goes_with_the_registry_form_and_is_judged_before_any_node() {
     let (url, asked) = counting_node();
     let ep = format!("31337={url}");
     let hash = format!("0x{}", "11".repeat(32));
-    for (form, extra) in [("registry", vec![]), ("bare", vec!["--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3"])] {
-        let mut args = vec!["anchor", "--endpoint", &ep, "--key", KEY, "--form", form, "--hash", &hash, "--wait-secs", "1"];
-        args.extend(extra.iter());
-        let r = run(&args, &[]);
-        assert_eq!((r.code, r.out.is_empty(), first_line(&r)), (2, true, "E_ARGS --registry"), "{form}: {}", r.err);
-    }
+    let r = run(&["anchor", "--endpoint", &ep, "--key", KEY, "--form", "registry", "--hash", &hash, "--wait-secs", "1"], &[]);
+    assert_eq!((r.code, r.out.is_empty(), first_line(&r)), (2, true, "E_ARGS --registry"), "{}", r.err);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert_eq!(asked.load(Ordering::SeqCst), 0, "no node asked");
 }
 
-/// With `--fixture`, `--basis`, `--adoptions` and `--proxy` are misuse, once or repeated, each named.
+/// With `--fixture`, `--basis` and `--proxy` are misuse, once or repeated, each named.
 #[test]
 fn a_run_over_recordings_takes_no_flag_it_would_not_read() {
-    for (flag, value) in [("--basis", "b.json"), ("--adoptions", "a.json"), ("--proxy", "none")] {
+    for (flag, value) in [("--basis", "b.json"), ("--proxy", "none")] {
         for times in [1, 2] {
             let mut args = vec!["scan", "--fixture", "rec.json"];
             for _ in 0..times {
@@ -139,7 +135,7 @@ fn a_word_that_may_be_anything_is_never_echoed() {
 #[test]
 fn the_endpoint_flag_is_read_by_the_one_reader() {
     let hash = format!("0x{}", "11".repeat(32));
-    let anchor = |ep: &str| run(&["anchor", "--endpoint", ep, "--key", KEY, "--form", "bare", "--hash", &hash, "--wait-secs", "1"], &[]);
+    let anchor = |ep: &str| run(&["anchor", "--endpoint", ep, "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &hash, "--wait-secs", "1"], &[]);
     let r = anchor("31337=");
     assert_eq!((r.code, first_line(&r)), (2, "E_ARGS #3 (31337= + 0 bytes)"));
     let r = anchor(" x =http://127.0.0.1:1");
@@ -177,7 +173,7 @@ fn a_number_past_the_ceiling_and_a_bad_port_are_said_as_that() {
     let r = run(&["succeed", "--ledger", l, "--key", KEY, "--to", "0x8888888888888888888888888888888888888888", "--kind", "rotation", "--effective", "-1", "--statement", "x"], &en);
     assert_eq!((r.code, r.err.lines().nth(1).unwrap_or("")), (2, "not an integer"), "not a number: its own words");
     for (url, said) in [("https://h:65536", "an endpoint's port must be a whole number from 0 to 65535"), ("https://h:", "an endpoint's port must be a whole number from 0 to 65535"), ("wss://h", "an endpoint is an http:// or https:// address")] {
-        let r = run(&["anchor", "--endpoint", &format!("31337={url}"), "--key", KEY, "--form", "bare", "--hash", &format!("0x{}", "11".repeat(32))], &en);
+        let r = run(&["anchor", "--endpoint", &format!("31337={url}"), "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &format!("0x{}", "11".repeat(32))], &en);
         assert_eq!((r.code, r.err.lines().nth(1).unwrap_or("")), (2, said), "{url}");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -202,8 +198,8 @@ fn no_misuse_line_echoes_a_word_the_person_typed() {
         (vec!["annotate", &nosuch_eq, "x"], format!("E_ARGS #2 ({} bytes)", nosuch_eq.len()), "not among this verb's flags"),
         (vec!["annotate", "--nosuch", KEY], "E_ARGS #2 (8 bytes)".to_string(), "not among this verb's flags"),
         (vec!["contract", "--key", KEY], "E_ARGS --key".to_string(), "not among this verb's flags"),
-        (vec!["anchor", "--endpoint", "1=http://127.0.0.1:1", "--key", KEY, "--form", secret, "--hash", "0x00"], format!("E_ARGS #7 ({} bytes)", secret.len()), "--form takes registry or bare"),
-        (vec!["anchor", "--endpoint", "1=http://127.0.0.1:1", "--key", KEY, "--form", "bare", "--hash", &hash_bad], format!("E_ARGS #9 ({} bytes)", hash_bad.len()), "not hex"),
+        (vec!["anchor", "--endpoint", "1=http://127.0.0.1:1", "--key", KEY, "--form", secret, "--hash", "0x00"], format!("E_ARGS #7 ({} bytes)", secret.len()), "--form takes registry"),
+        (vec!["anchor", "--endpoint", "1=http://127.0.0.1:1", "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &hash_bad], format!("E_ARGS #11 ({} bytes)", hash_bad.len()), "not hex"),
         (vec!["show", "--entry", &entry_bad, "--ledger", "x"], format!("E_ARGS #3 ({} bytes)", entry_bad.len()), "not 64 lowercase hex digits"),
         (vec!["badge", "--decode", &path], format!("E_UNREADABLE #3 ({} bytes)", path.len()), "cannot be read"),
         (vec!["annotate", secret], format!("E_ARGS #2 ({} bytes)", secret.len()), "not in the form --name"),

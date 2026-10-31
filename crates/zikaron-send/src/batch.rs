@@ -45,6 +45,19 @@ pub struct Batch {
     pub urls: Vec<NodeAddr>,
     /// The retry backoff delays when a node rate-limits.
     pub backoff: Vec<std::time::Duration>,
+    /// Every chain of the home's basis, this one among them: where what went before a batch at a boundary is read
+    /// (law §5.7, every record on every chain). Empty: this chain alone.
+    pub basis: Vec<Lane>,
+}
+
+/// One chain of a home's basis, as a batch's fence reads it: the chain, its registry, its nodes and the block it is
+/// read from.
+#[derive(Clone, Debug)]
+pub struct Lane {
+    pub chain: u64,
+    pub registry: [u8; 20],
+    pub urls: Vec<NodeAddr>,
+    pub from_block: u64,
 }
 
 /// What estimating a batch needs: its chain, the call to estimate (byte-identical to the real transaction, both
@@ -152,8 +165,9 @@ pub fn serving_urls(urls: &[NodeAddr], chain: u64) -> Result<Vec<NodeAddr>, Trou
 /// a status) by the one table, as every other read of the chain names it (`node::said_trouble`, the first such);
 /// a node reached that could not say (it refused the question, or answered out of shape) is no answer
 /// (`Unreachable`).
-pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], from: &[u8; 20], hashes: &[[u8; 32]], start: u64) -> Result<(), Trouble> {
+pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], from: &[u8; 20], hashes: &[[u8; 32]], start: u64) -> Result<Option<u64>, Trouble> {
     let mut found: Vec<zikaron_anchor::send::OnChain> = Vec::new();
+    let mut latest: Option<u64> = None;
     let mut heard = false;
     let mut said: Vec<Why> = Vec::new();
     let mut first: Option<Trouble> = None;
@@ -162,10 +176,11 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], from: &[u8; 
             said.push(node::address_said(u.for_transport()));
             continue;
         };
-        match zikaron_anchor::send::on_chain(ep.as_mut(), chain, registry, from, hashes, start) {
+        match zikaron_anchor::send::held(ep.as_mut(), chain, registry, from, hashes, start) {
             Ok(got) => {
                 heard = true;
-                for x in got {
+                latest = latest.max(got.latest);
+                for x in got.found {
                     match found.iter_mut().find(|f| f.hash == x.hash) {
                         Some(f) if f.block <= x.block => {}
                         Some(f) => *f = x,
@@ -195,7 +210,129 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], from: &[u8; 
             None => Trouble::new(Code::Unreachable, Why::Each(said)),
         });
     }
-    Ok(())
+    Ok(latest)
+}
+
+/// The pauses before the head is asked again while it is not yet later in time than the record it must follow:
+/// together thirty seconds, more than two blocks of the shipped chain with the longest blocks, so the wait is
+/// bounded and a run cut short is judged again from the chain when asked again (nothing is kept here). They follow
+/// the patience table's waits in a test (`zikaron_anchor::patience::set_waits`).
+pub const FENCE_PAUSES: [std::time::Duration; 10] = [std::time::Duration::from_secs(3); 10];
+
+/// Law §5.7's order between batches, by block time and never by "included": a batch goes on a chain only once that
+/// chain's head is strictly later in time than every record of what went before it, on every chain of the basis
+/// (`before`: each chain with the time of its latest such record). `Err` with the time the head must pass.
+pub fn fence_open(head_time: u64, before: &[(u64, u64)]) -> Result<(), u64> {
+    match before.iter().map(|(_, t)| *t).max() {
+        Some(after) if head_time <= after => Err(after),
+        _ => Ok(()),
+    }
+}
+
+/// What a batch at a boundary must follow (law §5.7, backlog: the fence refers to what went before the batch, never to
+/// who sent it): the ledger's entries before the batch's first in ledger order (every entry, when a batch entry is not
+/// placed), and on each chain of the basis the time of the latest record of any of them by any sender the basis
+/// declares. A chain whose nodes all fail to say is the refusal (nothing goes on a guess); a chain with no such record
+/// adds nothing.
+pub fn before_of(b: &Batch, pile: &[Vec<u8>]) -> Result<Vec<(u64, u64)>, Trouble> {
+    let places = zikaron_seal::queue::Place::of_pile(pile);
+    let mine: Vec<zikaron_seal::queue::Place> = b.ids.iter().filter_map(|id| places.get(&id.to_ascii_lowercase()).copied()).collect();
+    let first = if mine.len() < b.ids.len() { None } else { mine.iter().map(|p| (p.law, p.seq)).min() };
+    let hashes: Vec<[u8; 32]> = places
+        .iter()
+        .filter(|(_, p)| first.is_none_or(|f| (p.law, p.seq) < f))
+        .filter(|(id, _)| !b.ids.iter().any(|x| x.eq_ignore_ascii_case(id)))
+        .filter_map(|(id, _)| zikaron::hexfmt::decode(id).and_then(|v| v.try_into().ok()))
+        .collect();
+    let senders: Vec<[u8; 20]> = zikaron_glue::basis::senders_of(pile).iter().filter_map(|a| zikaron::hexfmt::decode(a).and_then(|v| v.try_into().ok())).collect();
+    let lanes: Vec<Lane> = if b.basis.is_empty() { vec![Lane { chain: b.chain, registry: b.registry, urls: b.urls.clone(), from_block: 0 }] } else { b.basis.clone() };
+    let mut out = Vec::new();
+    for lane in &lanes {
+        let mut latest: Option<u64> = None;
+        let mut heard = false;
+        let mut said: Vec<Why> = Vec::new();
+        for u in &lane.urls {
+            let Some(mut ep) = node::endpoint_at(u.for_transport()) else {
+                said.push(node::address_said(u.for_transport()));
+                continue;
+            };
+            match zikaron_anchor::send::latest_of(ep.as_mut(), lane.chain, &lane.registry, &senders, &hashes, lane.from_block) {
+                Ok(l) => {
+                    heard = true;
+                    latest = latest.max(l);
+                }
+                Err(not) => said.push(Why::Text(format!("{} {}", u.said(), not.evidence()))),
+            }
+        }
+        if !heard {
+            return Err(Trouble::new(Code::Unreachable, Why::AtChain { chain: lane.chain, why: Box::new(Why::Each(said)) }));
+        }
+        if let Some(block) = latest {
+            let eps: Vec<Endpoint> = lane.urls.iter().map(|u| Endpoint::at(lane.chain, u.clone())).collect();
+            out.push((lane.chain, node::block_time(&eps, lane.chain, block)?));
+        }
+    }
+    Ok(out)
+}
+
+/// A batch's fence on its chain against what went before it on every chain ([`before_of`]): waited for within bounds
+/// ([`await_fence`]); refused by name (`TooEarly`) with the chain and both times when the head is still not later.
+pub fn fence_after(urls: &[NodeAddr], chain: u64, before: &[(u64, u64)]) -> Result<(), Trouble> {
+    if before.is_empty() {
+        return Ok(());
+    }
+    let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
+    let head = || node::head_block(&eps, chain).and_then(|(height, _)| node::block_time(&eps, chain, height));
+    match await_fence(before, head) {
+        Ok(()) => Ok(()),
+        Err(Fenced::Unread(t)) => Err(t),
+        Err(Fenced::TooEarly { head_time, after }) => Err(Trouble::new(Code::TooEarly, Why::TooEarly { chain, head_time, after })),
+    }
+}
+
+/// Why the wait for [`fence_open`] ended without opening.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fenced<T> {
+    /// The head's time could not be read (the reader's trouble).
+    Unread(T),
+    /// Still not later after the bounded wait ([`FENCE_PAUSES`]): the head's time and the time it must pass.
+    TooEarly { head_time: u64, after: u64 },
+}
+
+/// Waits, bounded by [`FENCE_PAUSES`], until [`fence_open`] holds for the head time `head` reads now; the one rule
+/// every road that sends an anchor takes (the queue's batches here, the command line's direct `anchor`), each with
+/// its own reader of the head's time.
+pub fn await_fence<T>(before: &[(u64, u64)], mut head: impl FnMut() -> Result<u64, T>) -> Result<(), Fenced<T>> {
+    let pauses: Vec<std::time::Duration> = FENCE_PAUSES.iter().map(|d| zikaron_anchor::patience::waited(*d)).collect();
+    let mut round = 0usize;
+    loop {
+        let head_time = head().map_err(Fenced::Unread)?;
+        let after = match fence_open(head_time, before) {
+            Ok(()) => return Ok(()),
+            Err(after) => after,
+        };
+        let Some(p) = pauses.get(round) else { return Err(Fenced::TooEarly { head_time, after }) };
+        round += 1;
+        if !p.is_zero() {
+            std::thread::sleep(*p);
+        }
+    }
+}
+
+/// This batch's fence on its chain: the time of this key's latest anchor there (`latest`, its block, as
+/// [`on_chain`] read it) against the head's time (the lowest head every serving node reached, read again after
+/// each pause). No anchor from this key there yet: open. Refused by name (`TooEarly`) with the chain and both
+/// times when the head is still not later after the wait.
+pub fn fence(urls: &[NodeAddr], chain: u64, latest: Option<u64>) -> Result<(), Trouble> {
+    let Some(block) = latest else { return Ok(()) };
+    let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
+    let after = node::block_time(&eps, chain, block)?;
+    let head = || node::head_block(&eps, chain).and_then(|(height, _)| node::block_time(&eps, chain, height));
+    match await_fence(&[(chain, after)], head) {
+        Ok(()) => Ok(()),
+        Err(Fenced::Unread(t)) => Err(t),
+        Err(Fenced::TooEarly { head_time, after }) => Err(Trouble::new(Code::TooEarly, Why::TooEarly { chain, head_time, after })),
+    }
 }
 
 /// A batch put out: its last transaction, its chain, the node that took it, its entries, the gas estimated for
@@ -213,11 +350,34 @@ pub struct Sent {
     pub earlier: bool,
 }
 
+/// The batch a send awaits when no batch goes now (the switch's `Turn::Nothing`, `zikaron_seal::machine::turn`): the
+/// first batch out, its transactions, chain and entries ([`Queue::submitted`]); `None` when nothing is out. The one
+/// pick both ends' `anchor` make there (the credential road, and the desktop's door).
+pub fn out_first(q: &Queue) -> Option<(Vec<String>, u64, Vec<String>)> {
+    q.submitted().into_iter().next()
+}
+
+/// Whether a settled wait leaves its batch to be signed again at its recorded nonce, and at what fees: held by no
+/// node with its nonce unused (offered again as recorded, `Offer::Unheld`), and the switch says send. Under "queue
+/// only" nothing is sent; once resent the most times (`Offer::Spent`), or with the price unread, nothing is offered.
+/// Both ends' `anchor` ask it after awaiting [`out_first`].
+pub fn again_at(l: &Landed, switch: zikaron_seal::machine::CliAnchor) -> Option<(Stuck, Fees)> {
+    match (&l.stuck, switch) {
+        (Some(stuck @ Stuck { offer: Offer::Unheld { fees, .. }, .. }), zikaron_seal::machine::CliAnchor::Send) if l.receipt == Receipt::Unused && !l.voided => Some((stuck.clone(), *fees)),
+        _ => None,
+    }
+}
+
 /// The batch out from this home for any of `ids`, as the queue on disk records it: its transactions (oldest
 /// first), its chain and every entry awaiting them. `None` when none of `ids` has a transaction out.
 pub fn out_for(q: &Queue, ids: &[String]) -> Option<(Vec<String>, u64, Vec<String>)> {
-    let (txs, chain) = ids.iter().find_map(|id| q.step_of(id).and_then(Step::awaited))?;
-    let all: Vec<String> = q.items.iter().filter(|x| x.step.awaited().is_some_and(|(t, c)| t == txs && c == chain)).map(|x| x.id.clone()).collect();
+    out_on(q, ids, q.chain)
+}
+
+/// [`out_for`] on `chain`: the batch out there from this home for any of `ids`.
+pub fn out_on(q: &Queue, ids: &[String], chain: u64) -> Option<(Vec<String>, u64, Vec<String>)> {
+    let (txs, chain) = ids.iter().find_map(|id| q.step_on(id, chain).and_then(Step::awaited))?;
+    let all: Vec<String> = q.items.iter().filter(|x| (x.chain == chain || x.chain == 0) && x.step.awaited().is_some_and(|(t, c)| t == txs && c == chain)).map(|x| x.id.clone()).collect();
     Some((txs, chain, all))
 }
 
@@ -226,28 +386,40 @@ pub fn out_for(q: &Queue, ids: &[String]) -> Option<(Vec<String>, u64, Vec<Strin
 /// only as far as "submitted": once the batch is landed as in flight and a node took the bytes, `Sent` is
 /// returned and the end starts the receipt wait ([`wait`], holding no lock) and writes what it heard ([`settle`],
 /// holding the lock again). A refusal before the landing records the batch as
-/// refused, with the refusal's code (entries in flight are never overwritten, `Queue::mark`). `start` is the
-/// block the chain is asked from whether it already holds the anchors (the home's scan window).
+/// refused, with the refusal's code (entries in flight are never overwritten, `Queue::mark`). Whether the chain
+/// already holds the anchors is asked from the block the home reads the batch's chain from (`gate::Ask::from_block_of`).
 #[allow(clippy::too_many_arguments)]
-pub fn anchor<E: End + Facts>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, fees: Fees, ask: gate::Ask, start: u64) -> Result<Sent, E::Fail> {
+pub fn anchor<E: End + Facts>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, fees: Fees, ask: gate::Ask) -> Result<Sent, E::Fail> {
     let mut b = b;
+    let chain = b.chain;
+    let start = ask.from_block_of(chain);
     let refused = |f: E::Fail, ids: &[String]| -> E::Fail {
         let said = E::code_of(&f).unwrap_or_default();
-        let _ = keep::amend(end, |q| q.mark(ids, Step::Refused { said }));
+        let _ = keep::amend(end, |q| q.mark_on(ids, chain, Step::Refused { said }));
         f
     };
     // What this home already has out for these entries is asked about by hash (the receipt wait), never signed
     // again.
     let disk = keep::read(end)?;
-    if let Some(out) = out_for(&disk, &b.ids) {
+    if let Some(out) = out_on(&disk, &b.ids, b.chain) {
         return Ok(earlier(out, &b, gas, disk));
     }
     // The home's write gates, from what is on disk, before the chain is asked anything.
     crate::shut::check(end).map_err(|f| refused(f, &b.ids))?;
     b.urls = serving_urls(&b.urls, b.chain).map_err(|t| refused(t.into(), &b.ids))?;
     let from = signer.from().ok_or_else(|| refused(Trouble::new(Code::KeyMalformed, Why::NoAddress).into(), &b.ids))?;
-    // What the chain already holds is not sent again, whichever side put it there.
+    // What the chain already holds is not sent again, whichever side put it there; and a batch at a boundary the law
+    // orders goes only at a later block time than this key's latest anchor there (law §5.7), waited for within bounds.
     on_chain(&b.urls, b.chain, &b.registry, &from, &b.hashes, start).map_err(|t| refused(t.into(), &b.ids))?;
+    // Whether the batch stands at such a boundary is read off the ledger on disk now (`zikaron_seal::queue::at_boundary`),
+    // never off a table an end may hold from before its last write; what it follows is every record of what went
+    // before it, on every chain of the basis, whoever sent it ([`before_of`]): a new key in office has no anchor of
+    // its own, and the succession that put it there still bounds its first batch.
+    let pile = end.pile().map_err(|f| refused(f, &b.ids))?;
+    if zikaron_seal::queue::at_boundary(&b.ids, &zikaron_seal::queue::Place::of_pile(&pile)) {
+        let before = before_of(&b, &pile).map_err(|t| refused(t.into(), &b.ids))?;
+        fence_after(&b.urls, b.chain, &before).map_err(|t| refused(t.into(), &b.ids))?;
+    }
     // Pre-send balance gate: if the balance does not cover fee cap times gas, refuse by name with both amounts
     // and broadcast nothing. It runs after the end's show-before-send gate, not instead of it.
     funds_gate(&b, signer, fees, &|n| end.note(n)).map_err(|t| refused(t.into(), &b.ids))?;
@@ -258,10 +430,10 @@ pub fn anchor<E: End + Facts>(end: &E, b: Batch, signer: &dyn Signer, gas: Optio
     let tx = zikaron::hexfmt::encode(&hash);
     // Landed as in flight before its bytes go: after a restart this transaction is awaited, never resent. Only
     // when every entry of the batch is still not out; one another sender put out meanwhile sends nothing now.
-    let (out, queue) = keep::amend(end, |q| match out_for(q, &b.ids) {
+    let (out, queue) = keep::amend(end, |q| match out_on(q, &b.ids, b.chain) {
         Some(out) => Some(out),
         None => {
-            q.mark(&b.ids, Step::Submitted { tx: tx.clone(), chain: b.chain, nonce: Some(nonce) });
+            q.mark_on(&b.ids, b.chain, Step::Submitted { tx: tx.clone(), chain: b.chain, nonce: Some(nonce) });
             None
         }
     })?;
@@ -481,11 +653,13 @@ pub enum Offer {
 /// awaited either way (never marked refused, since the first may still be included), and a recorded hash no
 /// node holds is skipped by the wait.
 #[allow(clippy::too_many_arguments)]
-pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask, start: u64) -> Result<Sent, E::Fail> {
+pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
     let mut b = b;
+    let start = ask.from_block_of(b.chain);
     crate::shut::check(end)?;
     b.urls = serving_urls(&b.urls, b.chain)?;
     // What the chain already holds is not sent again, whichever side put it there.
+    // A resend takes the place of a transaction that went out past its fence; the head has only moved on since.
     on_chain(&b.urls, b.chain, &b.registry, &stuck.from, &b.hashes, start)?;
     funds_gate(&b, signer, fees, &|n| end.note(n))?;
     let pass = gate::pass(&ask, end)?;
@@ -712,7 +886,7 @@ pub fn settle<E: End>(end: &E, h: Heard) -> Result<Landed, E::Fail> {
     let Heard { tx, chain, txs, ids, confirmed, receipt, gas, calldata, stuck, mut voided, waited } = h;
     let (dropped, queue) = match &receipt {
         Receipt::Included { status: 1, block } => keep::amend(end, |q| {
-            let ours: Vec<String> = ids.iter().filter(|id| q.step_of(id).and_then(Step::awaited).is_some_and(|(t, c)| c == chain && t.contains(&tx))).cloned().collect();
+            let ours: Vec<String> = ids.iter().filter(|id| q.step_on(id, chain).and_then(Step::awaited).is_some_and(|(t, c)| c == chain && t.contains(&tx))).cloned().collect();
             q.included_out(&ours, &tx, chain, *block)
         })?,
         Receipt::Included { .. } => keep::amend(end, |q| {
@@ -725,7 +899,7 @@ pub fn settle<E: End>(end: &E, h: Heard) -> Result<Landed, E::Fail> {
                 // Judged void on the transactions asked about. Entries that now await a later set holding one of
                 // them (another sender resent them meanwhile, and that may well be in) are no void of these; entries
                 // already back (another wait on the same batch settled first) are.
-                let resent = ids.iter().any(|id| q.step_of(id).and_then(Step::awaited).is_some_and(|(t, c)| c == chain && t.iter().any(|x| txs.contains(x))));
+                let resent = ids.iter().any(|id| q.step_on(id, chain).and_then(Step::awaited).is_some_and(|(t, c)| c == chain && t.iter().any(|x| txs.contains(x))));
                 (moved, resent)
             })?;
             voided = moved > 0 || !resent;
@@ -857,6 +1031,36 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
 mod tests {
     use super::*;
 
+    /// A batch goes on a chain only once that chain's head is strictly later in time than the latest record before
+    /// it, on any chain (law §5.7), judged by block time and never by "included": the same second stays closed, one
+    /// second later opens, nothing before is open, the latest over every chain is the one to pass. The wait is
+    /// bounded (the head asked once and once after each pause, then refused with both times); a head that does not
+    /// read is the reader's trouble. Guards: every upgrading user on a chain whose neighbouring blocks share a
+    /// second, whose genesis anchored at the cut's second lands in the old segment for good.
+    #[test]
+    fn a_batch_goes_only_at_a_later_block_time() {
+        assert_eq!(fence_open(100, &[(1, 100)]), Err(100), "the same second");
+        assert_eq!(fence_open(101, &[(1, 100)]), Ok(()));
+        assert_eq!(fence_open(0, &[]), Ok(()), "nothing before");
+        assert_eq!(fence_open(150, &[(1, 100), (42161, 150)]), Err(150), "the latest on any chain");
+        assert_eq!(fence_open(u64::MAX, &[(1, u64::MAX - 1)]), Ok(()));
+        assert_eq!(fence_open(u64::MAX, &[(1, u64::MAX)]), Err(u64::MAX));
+        zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
+        let mut heads = [100u64, 100, 101].into_iter();
+        assert_eq!(await_fence(&[(1, 100)], || Ok::<u64, ()>(heads.next().unwrap_or(100))), Ok(()), "opens once the head moves on");
+        let mut asks = 0usize;
+        assert_eq!(
+            await_fence(&[(1, 100)], || {
+                asks += 1;
+                Ok::<u64, ()>(100)
+            }),
+            Err(Fenced::TooEarly { head_time: 100, after: 100 })
+        );
+        assert_eq!(asks, 1 + FENCE_PAUSES.len(), "bounded");
+        assert_eq!(await_fence(&[(1, 100)], || Err::<u64, &str>("down")), Err(Fenced::Unread("down")));
+        assert!(FENCE_PAUSES.iter().sum::<std::time::Duration>() >= std::time::Duration::from_secs(24), "two blocks of the slowest shipped chain");
+    }
+
     /// What this home has out for a batch, one form per line: nothing out (`None`); one of the asked entries out
     /// (that batch's transactions, chain and every entry awaiting them, asked or not); a resent batch (all its
     /// transactions); another chain's batch with the same transactions is not the same batch.
@@ -864,17 +1068,19 @@ mod tests {
     fn what_a_home_has_out_is_read_by_the_transactions_awaited() {
         let id = |n: u8| zikaron::hexfmt::encode(&[n; 32]);
         let tx = |n: u8| zikaron::hexfmt::encode(&[0xf0 | n; 32]);
-        let mut q = Queue::default();
-        for n in 1..=5 {
+        let mut q = Queue { chain: 7, ..Queue::default() };
+        for n in [1, 2, 3, 5] {
             let _ = q.push(&id(n), n as u64);
         }
+        let _ = q.push_on(&id(4), 8, 4);
         assert_eq!(out_for(&q, &[id(1), id(2)]), None, "nothing out");
         q.mark(&[id(2), id(3)], Step::Submitted { tx: tx(1), chain: 7, nonce: Some(0) });
-        q.mark(&[id(4)], Step::Submitted { tx: tx(1), chain: 8, nonce: Some(0) });
+        q.mark_on(&[id(4)], 8, Step::Submitted { tx: tx(1), chain: 8, nonce: Some(0) });
         assert_eq!(out_for(&q, &[id(1), id(2)]), Some((vec![tx(1)], 7, vec![id(2), id(3)])), "the batch out, every entry of it");
         q.mark(&[id(5)], Step::Resent { txs: vec![tx(2), tx(3)], chain: 7, nonce: Some(1) });
         assert_eq!(out_for(&q, &[id(5)]), Some((vec![tx(2), tx(3)], 7, vec![id(5)])), "a resent batch, all its transactions");
-        assert_eq!(out_for(&q, &[id(4)]), Some((vec![tx(1)], 8, vec![id(4)])), "the same transaction on another chain is another batch");
+        assert_eq!(out_on(&q, &[id(4)], 8), Some((vec![tx(1)], 8, vec![id(4)])), "the same transaction on another chain is another batch");
+        assert_eq!(out_for(&q, &[id(4)]), None, "not out on the anchoring chain");
     }
 
     /// A queue held in memory, for the settling stage.
@@ -938,7 +1144,7 @@ mod tests {
             waited: 0,
         };
         let fresh = || {
-            let mut q = Queue::default();
+            let mut q = Queue { chain: 7, ..Queue::default() };
             for n in 1..=4 {
                 let _ = q.push(&id(n), n as u64);
             }

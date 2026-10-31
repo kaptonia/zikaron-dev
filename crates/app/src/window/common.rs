@@ -223,7 +223,7 @@ impl Win {
             .as_ref()
             .and_then(|(rows, _)| {
                 rows.iter()
-                    .filter(|r| r.kind == zikaron::tokens::EntryType::History)
+                    .filter(|r| r.kind == zikaron_glue::book::Kind::History)
                     .find(|r| r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
                     .and_then(|r| r.facts.note.clone())
             })
@@ -329,7 +329,7 @@ pub(super) fn stage_words(k: crate::task::Kind) -> &'static [Key] {
         Kind::Backup => &[Key::BackupStageCollect, Key::BackupCipher, Key::SetPen, Key::BackupStageVerify],
         Kind::Chain => &[Key::StageReadChain],
         Kind::ChainTime => &[Key::StageReadChain],
-        Kind::Depth => &[Key::StageReadChain],
+        Kind::Rotate => &[Key::StageReadChain],
         Kind::Gate => &[Key::StageReadChain],
         Kind::ReadNet => &[Key::StageConnect],
         Kind::Basis => &[Key::StageConnect],

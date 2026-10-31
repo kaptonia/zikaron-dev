@@ -214,7 +214,7 @@ impl Hydrated {
             }
         };
         // Whether the home has a genesis: one read of the ledger head (opening already walks the disk).
-        let rooted = crate::ledgerx::head(home).map(|h| h.is_some()).unwrap_or(false);
+        let rooted = crate::ledgerx::rooted(home);
         // Load what the last pass knew first: the audit set and grant verdicts show at start while the
         // background audits again (`audit_stale` stays true for this home). A malformed cache is reported and
         // does not block opening.
@@ -319,6 +319,11 @@ pub struct ArchiveRead {
     pub mirror: crate::mirror::Mirrored,
     /// Records (`history` entries) in this home's ledger.
     pub records: usize,
+    /// What a whole-machine backup would carry of ledgers: entries and records across every seat home.
+    pub backed: Option<(usize, usize)>,
+    /// The ledger's mark this reading was asked at: it describes the ledger only while the mark is still the
+    /// ledger's ([`Shell::archive_now`]).
+    pub mark: u64,
 }
 
 /// The scope of a source change (see `Shell::source_changed`).
@@ -413,6 +418,18 @@ pub struct Shell {
     held_back: Vec<Outcome>,
     /// The last self-audit.
     pub audit: Option<AuditRead>,
+    /// Where this seat's upgrade to `zikaron/2` stands, from the last ledger table's pass (`upgradex::stage`);
+    /// `None` before one landed.
+    pub upgrade: Option<crate::upgradex::Stage>,
+    /// What the chain was last read to say for this seat's key change (`rotatex::Chain` per chain of the basis), and
+    /// the words of the change's last transaction; `None` until read, and after the register or the seat moved.
+    pub rotation: Option<Vec<crate::rotatex::Chain>>,
+    pub rotation_said: Option<String>,
+    /// What the upgrade still sends and its estimated cost (`Done::UpgradeCost`), for its one confirmation.
+    pub upgrade_cost: Option<(usize, u128)>,
+    /// The ledger's key in office is not among this identity's keys (`action::follow_office`): every write refused with
+    /// it.
+    pub office_trouble: Option<Fault>,
     /// The ledger's mark now. Incremented when an entry is written, when a batch of anchors lands, and when
     /// the ledger's source changes. A report describes the ledger at one mark; once the mark moves, the
     /// anchor lamps describe an older ledger.
@@ -424,6 +441,10 @@ pub struct Shell {
     /// The ledger mark the last tail check started from (success or failure; `action::check_tail`). `None`
     /// when this home has not run one, or its nodes or basis changed since.
     pub tail_asked: Option<u64>,
+    /// The last self-audit read anchors on chain this ledger lacks (`UNPROVEN`, or `MISSING` not empty): the open home's
+    /// tail is due to be checked by the exit gate's own reading, which places the "newer entries elsewhere" mark
+    /// (`action::check_tail`), whether or not the home holds a mark yet.
+    pub tail_wanted: bool,
     /// Whether the one task of the fetch kind in flight is a tail check (it shares the fetch kind's single
     /// flight with fetching, so the two never run together); the window names it by what it does.
     pub fetch_checks_tail: bool,
@@ -439,8 +460,6 @@ pub struct Shell {
     pub flow: crate::anchorx::Flow,
     /// The grant table, read in the background.
     pub grants: Option<Vec<crate::grantx::Row>>,
-    /// The last depth reading.
-    pub depth: Option<(String, zikaron::json::Value)>,
     /// The last kit written.
     pub kit: Option<crate::task::Done>,
     /// How many entries the last pick chose and which were pulled in.
@@ -450,14 +469,6 @@ pub struct Shell {
     /// Who writes this ledger from now on. Present means this desk handed it over by succession, and the
     /// whole app is read-only.
     pub handed: Option<String>,
-    /// Per-row results of checking adoption anchors.
-    pub proofs: Option<Vec<crate::adoptx::Proof>>,
-    /// The table of existing anchors to adopt: (which key was asked, empty for this key; the rows).
-    pub key_anchors: Option<(String, Vec<crate::adoptx::KeyAnchor>)>,
-    /// Attesting for someone: the claim text as read, and each anchor's block.
-    pub claim: Option<(crate::adoptx::Claim, Vec<Option<u64>>)>,
-    /// Attesting for someone: the signed (attestor, signature).
-    pub attested: Option<(String, String)>,
     /// The succession scan of the new key: (address, anchors found, endpoints asked).
     pub sighting: Option<(String, usize, usize)>,
     /// The last ledger of someone else read.
@@ -539,6 +550,8 @@ pub struct Shell {
     pub diligence: Option<crate::diligx::Read>,
     /// The last record verification.
     pub verified: Option<crate::verifyx::Verified>,
+    /// The last clean-up of plain exports: what it judged (or removed, when the flag says so).
+    pub cleaned: Option<(zikaron_seal::exports::Plan, bool)>,
     /// The last delivery check.
     pub delivery: Option<crate::deliveryx::Checked>,
     // Grant vault, sentinel and notices.
@@ -580,8 +593,6 @@ pub struct Shell {
     /// When a real chain answer last arrived (interface clock). Recorded only when a pass actually read a
     /// block header, fragment or balance; a landed task that did not reach the chain does not count.
     pub chain_read_at: Option<f64>,
-    /// Which adoption text `proofs` checked.
-    pub proofs_rows: Option<String>,
     /// Chain time read back on a chain round trip (see `note_chain_time`).
     pub chain_time: Option<u64>,
     /// The primary identity and its kind (the vault header, readable while locked; read with `vault`, never in
@@ -646,8 +657,8 @@ pub struct Shell {
     pub seen_queue: Option<Option<[u8; 32]>>,
     /// When this instance last looked at the disk for another writer's entries (the interface clock).
     pub followed_at: f64,
-    /// The ledger's mark when the home's reading (`archive`) last landed or was asked again: a moved mark makes
-    /// it due again where it is shown ([`Shell::take_measure_due`]).
+    /// The ledger's mark the home's reading (`archive`) was last asked at: a ledger with another mark is due a
+    /// reading where it is shown ([`Shell::take_measure_due`]).
     pub archive_mark: Option<u64>,
     /// The entry this instance last wrote, as written (its id and sequence number): what a toast names.
     pub landed: Option<(String, u64)>,
@@ -731,9 +742,15 @@ impl Shell {
             machine,
             held_back: Vec::new(),
             audit: None,
+            upgrade: None,
+            rotation: None,
+            rotation_said: None,
+            upgrade_cost: None,
+            office_trouble: None,
             book_mark: 0,
             audit_asked: None,
             tail_asked: None,
+            tail_wanted: false,
             fetch_checks_tail: false,
             queue: crate::queue::Queue::default(),
             sent: None,
@@ -751,15 +768,10 @@ impl Shell {
             gas_asked: None,
             resumed_at: 0.0,
             grants: None,
-            depth: None,
             kit: None,
             picked: None,
             clash: Vec::new(),
             handed: None,
-            proofs: None,
-            key_anchors: None,
-            claim: None,
-            attested: None,
             sighting: None,
             book: None,
             story: None,
@@ -780,6 +792,7 @@ impl Shell {
             vetted: std::collections::BTreeMap::new(),
             diligence: None,
             verified: None,
+            cleaned: None,
             delivery: None,
             cards: None,
             held_rejected: Vec::new(),
@@ -797,7 +810,6 @@ impl Shell {
             status: None,
             failed: std::collections::BTreeMap::new(),
             chain_read_at: None,
-            proofs_rows: None,
             chain_time: None,
             primary: primary_reading(),
             rekeying: false,
@@ -964,7 +976,7 @@ impl Shell {
     fn reread_home_files(&mut self, home: &crate::home::Home) {
         self.stale_rows();
         self.book_changed();
-        self.rooted = crate::ledgerx::head(home).map(|h| h.is_some()).unwrap_or(false);
+        self.rooted = crate::ledgerx::rooted(home);
         self.reread_queue(home);
         match Settings::read(home) {
             Ok(s) => self.settings = s,
@@ -1060,15 +1072,9 @@ impl Shell {
         self.verified = None;
         self.delivery = None;
         self.checked = None;
-        self.depth = None;
         self.kit = None;
         self.picked = None;
         self.clash.clear();
-        self.proofs = None;
-        self.proofs_rows = None;
-        self.key_anchors = None;
-        self.claim = None;
-        self.attested = None;
         self.sighting = None;
         self.badge = None;
         self.published = None;
@@ -1157,6 +1163,60 @@ impl Shell {
     }
 
     /// Whether the vault is open. The lock screen and the action layer's table both ask this.
+    /// How many entries the next batch sends now (`Queue::take_ids` in ledger order, read off the table in hand):
+    /// none while the batch before is still out. What a send is asked for; the queue's other counts are for show.
+    pub fn sendable_now(&self) -> usize {
+        self.next_batch(usize::MAX).len()
+    }
+
+    /// At most `n` entries of the next batch (`Queue::take_ids`, in ledger order): read off the table in hand, or,
+    /// when the table does not hold every queued entry yet (none read, or read before the last write), off the
+    /// ledger on disk, so a batch is never cut short or merged for want of a fresh table.
+    pub fn next_batch(&self, n: usize) -> Vec<String> {
+        self.next_lane(n).map(|(_, ids)| ids).unwrap_or_default()
+    }
+
+    /// The chain and ids of the next batch (`zikaron_seal::queue::Queue::next_batch`): placed by the ledger table when
+    /// it places every queued entry, else by the ledger on disk.
+    pub fn next_lane(&self, n: usize) -> Option<(u64, Vec<String>)> {
+        let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
+        let placed = crate::queue::place_in(rows);
+        // A batch on chain 0 was queued while the home named no chain: it goes on the anchoring chain.
+        let anchoring = |(c, ids): (u64, Vec<String>)| (if c == 0 { self.settings.chain_id.unwrap_or(0) } else { c }, ids);
+        if self.queue.items.iter().all(|q| placed(&q.id).is_some()) {
+            return self.queue.next_batch(n, placed).map(anchoring);
+        }
+        let pile = self.home.as_ref().and_then(|h| h.ledger().ok()).and_then(|l| l.pile().ok()).map(|p| p.items).unwrap_or_default();
+        let places = zikaron_seal::queue::places_of(&pile);
+        self.queue.next_batch(n, |id| places.get(&id.to_ascii_lowercase()).copied()).map(anchoring)
+    }
+
+    /// Every chain of this home's basis with its registry and start block: the anchoring chain first, then the chains
+    /// anchored on before (`settings.earlier`, oldest first). Empty without a chain and registry set.
+    pub fn basis_chains(&self) -> Vec<(u64, crate::key::Address, u64)> {
+        let (Some(chain), Some(registry)) = (self.settings.chain_id, self.settings.registry) else { return Vec::new() };
+        let mut out = vec![(chain, registry, self.settings.from_block)];
+        for e in &self.settings.earlier {
+            if !out.iter().any(|(c, _, _)| *c == e.chain_id) {
+                out.push((e.chain_id, crate::key::Address(e.registry), e.from_block));
+            }
+        }
+        out
+    }
+
+    /// The basis as the sender's fence reads it: every chain with its registry, nodes and start block.
+    pub fn lanes(&self) -> Vec<crate::chainx::Lane> {
+        self.basis_chains()
+            .into_iter()
+            .map(|(chain, registry, from_block)| crate::chainx::Lane {
+                chain,
+                registry: registry.0,
+                urls: self.endpoints.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect(),
+                from_block,
+            })
+            .collect()
+    }
+
     pub fn unlocked(&self) -> bool {
         self.vault.keys_ready()
     }
@@ -1235,7 +1295,7 @@ impl Shell {
     pub fn broken(&self) -> bool {
         self.reconciled
             .as_ref()
-            .map(|(l, _, _)| l == zikaron::tokens::Label::BrokenChain.as_str())
+            .map(|(l, _, _)| l == zikaron::v2::tokens::Label::BrokenChain.as_str())
             .unwrap_or(false)
     }
 
@@ -1310,16 +1370,31 @@ impl Shell {
         wanted.then(|| (self.followed_at + FOLLOW_EVERY - now).max(0.0))
     }
 
-    /// Whether the home's reading (sizes, counts, the mirror's state) describes an older ledger: the ledger's mark
-    /// moved since it landed, whoever moved it. What shows that reading (the local data page, the backup card)
-    /// asks for it again (`Action::Measure`) when this says so; taking it records the attempt, so it is not due
-    /// again until the ledger moves once more (one at a time; the walk runs in the background).
+    /// Whether the home is due a reading (sizes, counts, the mirror's state, what a backup carries): none was asked
+    /// at the ledger's mark now, whoever moved it, and none is in flight. The one judgement every place that shows
+    /// the reading asks (the local data page, the backup cards, the wizard's backup step), which then asks for it
+    /// (`Action::Measure`); taking it records the mark, so it is not due again until the ledger moves once more (a
+    /// reading that failed is not asked again at the same mark).
     pub fn take_measure_due(&mut self) -> bool {
-        let due = self.home.is_some() && self.archive_mark.is_some_and(|at| at != self.book_mark) && !self.tasks.in_flight(crate::task::Kind::Archive) && !self.swapping;
+        let due = self.home.is_some() && self.archive_mark != Some(self.book_mark) && !self.tasks.in_flight(crate::task::Kind::Archive) && !self.swapping;
         if due {
             self.archive_mark = Some(self.book_mark);
         }
         due
+    }
+
+    /// The home's reading, only while it describes the ledger as it is: asked at the ledger's mark now. A reading of
+    /// an older ledger is "not read", never its numbers.
+    pub fn archive_now(&self) -> Option<&ArchiveRead> {
+        self.archive.as_ref().filter(|a| a.mark == self.book_mark)
+    }
+
+    /// What a whole-machine backup carries, the one reading every place says it from: the identities, and the
+    /// ledger entries and records of every seat home (`backup::content_now`). `None` while it is not read for the
+    /// ledger as it is ([`Shell::archive_now`]) or could not be counted.
+    pub fn backup_carries(&self) -> Option<(usize, usize, usize)> {
+        let ids = self.identities.as_ref().map(|r| r.rows.len()).unwrap_or(0);
+        self.archive_now().and_then(|a| a.backed).map(|(items, records)| (ids, items, records))
     }
 
     /// The anchor queue is exactly the ledger's entries the chain does not hold yet, whoever wrote them, by
@@ -1331,14 +1406,25 @@ impl Shell {
     /// is only read (the next table tries again).
     fn queue_follows_ledger(&mut self) {
         use crate::ledgerx::Lamp;
+        let fresh = self.audit_in_step();
         let Some((rows, _)) = self.rows.as_ref() else { return };
-        let fresh = self.audit.as_ref().is_some_and(|a| a.mark == self.book_mark && crate::auditx::whole(&a.label, a.asked, &a.unanswered));
-        let on_chain: Vec<String> = rows
-            .iter()
-            .filter(|r| r.lamp == Lamp::Anchored && self.queue.step_of(&r.id).is_some_and(|s| !s.in_flight()))
-            .map(|r| r.id.clone())
-            .collect();
-        let owed: Vec<String> = if fresh { rows.iter().filter(|r| r.lamp == Lamp::Landed).map(|r| r.id.clone()).collect() } else { Vec::new() };
+        // Read on chain, chain by chain: a row waiting on one chain leaves only when the report finds the entry there.
+        let report = self.audit.as_ref().map(|a| a.report.clone()).unwrap_or(zikaron::json::Value::Null);
+        let mut on_chain: Vec<(String, u64)> = Vec::new();
+        for q in self.queue.items.iter().filter(|q| !q.step.in_flight()) {
+            if rows.iter().any(|r| r.id == q.id && r.lamp == Lamp::Anchored) && crate::auditx::anchored_on(&report, q.chain).contains(&q.id.to_ascii_lowercase()) {
+                on_chain.push((q.id.clone(), q.chain));
+            }
+        }
+        // Owed an anchor: what the fresh report lists as a ledger entry no record anchors yet, of either segment
+        // (law §5.7: a seat anchors its own ledger entries and nothing else). A retired key's entry, an excluded or
+        // malformed byte string, a `zikaron/1` entry signed after the cut: none is queued.
+        let ledger_unanchored = self.audit.as_ref().map(|a| crate::auditx::entry_ids(&a.report, zikaron::v2::tokens::Key::Unanchored)).unwrap_or_default();
+        let owed: Vec<(String, bool)> = if fresh {
+            rows.iter().filter(|r| r.lamp == Lamp::Landed && ledger_unanchored.contains(&r.id.to_ascii_lowercase())).map(|r| (r.id.clone(), r.kind.goes_alone())).collect()
+        } else {
+            Vec::new()
+        };
         if on_chain.is_empty() && owed.is_empty() {
             return;
         }
@@ -1346,12 +1432,13 @@ impl Shell {
             return;
         }
         let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) else { return };
-        match crate::queue::follow(&crate::home::Home::bare(root), &on_chain, &owed, (self.clock)()) {
+        let others: Vec<u64> = self.basis_chains().into_iter().skip(1).map(|(c, _, _)| c).collect();
+        match crate::queue::follow(&crate::home::Home::bare(root), &on_chain, &owed, &others, (self.clock)()) {
             Ok(q) => {
                 // The table in hand stays: an entry found on chain already shows anchored (the report comes
                 // first), and one that joined the queue now shows queued, as `ledgerx::lamp_of` would read it.
                 if let Some((rows, _)) = self.rows.as_mut() {
-                    for r in rows.iter_mut().filter(|r| owed.contains(&r.id)) {
+                    for r in rows.iter_mut().filter(|r| owed.iter().any(|(id, _)| id == &r.id)) {
                         r.lamp = crate::ledgerx::lamp_of(&r.id, false, &q);
                     }
                 }
@@ -1405,7 +1492,7 @@ impl Shell {
     /// decision without disk or network, used by the window's clock and the places that make it due.
     pub fn tail_due(&self) -> bool {
         self.home.is_some()
-            && self.unfetched.is_some()
+            && (self.unfetched.is_some() || self.tail_wanted)
             && self.settings.chain_id.is_some()
             && self.settings.registry.is_some()
             && !self.endpoints.is_empty()
@@ -1456,25 +1543,45 @@ impl Shell {
         self.lock.as_ref().map(|l| l.mode().writable()).unwrap_or(false)
     }
 
-    /// Whether this ledger can take new entries now: both the lock and the pen are needed.
+    /// The writer's half of [`Shell::may_write_entries`], asked before anything is read of the ledger: the key in office
+    /// is this identity's, the ledger not handed over, this instance its writer.
+    pub fn may_hold_entries(&self) -> Result<(), Fault> {
+        if let Some(f) = self.office_trouble.as_ref() {
+            return Err(f.clone());
+        }
+        if let Some(to) = self.handed.as_ref() {
+            return Err(Fault::known(Known::HandedOver, to.clone()));
+        }
+        let Some(l) = self.lock.as_ref() else {
+            return Err(Fault::known(Known::NoHome, crate::lang::t(crate::lang::Key::Tail005).to_string()));
+        };
+        if !l.mode().writable() {
+            return Err(Fault::known(Known::ReadOnly, crate::lang::filln(crate::lang::Key::Tail006, &[&(l.holder()).to_string()])));
+        }
+        Ok(())
+    }
+
+    /// Whether this ledger can take new entries now: the writer's lock and the home's write gates on disk.
     pub fn may_write_entries(&self) -> Result<(), Fault> {
         // Distinct refusals: "no home open" and "another writer has this home" differ, and sharing `READ_ONLY`
         // would point at a second instance that does not exist. Succession comes first: once handed over, the
         // writer should hear that the ledger belongs to the new key (law §7.3: the new key writes this ledger
         // from then on).
+        // The ledger's key in office is not among this identity's keys: nothing is written (a wrong key's entry would
+        // stand in `MISSING`, or open a second ledger).
+        if let Some(f) = self.office_trouble.as_ref() {
+            return Err(f.clone());
+        }
         if let Some(to) = self.handed.as_ref() {
             return Err(Fault::known(Known::HandedOver, to.clone()));
         }
-        // Broken chain before the lock: after a break the lock is still held, and the person should see that
-        // the ledger is broken, not who holds it.
-        if self.broken() {
-            return Err(Fault::known(
-                Known::Broken,
-                match self.audit.as_ref() {
-                    Some(a) => crate::lang::filln(crate::lang::Key::Tail213, &[&(a.label).to_string()]),
-                    None => String::new(),
-                },
-            ));
+        // The home's write gates, read from disk at each write, the one judgement every road asks
+        // (`zikaron_send::shut::check`): its read-only mark (not fetched, newer entries elsewhere), a ledger whose own
+        // entries break its chain (the one ledger reading offline), a ledger handed off to another place. Before the
+        // lock: after a break the lock is still held, and the person should see that the ledger is broken, not who
+        // holds it.
+        if let Some(home) = self.home.as_ref() {
+            crate::sendx::write_gates(home.root())?;
         }
         let Some(l) = self.lock.as_ref() else {
             return Err(Fault::known(Known::NoHome, crate::lang::t(crate::lang::Key::Tail005).to_string()));
@@ -1484,22 +1591,6 @@ impl Shell {
                 Known::ReadOnly,
                 crate::lang::filln(crate::lang::Key::Tail006, &[&(l.holder()).to_string()]),
             ));
-        }
-        if !self.pen.writable() {
-            return Err(Fault::known(
-                Known::PenHeld,
-                match &self.reconciled {
-                    Some((label, _, _)) => crate::lang::filln(crate::lang::Key::Tail214, &[&(label).to_string()]),
-                    None => crate::lang::t(crate::lang::Key::Tail215).to_string(),
-                },
-            ));
-        }
-        // A ledger handed off to another place is not written here until a handoff after it comes back
-        // (`zikaron_seal::pens`, read from disk at each write: the command line hands it off and takes it back).
-        if let Some(home) = self.home.as_ref() {
-            if let Some(root) = crate::ledgerx::root_of(home).ok().and_then(|r| zikaron::hexfmt::decode(&r)).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()) {
-                zikaron_seal::pens::may_write(&crate::home::machine_dir()?, &root)?;
-            }
         }
         Ok(())
     }
@@ -1608,11 +1699,11 @@ impl Shell {
     /// is of the ledger as it stands (its mark is the book's); with no such pair in hand the last conclusion
     /// stands until the next report. Entries awaiting anchoring are not faults.
     fn judge_ledger(&mut self) {
-        use zikaron::tokens::Key as T;
+        use zikaron::v2::tokens::Key as T;
         let Some(a) = self.audit.as_ref() else { return };
         let items = crate::auditx::items(&a.report);
         let n = |k: T| items.iter().find(|i| i.key == k.as_str()).and_then(|i| i.count).unwrap_or(0);
-        let alone = n(T::Findings) + n(T::Missing) + n(T::Malformed) + n(T::Void) + n(T::AdoptionUnproven) + n(T::Unproven);
+        let alone = n(T::Findings) + n(T::Missing) + n(T::Malformed) + n(T::Void) + n(T::Unproven);
         if a.broken || alone > 0 {
             self.ledger_ok = Some(false);
             return;
@@ -1623,8 +1714,20 @@ impl Shell {
             return;
         }
         let Some((rows, _)) = self.rows.as_ref().filter(|_| self.rows_at == a.rows_gen && a.mark == self.book_mark) else { return };
-        let convention = crate::retractx::read(rows).count;
+        let convention = crate::retractx::old_retractions(rows);
         self.ledger_ok = Some(unknown.saturating_sub(convention) == 0);
+    }
+
+    /// Whether the last self-audit is in step with the ledger: it was asked of the ledger as it stands now (no entry
+    /// written since) and read everything it was to read. The one judgement of "the report says what is owed now":
+    /// the queue's catching up, a key change's and a chain change's reading of what goes on chain read it alike.
+    pub fn audit_in_step(&self) -> bool {
+        self.audit.as_ref().is_some_and(|a| a.mark == self.book_mark && crate::auditx::whole(&a.label, a.asked, &a.unanswered))
+    }
+
+    /// The last self-audit's report, when it is in step with the ledger ([`Shell::audit_in_step`]); `None` otherwise.
+    pub fn audit_report_in_step(&self) -> Option<&zikaron::json::Value> {
+        self.audit.as_ref().filter(|_| self.audit_in_step()).map(|a| &a.report)
     }
 
     /// The ledger's source changed. `Source::Ledger`: the ledger in the same home was replaced (adoption in
@@ -1721,6 +1824,7 @@ impl Shell {
             book: _,
             diligence: _,
             verified: _,
+            cleaned: _,
             delivery,
             checked: _,
             attention: _,
@@ -1737,20 +1841,20 @@ impl Shell {
             grants_at: _,
             ledger_ok,
             audit,
+            upgrade,
+            rotation,
+            rotation_said,
+            upgrade_cost,
+            office_trouble,
             audit_asked,
             tail_asked,
+            tail_wanted,
             sent,
             repo_since,
             grants,
-            depth,
             kit,
             picked,
             clash,
-            proofs,
-            proofs_rows,
-            key_anchors,
-            claim,
-            attested,
             sighting,
             story,
             gas,
@@ -1796,23 +1900,23 @@ impl Shell {
         *rows_gen += 1;
         *grants_gen += 1;
         *audit = None;
+        *upgrade = None;
+        *rotation = None;
+        *rotation_said = None;
+        *upgrade_cost = None;
+        *office_trouble = None;
         *ledger_ok = None;
         // A source change means this home has no report yet: the next frame audits (without waiting for the
         // period).
         *audit_asked = None;
         *tail_asked = None;
+        *tail_wanted = false;
         *sent = None;
         *repo_since = None;
         *grants = None;
-        *depth = None;
         *kit = None;
         *picked = None;
         clash.clear();
-        *proofs = None;
-        *proofs_rows = None;
-        *key_anchors = None;
-        *claim = None;
-        *attested = None;
         *sighting = None;
         *story = None;
         *gas = None;
@@ -1881,10 +1985,11 @@ impl Shell {
         match r {
             Ok(s) if here => {
                 self.unfetched = s;
+                self.tail_wanted = false;
                 // The ledger grew (from empty): record the root and advance the ledger mark (the self-audit
                 // follows the new ledger); the table is invalidated.
                 if let Some(h) = self.home.as_ref() {
-                    self.rooted = crate::ledgerx::head(h).map(|x| x.is_some()).unwrap_or(false);
+                    self.rooted = crate::ledgerx::rooted(h);
                 }
                 self.book_changed();
                 // The answer is about the ledger as it now is, so the tail is not due again until the ledger,
@@ -1966,6 +2071,16 @@ impl Shell {
                         self.faults.push(f.clone());
                     }
                 } else {
+                    // The kind's last outcome is kept as every other kind's is (`failed`): the upgrade's walk reads
+                    // whether its own estimate was refused there.
+                    match &o.result {
+                        Ok(_) => {
+                            self.failed.remove(&o.kind);
+                        }
+                        Err(f) => {
+                            self.failed.insert(o.kind, f.clone());
+                        }
+                    }
                     let said = crate::action::landed(self, o.kind, o.result.clone());
                     self.said.insert(o.kind, said);
                 }
@@ -2037,15 +2152,18 @@ impl Shell {
                 Ok(Done::Gas { .. }) | Ok(Done::Took { .. }) | Ok(Done::Hashed { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => {}
                 // The originals taken out: the toast says how many; nothing of the shell follows them.
                 Ok(Done::Extracted { .. }) => {}
+                // What a clean-up judged or did: its sheet reads it.
+                Ok(Done::Cleaned { plan, done }) => self.cleaned = Some((plan.clone(), *done)),
                 Ok(Done::Check(r)) => self.last = Some(r.clone()),
-                Ok(Done::Archive { bytes, items, skipped, mirror, records, machine_items }) => {
-                    self.archive_mark = Some(self.book_mark);
+                Ok(Done::Archive { bytes, items, skipped, mirror, records, machine_items, backed, mark }) => {
                     self.archive = Some(ArchiveRead {
                         bytes: *bytes,
                         items: *items,
                         skipped: *skipped,
                         mirror: mirror.clone(),
                         records: *records,
+                        backed: *backed,
+                        mark: *mark,
                     });
                     // Not counted: the count since the last backup is unknown (never an old number), and the
                     // reason is shown.
@@ -2104,10 +2222,18 @@ impl Shell {
                             Err(f) => self.faults.push(f),
                         }
                     }
-                    // Self-audit and reconciliation give the same label: the pen follows it (as for
-                    // `Reconciled`).
+                    // Self-audit and reconciliation give the same label, recorded as the pen (shown, never a write gate:
+                    // those are on disk, `zikaron_send::shut`).
                     self.reconciled = Some((label.clone(), *complete, *entries));
                     self.pen = if *complete { Pen::Granted } else { Pen::Held };
+                    // Anchors on chain this ledger lacks: the exit gate's own reading is asked next, and places the
+                    // "newer entries elsewhere" mark if it reads them too (`action::check_tail`); a label that only
+                    // counts a sequence gap asks nothing (a ledger with a gap takes the next entry).
+                    let lacks = label == zikaron::v2::tokens::Label::Unproven.as_str() || !crate::auditx::rows_of(report, zikaron::v2::tokens::Key::Missing).is_empty();
+                    if lacks {
+                        self.tail_wanted = true;
+                        self.tail_asked = None;
+                    }
                     // The anchor lamps' source changed, so the table is stale. Green comes only from the
                     // report's `anchored` item; a new report with an unrefreshed table would show the
                     // previous report's lamps, a silent staleness. The report goes with the table of the new
@@ -2122,23 +2248,28 @@ impl Shell {
                 // A read started from a source that has since been invalidated (a new report, new entries, a
                 // queue change) describes the earlier state and is dropped: leave it empty, clear "started",
                 // and the next frame reads again.
-                Ok(Done::Ledger { rows, strays, handed, r#gen }) => {
+                Ok(Done::Ledger { rows, strays, handed, office, upgrade, r#gen }) => {
                     if *r#gen == self.rows_gen {
                         self.rows = Some((rows.clone(), *strays));
                         self.rows_at = *r#gen;
                         self.handed = handed.clone();
+                        // The register's key in office follows the ledger's (a key recovered from recovery words):
+                        // once it does, this seat was handed to no one.
+                        if crate::action::follow_office(self, office.as_ref()) {
+                            self.handed = None;
+                        }
+                        self.upgrade = Some(upgrade.clone());
                         self.queue_follows_ledger();
                         self.judge_ledger();
                     } else {
                         self.tasks.forget(crate::task::Kind::Ledger);
                     }
                 }
-                Ok(Done::Adopt { proofs, rows }) => {
-                    self.proofs = Some(proofs.clone());
-                    self.proofs_rows = Some(rows.clone());
+                Ok(Done::UpgradeCost { txs, wei }) => self.upgrade_cost = Some((*txs, *wei)),
+                Ok(Done::Rotation { chains, said }) => {
+                    self.rotation = Some(chains.clone());
+                    self.rotation_said = said.clone();
                 }
-                Ok(Done::KeyAnchors { address, rows }) => self.key_anchors = Some((address.clone(), rows.clone())),
-                Ok(Done::Claim { claim, blocks }) => self.claim = Some((claim.clone(), blocks.clone())),
                 Ok(Done::Sighting { to, anchors, asked }) => {
                     self.sighting = Some((to.clone(), *anchors, *asked))
                 }
@@ -2195,10 +2326,10 @@ impl Shell {
                                 // The disk copy cannot be read: show the entries the background returned for
                                 // now. The "anchored before" field comes only from the file on disk, so it
                                 // stays empty until the file reads again; it is never guessed.
-                                self.queue = crate::queue::Queue { items: queue.clone(), anchored: Vec::new(), blocks: Vec::new() };
+                                self.queue = crate::queue::Queue { chain: self.settings.chain_id.unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new() };
                                 self.faults.push(f);
                             }
-                            None => self.queue = crate::queue::Queue { items: queue.clone(), anchored: Vec::new(), blocks: Vec::new() },
+                            None => self.queue = crate::queue::Queue { chain: self.settings.chain_id.unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new() },
                         }
                     }
                     // The gas estimate is void: it was for this batch, which is gone; keeping it would let
@@ -2228,9 +2359,6 @@ impl Shell {
                     for (p, d) in rows {
                         self.vetted.insert(p.clone(), d.clone());
                     }
-                }
-                Ok(Done::Depth { work, value }) => {
-                    self.depth = Some((work.clone(), value.clone()))
                 }
                 Ok(d @ Done::Kit { .. }) => {
                     // A landed kit adds a row to the index: kit id, time, this ledger's root, the kit's
@@ -2455,12 +2583,12 @@ impl Shell {
         // the block times of this ledger's anchors, and the chain time the last vault review brought back.
         let vault = self.cards.as_ref().and_then(|(_, n)| *n);
         let ledger = self.audit.as_ref().and_then(|a| {
-            crate::auditx::rows_of(&a.report, zikaron::tokens::Key::Anchored)
+            crate::auditx::rows_of(&a.report, zikaron::v2::tokens::Key::Anchored)
                 .iter()
                 .filter_map(|r| match r {
                     zikaron::json::Value::Obj(m) => m
                         .iter()
-                        .find(|(k, _)| k == zikaron::tokens::Key::Anchors.as_str())
+                        .find(|(k, _)| k == zikaron::v2::tokens::Key::Anchors.as_str())
                         .and_then(|(_, x)| match x {
                             zikaron::json::Value::Arr(a) => a.first().cloned(),
                             _ => None,
@@ -2470,7 +2598,7 @@ impl Shell {
                 .filter_map(|one| match &one {
                     zikaron::json::Value::Obj(m) => m
                         .iter()
-                        .find(|(k, _)| k == zikaron::tokens::Key::BlockTimestamp.as_str())
+                        .find(|(k, _)| k == zikaron::v2::tokens::Key::BlockTimestamp.as_str())
                         .and_then(|(_, x)| match x {
                             zikaron::json::Value::Int(n) => Some(*n),
                             _ => None,

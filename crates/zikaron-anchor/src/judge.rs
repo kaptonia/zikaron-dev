@@ -18,9 +18,10 @@
 //! - a node that does not answer is passed over: the reading still comes, from the others, and says which did
 //!   not answer (it is then single-source when fewer than two places are left);
 //! - a node whose answer cannot be read by the rule (a head that is not a quantity) is passed over the same way;
-//! - for a transaction or a receipt, a node saying "not yet" (`null`) while another says "here it is" is not a
-//!   difference and does not let the one that has it speak alone: the caller asks again after the table's
-//!   pauses ([`NOT_YET_PAUSES`]) and, still split, refuses naming the nodes that do not have it yet;
+//! - for a transaction or a receipt, a node saying "not yet" (`null`, or the transaction with no block yet) while
+//!   another says "here it is" is not a difference and does not let the one that has it speak alone: the caller
+//!   asks again after the table's pauses ([`NOT_YET_PAUSES`], together at least one block's interval) and, still
+//!   split, refuses naming the nodes that do not have it yet;
 //! - answers that differ under the rule are a disagreement, never a majority or a first-come.
 
 use crate::endpoints::{self, distinct_places, Disagreement};
@@ -55,9 +56,16 @@ pub const RECEIPT_FACTS: [&str; 2] = ["blockNumber", "status"];
 pub const NOT_YET_METHODS: [&str; 2] = ["eth_getTransactionByHash", "eth_getTransactionReceipt"];
 
 /// The pauses before asking again a question some nodes answered "not yet" and others did not; split still
-/// after the last, it is refused naming the nodes that do not have it. They follow the patience table's waits
-/// in a test (`patience::set_waits`).
-pub const NOT_YET_PAUSES: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(900)];
+/// after the last, it is refused naming the nodes that do not have it. Together they cover one block's interval
+/// on the shipped chains with the longest blocks (twelve seconds), so a node one block behind catches up before
+/// the refusal. They follow the patience table's waits in a test (`patience::set_waits`).
+pub const NOT_YET_PAUSES: [Duration; 4] = [Duration::from_millis(500), Duration::from_millis(1500), Duration::from_secs(4), Duration::from_secs(7)];
+
+/// Whether one answer to a "not yet" question says the chain does not hold it in a block yet: no answer
+/// (`null`), or the transaction with an empty `blockNumber` (held in a pool, not mined).
+fn not_yet(v: &Value) -> bool {
+    matches!(v, Value::Null) || matches!(v.member("blockNumber"), Some(Value::Null))
+}
 
 /// The facts this question's decision reads, when its rule names them (`Rule::Facts`); `None` when the decision
 /// reads the whole answer. Every reader of these questions cuts the answer to them before reading it into the
@@ -178,9 +186,15 @@ pub fn judge(method: &str, params: &Value, answers: Vec<(String, Result<W, Troub
         return Err(NoReading::NoneAnswered(missing));
     }
     if NOT_YET_METHODS.contains(&method) {
-        let (has, not_yet): (Vec<&Named>, Vec<&Named>) = read.iter().partition(|(_, v)| !matches!(v, Value::Null));
-        if !has.is_empty() && !not_yet.is_empty() {
-            return Err(NoReading::NotYet { has: has.iter().map(|(n, _)| n.clone()).collect(), not_yet: not_yet.iter().map(|(n, _)| n.clone()).collect() });
+        let (later, has): (Vec<&Named>, Vec<&Named>) = read.iter().partition(|(_, v)| not_yet(v));
+        if !has.is_empty() && !later.is_empty() {
+            return Err(NoReading::NotYet { has: has.iter().map(|(n, _)| n.clone()).collect(), not_yet: later.iter().map(|(n, _)| n.clone()).collect() });
+        }
+        // Every node says "not yet", some by `null` and some by a transaction with no block: not yet, read as `null`.
+        if has.is_empty() && later.iter().any(|(_, v)| matches!(v, Value::Null)) && later.iter().any(|(_, v)| !matches!(v, Value::Null)) {
+            let sources: Vec<String> = later.iter().map(|(n, _)| n.clone()).collect();
+            let single_source = distinct_places(sources.iter().map(String::as_str)) < 2;
+            return Ok(Judged { value: Value::Null, sources, missing, single_source });
         }
     }
     let runs: Vec<(String, Value)> = match rule {

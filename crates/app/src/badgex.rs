@@ -14,7 +14,7 @@
 use crate::fault::{Fault, Known};
 use crate::home::Home;
 use std::path::{Path, PathBuf};
-use zikaron::entry::Entry;
+use zikaron_glue::book::Entry;
 
 fn upstream_of(e: &Entry) -> Option<String> {
     match &e.body {
@@ -33,8 +33,8 @@ pub fn pool(home: &Home) -> Result<Vec<Vec<u8>>, Fault> {
     if let Ok(l) = home.ledger() {
         if let Ok(s) = l.survey() {
             for b in s.items {
-                if let Ok(e) = zikaron::entry::check(&b) {
-                    if e.kind == zikaron::tokens::EntryType::Grant {
+                if let Ok(e) = zikaron_glue::book::check(&b) {
+                    if e.kind == zikaron_glue::book::Kind::Grant {
                         out.push(b);
                     }
                 }
@@ -56,7 +56,7 @@ pub fn chain_for(pool: &[Vec<u8>], id: &str) -> Result<Vec<Vec<u8>>, Fault> {
     }
     let find = |want: &str| -> Option<Entry> {
         pool.iter()
-            .filter_map(|b| zikaron::entry::check(b).ok())
+            .filter_map(|b| zikaron_glue::book::check(b).ok())
             .find(|e| e.id_hex().eq_ignore_ascii_case(want))
     };
     let mut chain: Vec<Vec<u8>> = Vec::new();
@@ -65,7 +65,7 @@ pub fn chain_for(pool: &[Vec<u8>], id: &str) -> Result<Vec<Vec<u8>>, Fault> {
         let Some(e) = find(&at) else {
             return Err(Fault::known(Known::ChainIncomplete, at));
         };
-        if e.kind != zikaron::tokens::EntryType::Grant {
+        if e.kind != zikaron_glue::book::Kind::Grant {
             return Err(Fault::known(Known::NotAGrant, e.kind.as_str().to_string()));
         }
         let up = upstream_of(&e);
@@ -77,7 +77,7 @@ pub fn chain_for(pool: &[Vec<u8>], id: &str) -> Result<Vec<Vec<u8>>, Fault> {
     }
     // Still pointing upstream after 64 hops: past the hop limit, reported as such (the chain may well reach its
     // root; truncating silently would only fail later, at encoding).
-    if chain.last().and_then(|b| zikaron::entry::check(b).ok()).map(|e| upstream_of(&e).is_some()).unwrap_or(false) {
+    if chain.last().and_then(|b| zikaron_glue::book::check(b).ok()).map(|e| upstream_of(&e).is_some()).unwrap_or(false) {
         return Err(Fault::known(Known::PayloadRefused, crate::lang::filln(crate::lang::Key::TailPastHops, &[&at])));
     }
     chain.reverse();
@@ -85,11 +85,11 @@ pub fn chain_for(pool: &[Vec<u8>], id: &str) -> Result<Vec<Vec<u8>>, Fault> {
 }
 
 /// Grant text: encodes a grant (with its upstreams, root first) as the text the counterpart pastes into the
-/// check page. Encoding belongs to the kit crate (`zikaron_kit::badge::encode`); this layer builds no bytes
+/// check page. Encoding belongs to the kit crate (`zikaron_kit::v2::doc::badge_encode`, both laws); this layer builds no bytes
 /// itself. The copied code, the badge and the grant file all use this one encoding, and a refusal carries the
 /// kit crate's token.
 pub fn payload_text(chain: &[Vec<u8>]) -> Result<String, Fault> {
-    zikaron_kit::badge::encode(chain).map_err(|r| {
+    zikaron_kit::v2::doc::badge_encode(chain).map_err(|r| {
         Fault::known(Known::PayloadRefused, format!("{}{}", r.token.as_str(), r.index.map(|i| crate::lang::filln(crate::lang::Key::Tail087, &[&(i).to_string()])).unwrap_or_default()))
     })
 }
@@ -112,7 +112,7 @@ pub struct Checked {
 
 /// The kit crate's pass/fail verdict on a payload, as values.
 pub fn verify_result(payload: &[u8]) -> Checked {
-    match zikaron_kit::badge::decode(payload) {
+    match zikaron_kit::v2::doc::badge_decode(payload) {
         Ok(v) => Checked { ok: true, token: zikaron_kit::tokens::BADGE_OK.to_string(), count: Some(v.len()), index: None },
         Err(r) => Checked { ok: false, token: r.token.as_str().to_string(), count: None, index: r.index },
     }
@@ -134,15 +134,15 @@ pub fn verify(payload: &[u8]) -> (bool, String) {
 /// judges no hop. [`chain_verdict`] summarizes it in one line.
 pub fn chain_result(chain: &[Vec<u8>], cards: &[crate::vaultx::Card], now: Option<u64>) -> zikaron::json::Value {
     crate::trace::mark(crate::feature::Feature::D9);
-    let hops: Vec<zikaron_kit::check::Hop> = chain
+    let hops: Vec<(Vec<u8>, Option<zikaron::json::Value>)> = chain
         .iter()
         .map(|g| {
-            let id = zikaron::entry::check(g).map(|e| e.id_hex()).unwrap_or_default();
+            let id = zikaron_glue::book::check(g).map(|e| e.id_hex()).unwrap_or_default();
             let input = cards.iter().find(|c| c.id == id).and_then(|c| c.input.clone());
-            zikaron_kit::check::Hop { grant: g, input }
+            (g.clone(), input)
         })
         .collect();
-    zikaron_kit::check::chain_check(&hops, now)
+    zikaron_glue::book::chain_check(&hops, now)
 }
 
 /// The chain check in one line: GREEN / PARTIAL, or FAIL with the kit crate's failure point (chain token and

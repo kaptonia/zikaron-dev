@@ -1,8 +1,9 @@
-//! The twenty-six verbs. Each but `mcp` does the same three steps: arrange arguments, call the public API below,
+//! The twenty-two verbs. Each but `mcp` does the same three steps: arrange arguments, call the public API below,
 //! render the returned state on one line (`mcp` runs the others, `crate::mcp`).
 //!
-//! The shell only requires the flags it needs itself (where the ledger is, whose key, where to write).
-//! Body members the `zikaron/1` spec requires are enforced by the core: a `history` without `mode` or a `grant`
+//! The shell only requires the flags it needs itself (where the ledger is, whose key, where to write): each verb's
+//! row in [`ACCEPTS`] names them ([`Need`]), and the crate's one `close` refuses a call that leaves one out.
+//! Body members the `zikaron/2` law requires are enforced by the core: a `history` without `mode` or a `grant`
 //! without `terms` has no such member in its body, and the core's thirteen steps return `E_BODY_FIELD`. A
 //! second check here would be a second copy of the spec, and copies drift apart; it also means every
 //! entry-writing verb's refusal is the spec's own token. For people, that refusal carries one stderr line
@@ -12,21 +13,18 @@
 use crate::args::{self, Args};
 use crate::chain;
 use crate::codes::{Contract, Exit, Field, Key, Reason, Word};
-use crate::docs;
 use crate::entropy;
 use crate::entry;
 use crate::kitout;
 use crate::ledger;
 use crate::out::{self, s, Answer};
 use crate::sent;
-use zikaron::audit::{self, Outcome};
 use zikaron::hexfmt;
 use zikaron::json::{self, Value};
-use zikaron::tokens::{EntryType, Label};
-use zikaron_kit::badge;
-use zikaron_kit::check::{self, Hop};
-use zikaron_kit::reading;
-use zikaron_kit::tokens::{CheckVerdict, PairVerdict, BADGE_OK, KIT_OK};
+use zikaron::v2::tokens::Label;
+use zikaron_glue::book::{self, Kind as EntryType};
+use zikaron_kit::v2::doc as badge;
+use zikaron_kit::tokens::{CheckVerdict, BADGE_OK, KIT_OK};
 use zikaron_store::ledger::{LedgerDir, Stored};
 
 /// Flags shared by the entry-writing verbs.
@@ -37,58 +35,86 @@ fn flags<'a>(base: &[&'a str], more: &[&'a str]) -> Vec<&'a str> {
     base.iter().chain(more.iter()).copied().collect()
 }
 
+/// What a verb's call must give, one cell of a row's last column: a flag (`--key-file` gives `key`,
+/// `args::STANDS_FOR`), exactly one of several, or at least one of several. Closed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Need {
+    Flag(&'static str),
+    OneOf(&'static [&'static str]),
+    AnyOf(&'static [&'static str]),
+}
+
+impl Need {
+    /// The flags that give this cell.
+    pub fn flags(self) -> Vec<&'static str> {
+        match self {
+            Need::Flag(f) => vec![f],
+            Need::OneOf(fs) | Need::AnyOf(fs) => fs.to_vec(),
+        }
+    }
+}
+
 /// The verbs and each verb's closed flag list, one row per verb: its name, the shared list it starts from
-/// ([`WRITE`] or none) and its own flags. This is the one place a verb's flags are spelled: [`run`] closes
-/// every verb's arguments by its row before the verb runs (the crate's one `close`), [`VERBS`] is this table's
-/// first column, and the `contract` verb prints it. `--key-file` is taken wherever `key` is
-/// (`args::STANDS_FOR`, read by `close`).
-const ACCEPTS: [(&str, &[&str], &[&str]); 26] = [
-    ("keygen", &[], &[]),
-    ("init", &[], &["ledger", "key", "statement", "home"]),
-    ("history", &WRITE, &["content", "mark", "toolchain", "note", "file", "home"]),
-    ("grant", &WRITE, &["grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream", "home"]),
-    ("revoke", &WRITE, &["grant", "case", "home"]),
-    ("adopt", &WRITE, &["anchors", "attestor", "attestation", "home"]),
-    ("attest", &[], &["key", "author", "anchors", "prev", "home"]),
-    ("succeed", &WRITE, &["to", "kind", "effective", "statement", "home"]),
-    ("annotate", &WRITE, &["subject", "note", "home"]),
-    ("retract", &WRITE, &["subject", "note", "home"]),
-    ("anchor", &[], &["key", "endpoint", "form", "registry", "hash", "calldata", "wait-secs", "proxy", "home", "ledger"]),
-    ("scan", &[], &["endpoint", "fixture", "basis", "adoptions", "proxy", "ledger"]),
-    ("audit", &[], &["ledger", "root", "input", "fragment", "unavailable", "out"]),
-    ("check-grant", &[], &["ledger", "root", "input", "fragment", "unavailable", "now", "grant"]),
-    ("chain-check", &[], &["ledger", "root", "hop", "now", "input", "fragment", "unavailable"]),
-    ("depth", &[], &["ledger", "root", "work", "input", "fragment", "unavailable"]),
-    ("fpm-sign", &[], &["key", "work", "grant", "note", "rows", "out"]),
-    ("ack-sign", &[], &["key", "note", "fpm", "fpm-doc", "variant", "out"]),
-    ("badge", &[], &["encode", "decode"]),
-    ("kit-export", &[], &["ledger", "root", "note", "out", "entry", "file", "proof", "as", "home", "to", "to-key", "endpoint", "proxy", "originals"]),
-    ("kit-verify", &[], &["kit", "fragment", "unavailable", "originals-to", "home", "ledger", "key"]),
-    ("hand-over", &[], &["ledger", "out"]),
-    ("take-over", &[], &["ledger", "handoff"]),
-    ("show", &[], &["ledger", "entry", "path"]),
-    ("contract", &[], &[]),
+/// ([`WRITE`] or none), its own flags, and what a call must give ([`Need`], in the order it is asked). This is the
+/// one place a verb's flags are spelled: [`run`] closes every verb's arguments by its row before the verb runs
+/// (the crate's one `close`), [`VERBS`] is this table's first column, the `contract` verb prints it, and `mcp`
+/// reads its tools' `required` off the last column. `--key-file` is taken wherever `key` is (`args::STANDS_FOR`,
+/// read by `close`). A flag needed only on some roads (`--key` beside a home the desktop keeps sealed) is no cell:
+/// the verb asks for it on that road.
+const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 24] = [
+    ("keygen", &[], &[], &[]),
+    ("init", &[], &["ledger", "key", "statement", "home"], &[Need::Flag("key"), Need::Flag("ledger")]),
+    ("history", &WRITE, &["content", "mark", "toolchain", "note", "file", "home"], &[Need::Flag("ledger")]),
+    ("grant", &WRITE, &["grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream", "home"], &[Need::Flag("ledger")]),
+    ("revoke", &WRITE, &["grant", "case", "home"], &[Need::Flag("ledger")]),
+    ("succeed", &WRITE, &["to", "kind", "effective", "statement", "home"], &[Need::Flag("ledger")]),
+    ("annotate", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
+    ("retract", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
+    ("migrate", &[], &["ledger", "key", "statement", "effective", "home"], &[Need::Flag("ledger")]),
+    ("anchor", &[], &["key", "endpoint", "form", "registry", "hash", "calldata", "wait-secs", "proxy", "home", "ledger"], &[]),
+    ("scan", &[], &["endpoint", "fixture", "basis", "proxy", "ledger"], &[Need::AnyOf(&["ledger", "fixture", "endpoint"])]),
+    ("audit", &[], &["ledger", "root", "input", "fragment", "out"], &[Need::AnyOf(&["ledger", "input"])]),
+    ("check-grant", &[], &["ledger", "root", "input", "fragment", "now", "grant", "book"], &[Need::Flag("grant")]),
+    ("chain-check", &[], &["ledger", "root", "hop", "now", "input", "fragment", "book"], &[]),
+    ("badge", &[], &["encode", "decode"], &[Need::OneOf(&["encode", "decode"])]),
+    ("kit-export", &[], &["ledger", "root", "note", "out", "entry", "file", "as", "home", "to", "to-key", "endpoint", "proxy", "originals"], &[Need::Flag("ledger"), Need::Flag("out")]),
+    ("kit-verify", &[], &["kit", "fragment", "originals-to", "home", "ledger", "key"], &[Need::Flag("kit")]),
+    // A grant package (kit/2 §5): `--out` exports one of a grant in `--ledger` (`--grant`), `--package` verifies one.
+    ("grant-package", &[], &["ledger", "home", "grant", "originals", "to", "out", "package", "originals-to", "key"], &[Need::OneOf(&["out", "package"])]),
+    // This machine's plain exports, judged or (`--yes`) cleared, its lists opened through a home's credential or by
+    // the desktop.
+    ("clean", &[], &["home", "ledger", "yes"], &[Need::OneOf(&["home", "ledger"])]),
+    ("hand-over", &[], &["ledger", "out"], &[Need::Flag("ledger"), Need::Flag("out")]),
+    ("take-over", &[], &["ledger", "handoff"], &[Need::Flag("ledger"), Need::Flag("handoff")]),
+    ("show", &[], &["ledger", "entry", "path"], &[Need::OneOf(&["path", "entry"])]),
+    ("contract", &[], &[], &[]),
     // The Model Context Protocol on stdin and stdout (`mcp`, CLI-SCHEMA §13): it takes no flag.
-    ("mcp", &[], &[]),
+    ("mcp", &[], &[], &[]),
 ];
+
+/// What a call of `verb` must give ([`Need`], its row's last column); with `--home` given and the verb one the
+/// desktop does or one done on the desktop by hand ([`BY_HAND`]), none beyond `--home` itself. A name that is not a
+/// verb needs nothing.
+pub fn required(verb: &str, homed: bool) -> &'static [Need] {
+    if homed && (HOME.iter().any(|(name, _)| *name == verb) || BY_HAND.contains(&verb)) {
+        return &[];
+    }
+    ACCEPTS.iter().find(|(name, _, _, _)| *name == verb).map(|(_, _, _, need)| *need).unwrap_or(&[])
+}
 
 /// The flags a verb takes more than once (read with `Args::many`), by verb: the readings that need to know
 /// whether a flag repeats (`mcp`'s tool parameters) read it here.
-pub const REPEATED: [(&str, &str); 14] = [
+pub const REPEATED: [(&str, &str); 10] = [
     ("anchor", "hash"),
+    ("check-grant", "book"),
+    ("chain-check", "book"),
     ("scan", "fixture"),
     ("scan", "endpoint"),
-    ("audit", "unavailable"),
-    ("check-grant", "unavailable"),
-    ("chain-check", "unavailable"),
     ("chain-check", "hop"),
-    ("depth", "unavailable"),
     ("badge", "encode"),
     ("kit-export", "entry"),
     ("kit-export", "file"),
-    ("kit-export", "proof"),
     ("kit-export", "endpoint"),
-    ("kit-verify", "unavailable"),
 ];
 
 /// The verbs the desktop does when `--home` names its home, and the flags each takes beside `--home` then (the
@@ -100,19 +126,20 @@ pub const HOME: [(&str, &[&str]); 11] = [
     ("history", &["file", "note"]),
     ("grant", &["grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream"]),
     ("revoke", &["grant", "case"]),
-    ("adopt", &["anchors", "attestor", "attestation"]),
-    ("attest", &[]),
     ("annotate", &["subject", "note"]),
     ("retract", &["subject", "note"]),
     ("anchor", &[]),
     ("kit-export", &["entry", "note", "out", "as", "to", "to-key", "originals"]),
     ("kit-verify", &["kit", "originals-to"]),
+    ("grant-package", &["grant", "originals", "to", "out"]),
+    ("clean", &["yes"]),
 ];
 
 /// The verbs that take `--home` but are done on the desktop by hand only: a final, rare change of who holds the
-/// ledger. With `--home` they answer `E_ON_DESKTOP` here (exit 1) and nothing is asked of the desktop ([`run`]).
-/// Closed; a verb takes `--home` exactly when it is in [`HOME`] or here.
-pub const BY_HAND: [&str; 1] = ["succeed"];
+/// ledger, and moving it to `zikaron/2` (the desktop's own upgrade). With `--home` they answer `E_ON_DESKTOP`
+/// here (exit 1) and nothing is asked of the desktop ([`run`]). Closed; a verb takes `--home` exactly when it is
+/// in [`HOME`] or here.
+pub const BY_HAND: [&str; 2] = ["succeed", "migrate"];
 
 /// The flag that hands a verb to the desktop.
 pub const HOME_FLAG: &str = "home";
@@ -123,21 +150,22 @@ pub fn accepts(verb: &str, homed: bool) -> Option<Vec<&'static str>> {
     if let (true, Some((_, own))) = (homed, HOME.iter().find(|(name, _)| *name == verb)) {
         return Some(std::iter::once(HOME_FLAG).chain(own.iter().copied()).collect());
     }
-    ACCEPTS.iter().find(|(name, _, _)| *name == verb).map(|(_, shared, own)| flags(shared, own))
+    ACCEPTS.iter().find(|(name, _, _, _)| *name == verb).map(|(_, shared, own, _)| flags(shared, own))
 }
 
 /// The closed set of all flag names (each spelled once; verbs pick from here).
-const ALL_FLAGS: [&str; 34] = [
+const ALL_FLAGS: [&str; 30] = [
     "ledger", "key", "root", "seq", "prev", "statement", "content", "mark", "toolchain", "note",
     "grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream",
-    "grant", "case", "anchors", "attestor", "attestation", "author", "to", "kind", "effective",
+    "grant", "case", "to", "kind", "effective",
     "subject", "endpoint", "form", "registry", "hash", "calldata", "wait-secs",
 ];
 
-const MORE_FLAGS: [&str; 28] = [
-    "fixture", "basis", "adoptions", "input", "fragment", "unavailable", "now", "hop", "entry",
-    "path", "out", "file", "proof", "variant", "fpm", "fpm-doc", "rows", "encode", "decode", "proxy",
+const MORE_FLAGS: [&str; 24] = [
+    "fixture", "basis", "input", "fragment", "now", "hop", "entry",
+    "path", "out", "file", "encode", "decode", "proxy",
     "key-file", "home", "as", "kit", "handoff", "originals-to", "to-key", "originals",
+    "package", "yes", "book",
 ];
 
 /// The way out for the verbs that reach nodes: `--proxy system` (or no flag) follows the terminal's proxy
@@ -169,7 +197,7 @@ pub fn run(a: &Args) -> Answer {
     // Each verb's own flag list is closed here by its row, before the verb runs: a flag outside it is misuse.
     // A name that is not a verb has no row and is refused below.
     if let Some(allowed) = accepts(a.verb(), a.homed()) {
-        a.close(&allowed);
+        a.close(&allowed, required(a.verb(), a.homed()));
     }
     // `--home`: the desktop does the verb (`desk`); a verb done on the desktop by hand only ([`BY_HAND`]) is
     // refused here and nothing is asked of it.
@@ -185,22 +213,20 @@ pub fn run(a: &Args) -> Answer {
         "history" => history(a),
         "grant" => grant(a),
         "revoke" => revoke(a),
-        "adopt" => adopt(a),
-        "attest" => attest(a),
         "succeed" => succeed(a),
         "annotate" => annotate(a),
         "retract" => retract(a),
+        "migrate" => migrate(a),
         "anchor" => anchor(a),
         "scan" => scan(a),
         "audit" => audit_verb(a),
         "check-grant" => check_grant(a),
         "chain-check" => chain_check(a),
-        "depth" => depth(a),
-        "fpm-sign" => fpm_sign(a),
-        "ack-sign" => ack_sign(a),
         "badge" => badge_verb(a),
         "kit-export" => kit_export(a),
         "kit-verify" => kit_verify(a),
+        "grant-package" => crate::grantpack::grant_package(a),
+        "clean" => crate::grantpack::clean(a),
         "hand-over" => crate::handoff::hand_over(a),
         "take-over" => crate::handoff::take_over(a),
         "show" => show(a),
@@ -249,7 +275,7 @@ fn init(a: &Args) -> Answer {
     // * exactly one seq 0 entry recognized: `E_ALREADY_ROOTED` (with its author);
     // * several seq 0 entries with different ids: `E_TIP_FORKED` (the ledger is already broken). Ids are
     // counted, not authors or files: two genesis entries signed by one key are two ids and two roots
-    // (`zikaron/1` §8 records EQUIVOCATION); one genesis saved under two file names is one id, merged by the
+    // (law §8.4 records EQUIVOCATION); one genesis saved under two file names is one id, merged by the
     // core (§8.1), and one root;
     // * anything else non-empty: `E_NOT_EMPTY` (unreadable or skipped stray files, entry-named bytes the core
     // refuses, entries without a root).
@@ -273,12 +299,19 @@ fn init(a: &Args) -> Answer {
         let mut roots: Vec<(String, String)> = survey
             .items
             .iter()
-            .filter_map(|b| zikaron::entry::check(b).ok())
+            .filter_map(|b| book::check(b).ok())
             .filter(|e| e.seq == 0)
             .map(|e| (e.id_hex(), e.author))
             .collect();
         roots.sort();
         roots.dedup_by(|a, b| a.0 == b.0);
+        // A `zikaron/1` ledger and the genesis that continues it are one ledger under one root (law §12.6): the one
+        // ledger reading says so (`book::read`, forms `Continued` and `Pending`), and its root is the answer.
+        if let Ok(l) = book::read(&survey.items, &book::empty_fragment()) {
+            if matches!(l.form, book::Form::Continued | book::Form::Pending) {
+                return out::denied(Reason::AlreadyRooted, vec![(Key::Author, s(&l.root)), (Key::Count, found)]);
+            }
+        }
         return match roots.len() {
             1 => out::denied(Reason::AlreadyRooted, vec![(Key::Author, s(&roots[0].1)), (Key::Count, found)]),
             0 => {
@@ -308,7 +341,7 @@ fn init(a: &Args) -> Answer {
     )
 }
 
-// The seven entry types.
+// The entry types this command line writes.
 
 fn history(a: &Args) -> Answer {
     let mut body: Vec<(Field, Value)> = Vec::new();
@@ -374,15 +407,14 @@ fn body_flags(kind: EntryType, member: &str) -> Option<(&'static str, &'static s
         (EntryType::Grant, "scope_md") => one("--scope"),
         (EntryType::Revocation, "grant") => one("--grant"),
         (EntryType::Revocation, "case") => one("--case"),
-        (EntryType::Adoption, "attestor") => one("--attestor"),
-        (EntryType::Adoption, "attestation") => one("--attestation"),
-        (EntryType::Adoption, _) => one("--anchors"),
         (EntryType::Succession, "to") => one("--to"),
         (EntryType::Succession, "kind") => one("--kind"),
         (EntryType::Succession, "effective") => one("--effective"),
         (EntryType::Succession, "statement_md") => one("--statement"),
         (EntryType::Annotation, "subject") => one("--subject"),
         (EntryType::Annotation, "note_md") => one("--note"),
+        (EntryType::Retraction, "subject") => one("--subject"),
+        (EntryType::Retraction, "note_md") => one("--note"),
         _ => None,
     }
 }
@@ -412,8 +444,8 @@ fn grant(a: &Args) -> Answer {
         }
         body.push((Field::Window, entry::shape(w)));
     }
-    // `upstream` is the member the kit reading adds to a grant body (`zikaron/1` §6.10 treats it as data). The
-    // shell fills in the caller's bytes; how the per-hop checks read it is the kit core's business.
+    // `upstream` names the grant this one is issued under, in another ledger (law §6.3). The shell fills in the
+    // caller's bytes; how the per-hop checks read it is the kit core's business.
     if let Some(x) = a.one("upstream") {
         body.push((Field::Upstream, s(&x)));
     }
@@ -430,40 +462,6 @@ fn revoke(a: &Args) -> Answer {
         body.push((Field::Case, s(&x)));
     }
     write_entry(a, EntryType::Revocation, body)
-}
-
-fn adopt(a: &Args) -> Answer {
-    let mut body: Vec<(Field, Value)> = Vec::new();
-    if let Some(p) = a.one("anchors") {
-        body.push((Field::Anchors, args::slurp_json(&p)));
-    }
-    if let Some(x) = a.one("attestor") {
-        body.push((Field::Attestor, s(&x)));
-    }
-    if let Some(x) = a.one("attestation") {
-        body.push((Field::Attestation, s(&x)));
-    }
-    write_entry(a, EntryType::Adoption, body)
-}
-
-/// The `zikaron/1` §6.6 cosignature: over the canonical bytes of `{adopter, anchors, prev}`, domain
-/// `zikaron/1-adoption`. The preimage includes `prev` and comes from the core's `adoption_preimage`.
-fn attest(a: &Args) -> Answer {
-    let key = a.key("key");
-    let attestor = match entry::address(&key) {
-        Some(x) => x,
-        None => return out::denied(Reason::Key, vec![]),
-    };
-    let author = a.need("author");
-    let prev = a.need("prev");
-    let anchors = args::slurp_json(&a.need("anchors"));
-    match entry::attestation(&author, &anchors, &prev, &key) {
-        Ok(sig) => out::affirmed(vec![
-            (Key::Attestation, s(&sig)),
-            (Key::Attestor, s(&attestor)),
-        ]),
-        Err(t) => out::denied(Reason::Entry, vec![(Key::Token, s(t.as_str()))]),
-    }
 }
 
 fn succeed(a: &Args) -> Answer {
@@ -495,10 +493,10 @@ fn annotate(a: &Args) -> Answer {
     write_entry(a, EntryType::Annotation, body)
 }
 
-/// Retract a work record (the retraction convention over the open entry types of `zikaron/1` §6.9). The type
-/// literal, body keys and writing rule live in `zikaron_glue::retraction`, shared with the app: a missing or non-hex32
-/// subject, one not on this ledger's lineage, not a `history`, or already deleted is refused by the
-/// convention's token (`E_RETRACTION` + `token`) and the ledger is unchanged. A passing retraction goes the
+/// Retract a work record (`retraction`, law §6.8; the record may be of either segment of a ledger continued from
+/// `zikaron/1`). The type literal, body keys and writing rule live in `zikaron_glue::retraction`, shared with the
+/// app: a missing or non-hex32 subject, one not in this ledger, not a `history`, or already withdrawn is refused by
+/// its token (`E_RETRACTION` + `token`) and the ledger is unchanged. A passing retraction goes the
 /// same way as `annotate`: the core builds, signs and checks it, the storage crate lands it.
 fn retract(a: &Args) -> Answer {
     use zikaron_glue::retraction as convention;
@@ -550,18 +548,28 @@ fn retract(a: &Args) -> Answer {
         Ok(x) => x,
         Err(answer) => return answer,
     };
-    // The convention reads the lineage ledger the core's audit returns (the same one as the tip question),
-    // not stray files in the pile.
+    // The reading reads the ledger the one reading returns, both segments as one list (the same one as the tip
+    // question), not stray files in the pile.
     let lines: Vec<convention::Line> = match ledger::entries(&root, &items) {
-        Ok(es) => es.iter().map(convention::Line::of).collect(),
+        Ok(es) => convention::lines_of(&es),
         Err(r) => return out::denied(r, vec![]),
     };
     let target = match convention::may_retract(&lines, &a.one("subject").unwrap_or_default()) {
         Ok(id) => id,
         Err(why) => return out::denied(Reason::Retraction, vec![(Key::Token, s(why.token()))]),
     };
+    // A home's queue: what the delete does to it is the desktop's one rule (`Queue::retracting`), told before anything is
+    // written; a record whose publishing cannot be told is refused by name (`E_RETRACTION`, `E_RETRACT_NOT_AUDITED`), the person syncs first.
+    let then = match &home {
+        Some((h, _)) => match h.retracting(&target) {
+            Ok(Some(plan)) => Then::Retracted(target.clone(), plan),
+            Ok(None) => return out::denied(Reason::Retraction, vec![(Key::Token, s(NOT_AUDITED)), (Key::EntryId, s(&target))]),
+            Err(t) => return crate::sealed::refused(&t),
+        },
+        None => Then::Nothing,
+    };
     let landing = match (&home, &dir) {
-        (Some((h, now)), _) => Landing::Sealed(h, *now, None),
+        (Some((h, now)), _) => Landing::Sealed(h, *now, then),
         (None, Some(d)) => Landing::Dir(d),
         (None, None) => return out::denied(Reason::Ledger, vec![]),
     };
@@ -576,6 +584,113 @@ fn retract(a: &Args) -> Answer {
         &key,
         a.one("root").as_deref(),
     )
+}
+
+/// `retract` into a home whose record's publishing cannot be told (`zikaron_seal::queue::Queue::retracting`).
+const NOT_AUDITED: &str = "E_RETRACT_NOT_AUDITED";
+
+/// `migrate`: move a `zikaron/1` ledger to `zikaron/2` (law §12.6). Two entries land in the ledger folder, both
+/// signed by the key in office: the `zikaron/1` succession that closes the ledger (`to` that key itself, `kind`
+/// `migration`), and the `zikaron/2` genesis that continues it (`continues` naming the root and that succession).
+/// Nothing is sent: the answer names the two and stderr says the order they go on chain in (the old entries first,
+/// each batch included before the next: the old entries, then the succession, then the genesis), which the person
+/// keeps with `anchor`; a genesis anchored with or before the succession does not continue the ledger. A ledger
+/// already under `zikaron/2` is `E_ALREADY_MOVED`; a succession already closing it is followed by the genesis
+/// alone. A home the desktop keeps moves on the desktop (`E_ON_DESKTOP`).
+fn migrate(a: &Args) -> Answer {
+    let at = a.need("ledger");
+    if crate::sealed::is_home(&at) {
+        return crate::desk::on_desktop();
+    }
+    let key = a.key("key");
+    let author = match entry::address(&key) {
+        Some(x) => x,
+        None => return out::denied(Reason::Key, vec![]),
+    };
+    let effective = a.within_ceiling("effective").unwrap_or_else(now_secs);
+    let dir = match ledger::open(&at) {
+        Ok(d) => d,
+        Err(t) => return ledger_trouble(&t),
+    };
+    let items = match ledger::pile(&dir) {
+        Ok(x) => x,
+        Err(t) => return ledger_trouble(&t),
+    };
+    if let Some(refused) = adopted_here(&items).or_else(|| handed_here(&items)) {
+        return refused;
+    }
+    let root = match ledger::root_of(&items) {
+        Ok(r) => r,
+        Err(r) => return out::denied(r, vec![]),
+    };
+    let read = match ledger::read(&root, &items) {
+        Ok(r) => r,
+        Err(r) => return out::denied(r, vec![]),
+    };
+    // What moves it next, the one reading the desktop's upgrade asks too (`book::next_move`): the closing succession
+    // after the old tip, then the genesis; a tip that is this key's closing succession already is followed by the
+    // genesis alone.
+    let statement = a.one("statement");
+    let mut items = items;
+    let (closing, body) = match book::next_move(&read, &author, effective, statement.as_deref()) {
+        Err(book::NoMove::Moved) => return out::denied(Reason::AlreadyMoved, vec![]),
+        Err(book::NoMove::TipAbsent) => return out::denied(Reason::TipAbsent, vec![]),
+        Err(book::NoMove::TipForked) => return out::denied(Reason::TipForked, vec![]),
+        Ok(book::Move::Genesis { closing, body }) => (closing, body),
+        Ok(book::Move::Close { seq, prev, body }) => {
+            let sealed = match entry::seal_under(book::Law::One, &author, EntryType::Succession.as_str(), seq, Some(&prev), body, &key) {
+                Ok(x) => x,
+                Err(t) => return out::denied(Reason::Entry, vec![(Key::Token, s(t.as_str()))]),
+            };
+            if let Some(refused) = breaks(&items, &sealed, &root) {
+                return refused;
+            }
+            if let Err(t) = ledger::append(&dir, &sealed.entry, &sealed.bytes) {
+                return ledger_trouble(&t);
+            }
+            items.push(sealed.bytes.clone());
+            let id = sealed.entry.id_hex();
+            (id.clone(), book::genesis_for(&read, &id, statement.as_deref()))
+        }
+    };
+    let old = &read.entries;
+    let genesis = match entry::seal(&author, EntryType::Genesis.as_str(), 0, None, body, &key) {
+        Ok(x) => x,
+        Err(t) => return out::denied(Reason::Entry, vec![(Key::Token, s(t.as_str()))]),
+    };
+    if let Some(refused) = breaks(&items, &genesis, &root) {
+        return refused;
+    }
+    if let Err(t) = ledger::append(&dir, &genesis.entry, &genesis.bytes) {
+        return ledger_trouble(&t);
+    }
+    let n = old.len().to_string();
+    let (c, g) = (closing.clone(), genesis.entry.id_hex());
+    let order = [
+        out::pick(format!("1. 旧账本 {n} 条条目上链"), format!("1. Anchor the {n} old entries")),
+        out::pick(format!("2. 链头时刻晚于上一条后,上链继任 {c}"), format!("2. Once the chain's head is later than the last, anchor the succession {c}")),
+        out::pick(format!("3. 链头时刻晚于继任后,上链创世 {g}"), format!("3. Once the chain's head is later than the succession, anchor the genesis {g}")),
+    ];
+    out::affirmed(vec![
+        (Key::Closing, s(&c)),
+        (Key::Entries, Value::Int(old.len() as u64)),
+        (Key::Continuing, s(&g)),
+        (Key::Ledger, s(&dir.root().to_string_lossy())),
+    ])
+    .telling(order.join("\n"))
+}
+
+/// What writing `sealed` into `items` would newly break (`ledger::new_findings` under `root`), as a refusal;
+/// `None` when nothing.
+fn breaks(items: &[Vec<u8>], sealed: &entry::Sealed, root: &str) -> Option<Answer> {
+    match ledger::new_findings(items, &sealed.bytes, Some(root)) {
+        Ok(names) if names.is_empty() => None,
+        Ok(names) => Some(out::denied(
+            Reason::WouldBreak,
+            vec![(Key::EntryId, s(&sealed.entry.id_hex())), (Key::Names, Value::Arr(names.iter().map(|n| s(n)).collect()))],
+        )),
+        Err(r) => Some(out::denied(r, vec![])),
+    }
 }
 
 // Chain.
@@ -614,19 +729,16 @@ fn anchor(a: &Args) -> Answer {
     };
     let key = a.key("key");
     let form_raw = a.need("form");
+    // Law §9.1 names one form, the registry's.
     let form = if form_raw == Word::Registry.as_str() {
         send::Form::Registry
-    } else if form_raw == Word::Bare.as_str() {
-        send::Form::Bare
     } else {
         out::misuse(Reason::Args, out::typed(&form_raw), out::Said::FormWord)
     };
-    // The registry goes with the registry form and only with it: judged here, before any node is asked.
+    // The registry goes with the registry form: judged here, before any node is asked.
     let registry = a.one("registry").map(|x| chain::h20(&x));
-    match (form, registry.is_some()) {
-        (send::Form::Registry, false) => out::misuse(Reason::Args, out::Subject::flag("registry"), out::Said::Missing),
-        (send::Form::Bare, true) => out::misuse(Reason::Args, out::Subject::flag("registry"), out::Said::RegistryOnlyWithRegistryForm),
-        _ => {}
+    if registry.is_none() {
+        out::misuse(Reason::Args, out::Subject::flag("registry"), out::Said::Missing);
     }
     let hashes: Vec<[u8; 32]> = a.many("hash").iter().map(|x| chain::h32(x)).collect();
     let calldata = a.one("calldata").map(|x| match hexfmt::decode(&x) {
@@ -652,10 +764,22 @@ fn anchor(a: &Args) -> Answer {
         Ok(d) => d,
         Err(said) => return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&said))]),
     };
-    let before = match sent::read(&dir) {
+    // The record is sealed under a key derived from this sending key (`sent::Seal`): this command reads it again.
+    let seal = sent::Seal::of(&key, &dir);
+    let before = match sent::read(&dir, &seal) {
         Ok(x) => x,
         Err(said) => return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&said))]),
     };
+    // The node is asked which chain it serves before anything else is asked of it, signed or recorded (the record
+    // of earlier sends is read first, on this machine alone), and judged by the one judgement the desk's sends take
+    // (`scan::serves_another`): a node known to serve another chain than `--endpoint` gives is refused by name
+    // (`E_UNREACHABLE`, `token` `E_CHAIN_ID`, as `scan` names it), and nothing is signed, sent or recorded. A node
+    // whose answer does not come or does not read is not known to be wrong: what it answers next shows.
+    let served = zikaron_anchor::patience::ask(&mut ep, "eth_chainId", &Value::Arr(Vec::new())).ok();
+    if zikaron_anchor::scan::serves_another(served.as_ref().and_then(zikaron_anchor::scan::chain_served), chain_id).is_some() {
+        let r = zikaron_anchor::scan::Refusal::ChainIdMismatch { declared: chain_id, served: served.as_ref().map(zikaron_anchor::wire::write).unwrap_or_default() };
+        return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&r.detail())), (Key::Token, s(r.code()))]);
+    }
     // A transaction included with a status other than 1 will never anchor, as one void never will: the answer
     // says so (`E_TX_STATUS`), and the record marks what it holds void, so the next run sends the anchoring
     // afresh rather than answering that failure for ever.
@@ -663,7 +787,7 @@ fn anchor(a: &Args) -> Answer {
     // it was, and the next run finds the same inclusion and tries the mark again.
     let answered = |tx: &[u8; 32], confirm: &send::Confirm| -> Answer {
         if matches!(confirm, send::Confirm::Included { status, .. } if *status != 1) {
-            let _ = sent::read(&dir).and_then(|held| sent::void(&dir, &held));
+            let _ = sent::read(&dir, &seal).and_then(|held| sent::void(&dir, &seal, &held));
         }
         sent_answer(tx, confirm, wait)
     };
@@ -682,7 +806,7 @@ fn anchor(a: &Args) -> Answer {
             // Void (their nonce used by another transaction, none included): said as void, nothing sent now, as
             // the desktop says it; the record marks them void, so the next run sends the anchoring afresh.
             send::Earlier::Void => {
-                if let Err(said) = sent::void(&dir, &before) {
+                if let Err(said) = sent::void(&dir, &seal, &before) {
                     return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&said))]);
                 }
                 let last = before.last().map(|(_, h)| hexfmt::encode(h)).unwrap_or_default();
@@ -693,16 +817,32 @@ fn anchor(a: &Args) -> Answer {
     // Anchored already, by whichever side: the registry's logs from this key, for these hashes, from the
     // registry's deployment block (`deploy::start_of`; block 0 for a registry no row names) to the head
     // (`send::on_chain`). Any hash the chain holds already: nothing is sent, each named. A chain that does not say
-    // is no answer, and nothing is sent on a guess. The bare form and raw calldata name no registry log to ask by.
+    // is no answer, and nothing is sent on a guess. Raw calldata names no registry log to ask by.
+    // The same log question gives this key's latest anchor there: the transaction goes only once the head is
+    // strictly later in time than that anchor's block (law §5.7; `zikaron_send::batch::await_fence`, the rule the
+    // queue's batches take), waited for within bounds, so two anchors sent back to back never share a block time.
+    let mut latest = None;
     if let (send::Form::Registry, Some(reg), None) = (form, registry, calldata.as_ref()) {
-        match send::on_chain(&mut ep, chain_id, &reg, &from, &hashes, zikaron_anchor::deploy::start_of(chain_id, &reg)) {
-            Ok(found) if !found.is_empty() => {
-                let first = found[0];
-                let names: Vec<String> = found.iter().map(|f| hexfmt::encode(&f.hash)).collect();
+        match send::held(&mut ep, chain_id, &reg, &from, &hashes, zikaron_anchor::deploy::start_of(chain_id, &reg)) {
+            Ok(h) if !h.found.is_empty() => {
+                let first = h.found[0];
+                let names: Vec<String> = h.found.iter().map(|f| hexfmt::encode(&f.hash)).collect();
                 return on_chain(&names, &hexfmt::encode(&first.tx), first.block);
             }
-            Ok(_) => {}
+            Ok(h) => latest = h.latest,
             Err(not) => return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&not.evidence()))]),
+        }
+    }
+    if let Some(block) = latest {
+        let after = match send::block_time(&mut ep, block) {
+            Ok(t) => t,
+            Err(t) => return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&format!("eth_getBlockByNumber {t:?}")))]),
+        };
+        let head = || send::head_of(&mut ep).and_then(|h| send::block_time(&mut ep, h));
+        match zikaron_send::batch::await_fence(&[(chain_id, after)], head) {
+            Ok(()) => {}
+            Err(zikaron_send::batch::Fenced::Unread(t)) => return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&format!("{t:?}")))]),
+            Err(zikaron_send::batch::Fenced::TooEarly { head_time, after }) => return too_early(&fence_detail(chain_id, head_time, after)),
         }
     }
     // The transaction is estimated before it is sent, by the rule the app takes (`send::estimate_gas`), and
@@ -710,7 +850,7 @@ fn anchor(a: &Args) -> Answer {
     // revert, and one estimated above the ceiling would run out of gas, either with the fee paid: neither is
     // broadcast. Its hash is landed in the record once it is signed and before it is broadcast: a hash that
     // cannot be landed sends nothing.
-    let mut land = |n: u64, tx: &[u8; 32]| sent::land(&dir, n, tx);
+    let mut land = |n: u64, tx: &[u8; 32]| sent::land(&dir, &seal, n, tx);
     match send::anchor_landed(&mut ep, &key, chain_id, form, registry, &hashes, calldata, wait, nonce, &mut land) {
         Ok((sent, _limit)) => answered(&sent.tx, &sent.confirm),
         Err(send::NotSent::Gas(no)) => match no {
@@ -778,6 +918,22 @@ pub(crate) fn on_chain(names: &[String], tx: &str, block: u64) -> Answer {
         .telling(out::Said::OnChain.text().to_string())
 }
 
+/// `anchor`'s answer when the chain's head is not yet later in time than this key's latest anchor there, after the
+/// bounded wait (law §5.7, `zikaron_send::batch::await_fence`): nothing was sent (exit 4: run again after the next
+/// block). `detail` is the fence in machine form, `chainId=<n> headTime=<s> after=<s>`. Built here only: the direct
+/// `anchor`, the desktop's under `--home` and the credential's with `--ledger` all answer by it.
+pub(crate) fn too_early(detail: &str) -> Answer {
+    out::unanswered(Reason::TooEarly, vec![(Key::Detail, s(detail))]).telling(out::pick(
+        "链头时刻还没过这把钥上一笔锚的块时刻,这一次没有发;过一块再发".to_string(),
+        "The chain has not yet passed the block time of this key's last anchor; nothing was sent. Send again after the next block".to_string(),
+    ))
+}
+
+/// The fence's evidence in machine form, as [`too_early`] carries it in `detail`.
+pub(crate) fn fence_detail(chain: u64, head_time: u64, after: u64) -> String {
+    format!("chainId={chain} headTime={head_time} after={after}")
+}
+
 /// `anchor`'s answer when the switch leaves sending to the person on the desktop: nothing was sent, `count`
 /// entries wait in the queue (exit 3). The desktop's under `--home` and the credential's with `--ledger` answer by
 /// it.
@@ -818,18 +974,26 @@ fn scan(a: &Args) -> Answer {
     let fixtures = a.many("fixture");
     let endpoints_given = a.many("endpoint");
     // A home's own nodes: `--ledger` names a home the desktop keeps and neither `--endpoint` nor `--fixture` is
-    // given; the nodes come from its settings (`home_nodes`).
+    // given; the nodes come from its settings (`scan_home`).
     let at_home = match a.one("ledger") {
-        Some(at) if fixtures.is_empty() && endpoints_given.is_empty() && crate::sealed::is_home(&at) => Some(at),
+        Some(at) if fixtures.is_empty() && crate::sealed::is_home(&at) => Some(at),
         _ => None,
     };
     if at_home.is_none() && fixtures.is_empty() == endpoints_given.is_empty() {
         out::misuse(Reason::Args, out::Subject::Flags(vec!["fixture", "endpoint"]), out::Said::OneOf);
     }
-    // A run over recordings reads no basis, no adoptions and no network: any of them given (once or more) is
+    if let Some(at) = &at_home {
+        if a.one("basis").is_some() {
+            out::misuse(Reason::Args, out::Subject::Flags(vec!["basis", "ledger"]), out::Said::OneOf);
+        }
+        // The nodes `--endpoint` gives, else the home's own, with this machine's proxy unless `--proxy` was given.
+        let given = if endpoints_given.is_empty() { Vec::new() } else { chain::endpoint_specs(&a.many_at("endpoint")) };
+        return scan_home(at, given.is_empty() && a.one("proxy").is_none(), &given);
+    }
+    // A run over recordings reads no basis and no network: any of them given (once or more) is
     // misuse, never silently left unread.
     if !fixtures.is_empty() {
-        for f in ["basis", "adoptions", "proxy", "ledger"] {
+        for f in ["basis", "proxy", "ledger"] {
             if !a.many(f).is_empty() {
                 out::misuse(Reason::Args, out::Subject::flag(f), out::Said::NotWithFixture);
             }
@@ -837,6 +1001,7 @@ fn scan(a: &Args) -> Answer {
     }
     let mut runs: Vec<(String, Value)> = Vec::new();
     let thin: Vec<u64>;
+    let mut live: Option<(Vec<u8>, Vec<(u64, String)>)> = None;
     if !fixtures.is_empty() {
         // The offline endpoint rule: a recording is everything one endpoint said; the same recording twice is
         // one source.
@@ -864,35 +1029,27 @@ fn scan(a: &Args) -> Answer {
             }
         }
     } else {
-        let specs = match &at_home {
-            Some(at) => match home_nodes(at, a.one("proxy").is_none()) {
-                Ok(specs) => specs,
-                Err(answer) => return answer,
-            },
-            None => chain::endpoint_specs(&a.many_at("endpoint")),
-        };
+        let specs = chain::endpoint_specs(&a.many_at("endpoint"));
         thin = chain::thin_chains(&specs);
-        // The basis: the file `--basis` names, or the one a home the desktop keeps declares (`--ledger`).
+        // The basis: the file `--basis` names.
         let basis = match (a.one("basis"), a.one("ledger")) {
             (Some(p), None) => chain::basis_bytes(&p),
-            (None, Some(at)) => match home_basis(&at, &specs) {
-                Ok(b) => b,
-                Err(answer) => return answer,
-            },
+            // A ledger folder that is no home's has no settings to declare a basis from.
+            (None, Some(_)) => out::misuse(Reason::Args, out::Subject::flag("ledger"), out::Said::NotAHome),
             _ => out::misuse(Reason::Args, out::Subject::Flags(vec!["basis", "ledger"]), out::Said::OneOf),
         };
-        let adoptions = a.one("adoptions");
         for k in 0..chain::rounds(&specs) {
-            match chain::live_fragment(&basis, adoptions.as_deref(), &specs, k) {
+            match chain::live_fragment(&basis, &specs, k) {
                 Ok((who, v)) => runs.push((who, v)),
                 Err(r) => return refused(r),
             }
         }
+        live = Some((basis, specs));
     }
     // When the core says "this is not a basis", the verb must not exit green.
     //
     // The scan first asks the core about the basis; a malformed basis gets no label, which is not a fragment
-    // (no `anchors` / `basis` / `evidence`). Wrapping it as a fragment and exiting 0 would make a misspelled
+    // (no `anchors` / `basis`). Wrapping it as a fragment and exiting 0 would make a misspelled
     // basis look like a successful scan until assembly failed downstream with a different subject. So the
     // core's value goes out as a negative answer at once.
     for (_, v) in &runs {
@@ -900,6 +1057,14 @@ fn scan(a: &Args) -> Answer {
             return out::verbatim(Exit::Denied, v.clone());
         }
     }
+    // The succession book, read on the chains of a live scan's basis with its nodes; a recording reaches no node.
+    let book = match &live {
+        Some((basis, specs)) => {
+            let eps: Vec<zikaron_send::node::Endpoint> = specs.iter().map(|(c, u)| zikaron_send::node::Endpoint::at(*c, zikaron_send::node::NodeAddr::new(u.as_str()))).collect();
+            book_read(&json::parse(basis).unwrap_or(Value::Null), &eps)
+        }
+        None => vec![(Key::Book, Value::Arr(Vec::new())), (Key::BookUnread, Value::Arr(runs.iter().map(|(p, _)| s(&format!("{p} NOT_ASKED"))).collect()))],
+    };
     match zikaron_anchor::endpoints::agree_over(runs, thin) {
         Ok(reading) => out::affirmed(vec![
             (Key::Fragment, reading.fragment.clone()),
@@ -921,7 +1086,10 @@ fn scan(a: &Args) -> Answer {
                 Key::Sources,
                 Value::Arr(reading.sources.iter().map(|x| s(x)).collect()),
             ),
-        ]),
+        ]
+        .into_iter()
+        .chain(book)
+        .collect()),
         Err(d) => out::unanswered(
             Reason::EndpointsDisagree,
             vec![
@@ -938,49 +1106,113 @@ fn scan(a: &Args) -> Answer {
     }
 }
 
-/// The basis a home the desktop keeps declares, as the desktop's self-audit declares it (`zikaron_glue::basis`):
-/// the chain, the registry and the block to scan from in the home's settings (read with the credential,
-/// `sealed::read`), the senders of its ledger, and the chain's head as its endpoints say it (the lowest of them)
-/// for the window's last block. A ledger folder that is not a home's has no settings to read (misuse, `--ledger`);
-/// a home whose settings name no chain or no registry has no basis (`E_SCAN`, `E_NO_BASIS`); no endpoint of that
-/// chain given, or none answering its head, is no answer (`E_UNREACHABLE`).
-/// A home's nodes for the chain its settings name, read with the credential as a send reads them
-/// (`sealedsend::nodes_of`), and, when `--proxy` was not given (`their_proxy`), this machine's proxy for the command
-/// line as a send takes it. No chain set is `E_NO_BASIS`, as for the basis; no node for that chain is no answer
-/// (`E_UNREACHABLE`), the nodes never said.
-fn home_nodes(at: &str, their_proxy: bool) -> Result<Vec<(u64, String)>, Answer> {
-    let r = crate::sealed::read(at, now_secs()).map_err(|t| crate::sealed::refused(&t))?;
-    let ground = r.ground().map_err(|t| crate::sealed::refused(&t))?;
-    let Some(chain) = ground.chain_id else {
-        return Err(out::unanswered(Reason::Scan, vec![(Key::Token, s("E_NO_BASIS")), (Key::Detail, s(at))]));
-    };
-    if their_proxy {
-        let cli = r.machine_settings().map_err(|t| crate::sealed::refused(&t))?;
-        zikaron_send::node::take_machine_route(cli.proxy.as_deref());
-    }
-    let nodes = crate::sealedsend::nodes_of(&ground, chain);
-    if nodes.is_empty() {
-        return Err(out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&format!("NO_ENDPOINT {chain}")))]));
-    }
-    Ok(nodes.iter().map(|e| (e.chain, e.url.for_transport().to_string())).collect())
-}
-
-fn home_basis(at: &str, specs: &[(u64, String)]) -> Result<Vec<u8>, Answer> {
+/// `scan --ledger` of a home the desktop keeps, as the desktop's self-audit reads it: the home's settings and nodes
+/// read with the credential (`sealed::read`), or the nodes `--endpoint` gives (`given`), and, for the home's own nodes
+/// when `--proxy` was not given (`their_proxy`), this machine's proxy for the command line as a send takes it. Every chain of the basis is read to its head as its nodes agree on it
+/// (`zikaron_send::node::head_block`: a node too far behind the others is no head), the senders of its ledger
+/// declared (`zikaron_glue::basis`), and the basis scanned by the agreed scan the desktop's self-audit and exit gate
+/// run (`zikaron_send::agree::scan`): a round no node answered is named in `unanswered`, the rest compared. An
+/// earlier chain whose head is not read is left out of the basis and named there too (a range not read is no empty
+/// result, law §9.4); the anchoring chain not read is no answer. No chain or registry set is `E_SCAN E_NO_BASIS`; a
+/// ledger folder that is not a home's has no settings to read (misuse, `--ledger`).
+fn scan_home(at: &str, their_proxy: bool, given: &[(u64, String)]) -> Answer {
+    use zikaron_send::node::Endpoint;
     if !crate::sealed::is_home(at) {
         out::misuse(Reason::Args, out::Subject::flag("ledger"), out::Said::NotAHome);
     }
-    let r = crate::sealed::read(at, now_secs()).map_err(|t| crate::sealed::refused(&t))?;
-    let ground = r.ground().map_err(|t| crate::sealed::refused(&t))?;
+    let r = match crate::sealed::read(at, now_secs()) {
+        Ok(r) => r,
+        Err(t) => return crate::sealed::refused(&t),
+    };
+    let ground = match r.ground() {
+        Ok(g) => g,
+        Err(t) => return crate::sealed::refused(&t),
+    };
     let (Some(chain), Some(registry)) = (ground.chain_id, ground.registry) else {
-        return Err(out::unanswered(Reason::Scan, vec![(Key::Token, s("E_NO_BASIS")), (Key::Detail, s(at))]));
+        return out::unanswered(Reason::Scan, vec![(Key::Token, s("E_NO_BASIS")), (Key::Detail, s(at))]);
     };
-    let Some(head) = chain::least_head(specs, chain) else {
-        return Err(out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&format!("eth_blockNumber {chain}")))]));
-    };
+    if their_proxy {
+        match r.machine_settings() {
+            Ok(cli) => zikaron_send::node::take_machine_route(cli.proxy.as_deref()),
+            Err(t) => return crate::sealed::refused(&t),
+        }
+    }
     let senders = zikaron_glue::basis::senders_of(&r.items);
-    let registry = hexfmt::encode(&registry);
-    let window = zikaron_glue::basis::Window { chain, registry: &registry, from_block: ground.from_block, to_block: head.max(ground.from_block), senders: &senders };
-    Ok(json::canon_bytes(&zikaron_glue::basis::basis_of(&window)))
+    let mut lanes: Vec<(u64, [u8; 20], u64)> = vec![(chain, registry, ground.from_block)];
+    lanes.extend(ground.other_chains().into_iter().filter_map(|c| ground.window_of(c).map(|(reg, from)| (c, reg, from))));
+    let (mut windows, mut eps, mut unanswered): (Vec<(u64, String, u64, u64)>, Vec<Endpoint>, Vec<Value>) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, (c, reg, from)) in lanes.into_iter().enumerate() {
+        let mine: Vec<Endpoint> = if given.is_empty() { crate::sealedsend::nodes_of(&ground, c) } else { given.iter().filter(|(x, _)| *x == c).map(|(x, u)| Endpoint::at(*x, zikaron_send::node::NodeAddr::new(u.as_str()))).collect() };
+        // No node set for the anchoring chain is no answer, the nodes never said.
+        if mine.is_empty() && i == 0 {
+            return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&format!("NO_ENDPOINT {c}")))]);
+        }
+        let head = if mine.is_empty() { Err(zikaron_send::Trouble::text(zikaron_send::Code::NoEndpoint, c.to_string())) } else { zikaron_send::node::head_block(&mine, c) };
+        match head {
+            Ok((h, _)) => {
+                windows.push((c, hexfmt::encode(&reg), from, h.max(from)));
+                eps.extend(mine);
+            }
+            Err(t) if i == 0 => return crate::sealedsend::chain_refused(&t, at),
+            Err(t) => unanswered.push(s(&format!("chainId={c} {} {}", t.code.as_str(), crate::sealedsend::said(&t.why)))),
+        }
+    }
+    let ws: Vec<zikaron_glue::basis::Window> = windows.iter().map(|(c, reg, f, t)| zikaron_glue::basis::Window { chain: *c, registry: reg, from_block: *f, to_block: *t, senders: &senders }).collect();
+    let basis = json::canon_bytes(&zikaron_glue::basis::basis_of_all(&ws));
+    match zikaron_send::agree::scan(&eps, &basis, &zikaron_send::Bare) {
+        Ok(zikaron_send::agree::Scan::Basis(got)) => {
+            unanswered.extend(got.unanswered.iter().map(|w| s(&crate::sealedsend::said(w))));
+            let specs: Vec<(u64, String)> = eps.iter().map(|e| (e.chain, e.url.for_transport().to_string())).collect();
+            let thin = chain::thin_chains(&specs);
+            out::affirmed(vec![
+                (Key::Fragment, got.fragment),
+                (Key::SingleSource, Value::Bool(got.single_source)),
+                (Key::SingleSourceChains, Value::Arr(thin.iter().map(|c| Value::Int(*c)).collect())),
+                (Key::Sources, Value::Arr(eps.iter().map(|e| s(&format!("{}={}", e.chain, e.url.said()))).collect())),
+                (Key::Unanswered, Value::Arr(unanswered)),
+            ]
+            .into_iter()
+            .chain(book_read(&json::parse(&basis).unwrap_or(Value::Null), &eps))
+            .collect())
+        }
+        Ok(zikaron_send::agree::Scan::NoLabel { report, .. }) => out::verbatim(Exit::Denied, report),
+        Err(t) => crate::sealedsend::chain_refused(&t, at),
+    }
+}
+
+/// The succession book read for a scan's basis (`zikaron_send::recipient::book_current`, the one reading a package's
+/// recipient key and the desktop's grant check take): for each sender the basis declares, the key in office the book
+/// names on a chain of the basis that has a book row, when it is another key (`book`: `root`, `key`); the chains whose
+/// book was not read, each named (`bookUnread`). A grant check given this reading judges a copy of an issuer's ledger
+/// that lacks that key as behind the book (`zikaron_glue::book::under_book`).
+fn book_read(basis: &Value, eps: &[zikaron_send::node::Endpoint]) -> Vec<(Key, Value)> {
+    use zikaron_send::recipient::Net;
+    let chains = basis.member("chains").and_then(Value::as_arr).cloned().unwrap_or_default();
+    let mut nets: Vec<Net> = Vec::new();
+    let mut senders: Vec<String> = Vec::new();
+    for c in &chains {
+        let (Some(Value::Int(chain)), Some(reg)) = (c.member("chainId"), c.member("registries").and_then(Value::as_arr).and_then(|r| r.first()).and_then(Value::as_str).and_then(zikaron_seal::identities::address)) else { continue };
+        let from_block = match c.member("fromBlock") {
+            Some(Value::Int(n)) => *n,
+            _ => 0,
+        };
+        nets.push(Net { chain: *chain, registry: reg, from_block, nodes: eps.iter().filter(|e| e.chain == *chain).map(|e| e.url.clone()).collect() });
+        senders.extend(c.member("senders").and_then(Value::as_arr).cloned().unwrap_or_default().iter().filter_map(|x| x.as_str().map(str::to_ascii_lowercase)));
+    }
+    senders.sort();
+    senders.dedup();
+    let (mut rows, mut unread): (Vec<Value>, Vec<String>) = (Vec::new(), Vec::new());
+    for root in &senders {
+        let Some(r) = zikaron_seal::identities::address(root) else { continue };
+        let (key, missed) = zikaron_send::recipient::book_current(&r, &nets);
+        if let Some(k) = key {
+            rows.push(Value::Obj(vec![(Key::InOffice.as_str().to_string(), s(&hexfmt::encode(&k))), (Key::Root.as_str().to_string(), s(&hexfmt::encode(&r)))]));
+        }
+        unread.extend(missed);
+    }
+    unread.sort();
+    unread.dedup();
+    vec![(Key::Book, Value::Arr(rows)), (Key::BookUnread, Value::Arr(unread.iter().map(|x| s(x)).collect()))]
 }
 
 fn chains_in(path: &str) -> Vec<u64> {
@@ -1006,13 +1238,24 @@ fn chains_in(path: &str) -> Vec<u64> {
 
 /// An audit input: the raw bytes of the caller's file, or assembled from ledger and fragment.
 fn audit_input(a: &Args) -> Result<Value, Answer> {
+    audit_read(a).map(|r| r.input)
+}
+
+/// What an audit reads: its input and, for a ledger read from a place, the root, the byte strings and the fragment
+/// it was assembled from.
+struct AuditRead {
+    input: Value,
+    pile: Option<(String, Vec<Vec<u8>>, Value)>,
+}
+
+fn audit_read(a: &Args) -> Result<AuditRead, Answer> {
     if let Some(p) = a.one("input") {
         // The raw bytes go to the core unchanged, so it reads exactly what it must refuse; this layer neither
         // rewrites nor recanonicalizes them.
         let bytes = args::slurp(&p);
         return match json::parse_tests_1_3(&bytes) {
-            Ok(v) => Ok(v),
-            Err(_) => Err(out::verbatim(Exit::Denied, audit::no_label())),
+            Ok(v) => Ok(AuditRead { input: v, pile: None }),
+            Err(_) => Err(out::verbatim(Exit::Denied, zikaron::v2::audit::no_label())),
         };
     }
     let items = match ledger::read_any(&a.need("ledger"), now_secs()) {
@@ -1032,29 +1275,20 @@ fn audit_input(a: &Args) -> Result<Value, Answer> {
             // A reading wraps the fragment in `fragment`; a bare fragment is accepted too.
             v.member(Key::Fragment.as_str()).cloned().unwrap_or(v)
         }
-        None => {
-            let empty = zikaron_anchor::scan::Scanned {
-                anchors: Vec::new(),
-                evidence: Vec::new(),
-                basis: ledger::empty_basis(),
-            };
-            zikaron_anchor::scan::fragment(&empty)
-        }
+        None => book::empty_fragment(),
     };
-    let unavailable: Vec<String> = a.many("unavailable");
-    match zikaron_anchor::input::assemble(&fragment, &root, &ledger::pile_hex(&items), &unavailable)
-    {
-        Some(v) => Ok(v),
+    match zikaron_anchor::input::assemble(&fragment, &root, &ledger::pile_hex(&items)) {
+        Some(v) => Ok(AuditRead { input: v, pile: Some((root, items, fragment)) }),
         None => Err(out::denied(Reason::Fragment, vec![])),
     }
 }
 
 fn audit_verb(a: &Args) -> Answer {
-    let input = match audit_input(a) {
+    let AuditRead { input, pile } = match audit_read(a) {
         Ok(v) => v,
         Err(ans) => return ans,
     };
-    // `--out`: the audit input this pass assembled (contract 11, its six members, in canonical bytes; the same
+    // `--out`: the audit input this pass assembled (contract 11, its four members, in canonical bytes; the same
     // shape `zka audit-input` prints) lands at that path before the core reads it, whatever the label, so a
     // cross-ledger `chain-check` can take it as a hop's input. Landing goes the one way files land
     // (`zikaron_glue::landing`): an existing name is refused, nothing is overwritten.
@@ -1063,35 +1297,41 @@ fn audit_verb(a: &Args) -> Answer {
             return out::denied(Reason::Ledger, vec![(Key::Detail, said_detail(t.code(), t.said())), (Key::Path, s(t.subject()))]);
         }
     }
-    match audit::audit_full(&input) {
-        // The report passes through unchanged (its byte shape belongs to the core); the label only sets the
-        // exit code.
+    // A `zikaron/1` ledger that has not moved (someone's old archive: a 0.1.x ledger folder or record package) is
+    // read under the law it was written in, by the frozen `zikaron/1` core, as the one ledger reading reads it
+    // (`book::read_under`, form `Old`): that core's report, its label read in this law's order for the exit code.
+    if let Some((root, items, fragment)) = &pile {
+        if let Ok(l) = book::read_under(root, items, fragment) {
+            if let (book::Form::Old, Some(report)) = (l.form, l.old_report) {
+                return out::verbatim(label_exit(l.label), report);
+            }
+        }
+    }
+    // Every other ledger: the `zikaron/2` audit (law §8.6), which reads a ledger continued from `zikaron/1` as two
+    // segments with the old one's report in `continues`: the report passes through unchanged (its byte shape belongs
+    // to the core); the label only sets the exit code.
+    match zikaron::v2::audit::audit_full(&input) {
         Some(o) => out::verbatim(label_exit(o.label), o.report),
-        None => out::verbatim(Exit::Denied, audit::no_label()),
+        None => out::verbatim(Exit::Denied, zikaron::v2::audit::no_label()),
     }
 }
 
-/// Label to exit code. GAPS and UNAVAILABLE are neither green nor red: exit 3.
+/// Label to exit code. GAPS and UNPROVEN are neither green nor red: exit 3.
 fn label_exit(l: Label) -> Exit {
     match l {
         Label::Complete => Exit::Affirmed,
-        Label::Gaps | Label::Unavailable => Exit::Partial,
-        Label::BrokenChain | Label::NoLabel => Exit::Denied,
+        Label::Gaps | Label::Unproven => Exit::Partial,
+        Label::BrokenChain => Exit::Denied,
     }
 }
 
-fn outcome_of(a: &Args, grant: Option<&[u8]>) -> Result<Option<Outcome>, Answer> {
+/// The issuer's audit input, when a ledger or an input is named (`None` otherwise: the checks that need it are
+/// UNKNOWN).
+fn input_given(a: &Args) -> Result<Option<Value>, Answer> {
     if a.one("input").is_none() && a.one("ledger").is_none() {
         return Ok(None);
     }
-    let input = audit_input(a)?;
-    // The third check asks whether the grant is in the ledger: as in `chain_check`, the grant is added to the
-    // pile before auditing (the kit core's `with_grant_in_pile`).
-    let input = match grant {
-        Some(g) => check::with_grant_in_pile(&input, g),
-        None => input,
-    };
-    Ok(audit::audit_full(&input))
+    audit_input(a).map(Some)
 }
 
 fn check_grant(a: &Args) -> Answer {
@@ -1099,51 +1339,100 @@ fn check_grant(a: &Args) -> Answer {
         Ok(g) => g,
         Err(ans) => return ans,
     };
-    let outcome = match outcome_of(a, Some(&grant)) {
-        Ok(o) => o,
+    let input = match input_given(a) {
+        Ok(i) => i,
         Err(ans) => return ans,
     };
-    let checked = check::grant_check_with(&grant, outcome.as_ref(), a.now());
-    out::verbatim(verdict_exit(checked.verdict), checked.value)
+    // A copy of the issuer's ledger behind the succession book is no ledger to judge from (`book::under_book`, the
+    // desktop's too); then the six checks, read under the law the grant and its ledger name
+    // (`zikaron_glue::book::grant_check`, the desktop's too).
+    let keys = book_keys(a);
+    let input = book::under_book(input.as_ref(), book_key(&keys, &grant, input.as_ref()).as_deref());
+    let value = book::grant_check(&grant, input, a.now());
+    out::verbatim(verdict_exit(&value), value)
 }
 
-/// The grant to check from what `--grant` holds: entry bytes as they are; a grant file (the app's
-/// single-file bundle, recognized by its start) opened by the one reading the app uses
-/// (`zikaron_glue::grantfile`), and the grant it is for is its chain's last hop. A grant file that does not
-/// open is refused by name (`E_GRANT_FILE` with the refusing layer's token); nothing is checked.
+/// The succession book's keys in office, by root, as the readings given say them (`scan`'s `book` rows): the reading
+/// `--fragment` names, when it is one, and each `--book`. None given: none, and every copy is read as it is.
+fn book_keys(a: &Args) -> Vec<(String, String)> {
+    let bare = |k: &str| k.trim().trim_start_matches("0x").to_ascii_lowercase();
+    let mut out = Vec::new();
+    for p in a.one("fragment").into_iter().chain(a.many("book")) {
+        let v = args::slurp_json(&p);
+        for r in v.member(Key::Book.as_str()).and_then(Value::as_arr).cloned().unwrap_or_default() {
+            if let (Some(root), Some(key)) = (r.member(Key::Root.as_str()).and_then(Value::as_str), r.member(Key::InOffice.as_str()).and_then(Value::as_str)) {
+                out.push((bare(root), bare(key)));
+            }
+        }
+    }
+    out
+}
+
+/// The book's key in office for the ledger a grant is judged against: its issuer's root as the desktop names it (the
+/// input's `root`, else the grant's `ledger`, else its author).
+fn book_key(keys: &[(String, String)], grant: &[u8], input: Option<&Value>) -> Option<String> {
+    let bare = |k: &str| k.trim().trim_start_matches("0x").to_ascii_lowercase();
+    let root = input.and_then(|i| i.member("root")).and_then(Value::as_str).map(str::to_string).or_else(|| {
+        book::check(grant).ok().map(|e| e.body.member("ledger").and_then(Value::as_str).map(str::to_string).unwrap_or(e.author))
+    })?;
+    keys.iter().find(|(r, _)| *r == bare(&root)).map(|(_, k)| format!("0x{k}"))
+}
+
+/// The exit code of a check's result object, by its verdict.
+pub(crate) fn verdict_exit(value: &Value) -> Exit {
+    match value.member(zikaron_kit::tokens::Key::Verdict.as_str()).and_then(|x| x.as_str()) {
+        Some(x) if x == CheckVerdict::Green.as_str() => Exit::Affirmed,
+        Some(x) if x == CheckVerdict::Partial.as_str() => Exit::Partial,
+        _ => Exit::Denied,
+    }
+}
+
+/// The grant to check from what `--grant` holds: entry bytes as they are; a grant package or a grant file of 0.1.x
+/// (the app's single-file bundle, recognized by its start) opened by the one reading the app uses
+/// (`zikaron_glue::grantfile`), and the grant it is for is its chain's last hop. One that does not open is refused
+/// by name ([`grant_file_refused`]); nothing is checked.
 fn grant_of(bytes: &[u8]) -> Result<Vec<u8>, Answer> {
-    use zikaron_glue::grantfile::Refused;
     if !zikaron_glue::container::is_container(bytes) {
         return Ok(bytes.to_vec());
     }
     match zikaron_glue::grantfile::open(bytes) {
         Ok(o) => o.hops.last().cloned().ok_or_else(|| out::denied(Reason::GrantFile, vec![(Key::Token, s("E_GRANT_FILE_CODE"))])),
-        Err(r) => {
-            let ms = match r {
-                Refused::Shape(b) => vec![(Key::Token, s(b.code())), (Key::Detail, s(&b.subject()))],
-                Refused::Kit(verdict, subject) => {
-                    let mut m = vec![(Key::Token, s(verdict.as_str()))];
-                    if let Some(x) = subject {
-                        m.push((Key::Detail, s(&x)));
-                    }
-                    m
-                }
-                Refused::NoCode(at) => vec![(Key::Token, s("E_GRANT_FILE_CODE")), (Key::Detail, s(&at))],
-                Refused::Code(r) => vec![(Key::Token, s(r.token.as_str()))],
-                Refused::Uncarried(id) => vec![(Key::Token, s("E_GRANT_FILE_CHAIN")), (Key::EntryId, s(&hexfmt::encode(&id)))],
-            };
-            Err(out::denied(Reason::GrantFile, ms))
-        }
+        Err(r) => Err(grant_file_refused(r)),
     }
 }
 
-/// Verdict to exit code. PARTIAL has its own code, merged into neither green nor red.
-fn verdict_exit(v: CheckVerdict) -> Exit {
-    match v {
-        CheckVerdict::Green => Exit::Affirmed,
-        CheckVerdict::Partial => Exit::Partial,
-        CheckVerdict::Fail => Exit::Denied,
+/// A grant package (or a grant file of 0.1.x) that does not open, refused by name: `E_GRANT_FILE` with the refusing
+/// layer's token (the bundle shape's code, the kit law verdict, a grant file's own two names, a badge token, or a
+/// grant package's verdict by its legal name, kit/2 §5.2) and what it names.
+pub(crate) fn grant_file_refused(r: zikaron_glue::grantfile::Refused) -> Answer {
+    use zikaron_glue::grantfile::Refused;
+    let ms = match r {
+        Refused::Shape(b) => vec![(Key::Token, s(b.code())), (Key::Detail, s(&b.subject()))],
+        Refused::Kit(verdict, subject) => {
+            let mut m = vec![(Key::Token, s(&verdict))];
+            if let Some(x) = subject {
+                m.push((Key::Detail, s(&x)));
+            }
+            m
+        }
+        Refused::NoCode(at) => vec![(Key::Token, s("E_GRANT_FILE_CODE")), (Key::Detail, s(&at))],
+        Refused::Code(r) => vec![(Key::Token, s(r.token.as_str()))],
+        Refused::Uncarried(id) => vec![(Key::Token, s("E_GRANT_FILE_CHAIN")), (Key::EntryId, s(&id))],
+        // A grant package's own verdict, by its legal name (`zikaron.kit/2` §5.2), with the hop or path it names.
+        Refused::Package(token, subject) => grant_package_refusal(&token, subject.as_deref()),
+    };
+    out::denied(Reason::GrantFile, ms)
+}
+
+fn grant_package_refusal(token: &str, subject: Option<&str>) -> Vec<(Key, Value)> {
+    use zikaron_kit::v2::tokens::GpToken;
+    let mut m = vec![(Key::Token, s(token))];
+    match subject {
+        Some(x) if token == GpToken::Uncarried.as_str() => m.push((Key::EntryId, s(x))),
+        Some(x) if token == GpToken::Content.as_str() || token == GpToken::Terms.as_str() => m.push((Key::Path, s(x))),
+        _ => {}
     }
+    m
 }
 
 fn chain_check(a: &Args) -> Answer {
@@ -1151,13 +1440,9 @@ fn chain_check(a: &Args) -> Answer {
     //
     // Hops without their own input use the input assembled from `--ledger` (or `--input`) when given: a chain
     // often lives in one ledger, and requiring one identical input file per hop invites mistakes.
-    let shared: Option<Value> = if a.one("ledger").is_some() || a.one("input").is_some() {
-        match audit_input(a) {
-            Ok(v) => Some(v),
-            Err(ans) => return ans,
-        }
-    } else {
-        None
+    let shared: Option<Value> = match input_given(a) {
+        Ok(v) => v,
+        Err(ans) => return ans,
     };
     let mut loaded: Vec<(Vec<u8>, Option<Value>)> = Vec::new();
     for spec in a.many("hop") {
@@ -1173,177 +1458,20 @@ fn chain_check(a: &Args) -> Answer {
         };
         loaded.push((args::slurp(&g), input));
     }
-    let hops: Vec<Hop> = loaded
-        .iter()
-        .map(|(g, i)| Hop {
-            grant: g.as_slice(),
-            input: i.clone(),
+    // Each hop's copy of its issuer's ledger, read under the succession book as a single grant's is.
+    let keys = book_keys(a);
+    let loaded: Vec<(Vec<u8>, Option<Value>)> = loaded
+        .into_iter()
+        .map(|(g, input)| {
+            let read = book::under_book(input.as_ref(), book_key(&keys, &g, input.as_ref()).as_deref()).cloned();
+            (g, read)
         })
         .collect();
-    let value = check::chain_check(&hops, a.now());
-    let exit = match value
-        .member(zikaron_kit::tokens::Key::Verdict.as_str())
-        .and_then(|x| x.as_str())
-    {
-        Some(x) if x == CheckVerdict::Green.as_str() => Exit::Affirmed,
-        Some(x) if x == CheckVerdict::Partial.as_str() => Exit::Partial,
-        _ => Exit::Denied,
-    };
-    out::verbatim(exit, value)
-}
-
-fn depth(a: &Args) -> Answer {
-    let work = a.need("work");
-    let outcome = match outcome_of(a, None) {
-        Ok(o) => o,
-        Err(ans) => return ans,
-    };
-    // Depth is a reading, not a verdict: a reading made is an answer. What cannot be read is written by the
-    // kit core.
-    out::verbatim(Exit::Affirmed, reading::depth(outcome.as_ref(), &work))
+    let value = book::chain_check(&loaded, a.now());
+    out::verbatim(verdict_exit(&value), value)
 }
 
 // Documents and payloads.
-
-fn fpm_sign(a: &Args) -> Answer {
-    let key = a.key("key");
-    let author = match entry::address(&key) {
-        Some(x) => x,
-        None => return out::denied(Reason::Key, vec![]),
-    };
-    let rows = match a.one("rows") {
-        Some(p) => args::slurp_json(&p),
-        None => Value::Arr(Vec::new()),
-    };
-    let made = docs::fpm(
-        &author,
-        &a.one("work").unwrap_or_default(),
-        a.one("grant").as_deref(),
-        rows,
-        &a.one("note").unwrap_or_default(),
-        &key,
-    );
-    let bytes = made.as_ref().map(|x| x.bytes.clone()).unwrap_or_default();
-    let ans = doc_answer(a, made.map(|x| (x.bytes, hexfmt::encode(&x.read.doc_id))));
-    land_doc(a, ans, &bytes)
-}
-
-fn ack_sign(a: &Args) -> Answer {
-    let key = a.key("key");
-    let recipient = match entry::address(&key) {
-        Some(x) => x,
-        None => return out::denied(Reason::Key, vec![]),
-    };
-    // The manifest an acknowledgement refers to may be given by id or as the manifest itself. Given the
-    // manifest, pairing runs here (`zikaron.kit/1` §5.3): whether the acknowledgement signs this manifest, whether
-    // the signer has a row, whether the variant matches are judged by the kit core. Pairing here lets the
-    // signer learn at once that the acknowledgement does not pair, before it goes out.
-    let doc_path = a.one("fpm-doc");
-    let fpm_bytes = doc_path.as_deref().map(args::slurp);
-    let fpm_id = match (&fpm_bytes, a.one("fpm")) {
-        (Some(b), None) => hexfmt::encode(&zikaron_kit::doc::doc_id(b)),
-        (None, Some(x)) => x,
-        _ => out::misuse(Reason::Args, out::Subject::Flags(vec!["fpm", "fpm-doc"]), out::Said::OneOf),
-    };
-    let made = docs::ack(
-        &recipient,
-        &fpm_id,
-        &a.one("variant").unwrap_or_default(),
-        &a.one("note").unwrap_or_default(),
-        &key,
-    );
-    let ans = doc_answer(a, made.as_ref().map(|x| (x.bytes.clone(), hexfmt::encode(&x.read.doc_id))).map_err(clone_bad));
-    let bytes = made.as_ref().map(|x| x.bytes.clone()).unwrap_or_default();
-    let (Some(fpm), Ok(ack)) = (fpm_bytes, &made) else {
-        return land_doc(a, ans, &bytes);
-    };
-    let verdict = zikaron_kit::doc::pair(&fpm, &ack.bytes).verdict();
-    let decided = match ans.exit {
-        Exit::Affirmed if verdict == PairVerdict::Paired => out::affirmed(pair_fields(&ans, &verdict)),
-        Exit::Affirmed => out::denied(Reason::Doc, pair_fields(&ans, &verdict)),
-        _ => ans,
-    };
-    land_doc(a, decided, &bytes)
-}
-
-/// Land only after the verdict: only an affirmative answer writes `--out` and adds the location to the
-/// answer; a negative answer writes nothing. A file landed before the check could already be taken.
-fn land_doc(a: &Args, ans: Answer, bytes: &[u8]) -> Answer {
-    let Some(p) = a.one("out") else { return ans };
-    if ans.exit != Exit::Affirmed {
-        return ans;
-    }
-    // One way to land files (`zikaron_glue::landing`): write a temporary sibling in full, fsync, move into
-    // place; an existing name is refused and nothing is overwritten. A plain `fs::write` would replace what
-    // is there and could leave a truncated document that looks whole. `pack::export` and this share that
-    // path, and the test suites of both crates scan for it.
-    if let Err(t) = zikaron_glue::landing::land_bytes(std::path::Path::new(&p), bytes) {
-        return out::denied(
-            match t {
-                zikaron_glue::landing::Trouble::Occupied(_) => Reason::Ledger,
-                zikaron_glue::landing::Trouble::Io(..) => Reason::Ledger,
-            },
-            vec![(Key::Detail, said_detail(t.code(), t.said())), (Key::Path, s(t.subject()))],
-        );
-    }
-    let Value::Obj(mut ms) = ans.value else { return ans };
-    ms.push((Key::Path.as_str().to_string(), s(&p)));
-    ms.sort_by(|x, y| x.0.as_bytes().cmp(y.0.as_bytes()));
-    out::verbatim(Exit::Affirmed, Value::Obj(ms))
-}
-
-/// Put the assembled members back together with the pairing verdict (answer members are built in one place).
-fn pair_fields(ans: &Answer, verdict: &PairVerdict) -> Vec<(Key, Value)> {
-    let mut ms: Vec<(Key, Value)> = Vec::new();
-    if let Value::Obj(members) = &ans.value {
-        for (k, v) in members {
-            if k == Key::DocId.as_str() {
-                ms.push((Key::DocId, v.clone()));
-            } else if k == Key::Doc.as_str() {
-                ms.push((Key::Doc, v.clone()));
-            }
-        }
-    }
-    ms.push((Key::State, s(verdict.as_str())));
-    ms
-}
-
-/// `Reject` is not `Copy`, and pairing needs another look at `made` after `doc_answer`: copy the refusal.
-fn clone_bad(b: &docs::Bad) -> docs::Bad {
-    match b {
-        docs::Bad::Sign(t) => docs::Bad::Sign(*t),
-        docs::Bad::Refused(r) => docs::Bad::Refused(r.clone()),
-    }
-}
-
-/// Assemble a document answer. Nothing lands here: the caller lands after the verdict (see [`land_doc`]), so
-/// an acknowledgement refused by pairing never reaches the caller's path.
-fn doc_answer(a: &Args, made: Result<(Vec<u8>, String), docs::Bad>) -> Answer {
-    let _ = a;
-    match made {
-        Ok((bytes, id)) => {
-            let ms = vec![
-                (Key::DocId, s(&id)),
-                (Key::Doc, s(&String::from_utf8_lossy(&bytes))),
-            ];
-            out::affirmed(ms)
-        }
-        Err(docs::Bad::Sign(t)) => out::denied(Reason::Entry, vec![(Key::Token, s(t.as_str()))]),
-        Err(docs::Bad::Refused(r)) => out::denied(
-            Reason::Doc,
-            vec![
-                (
-                    Key::Index,
-                    match r.index {
-                        Some(i) => Value::Int(i as u64),
-                        None => Value::Null,
-                    },
-                ),
-                (Key::Token, s(r.token.as_str())),
-            ],
-        ),
-    }
-}
 
 fn badge_verb(a: &Args) -> Answer {
     let encode = a.many("encode");
@@ -1353,7 +1481,7 @@ fn badge_verb(a: &Args) -> Answer {
     }
     if !encode.is_empty() {
         let entries: Vec<Vec<u8>> = encode.iter().map(|p| args::slurp(p)).collect();
-        return match badge::encode(&entries) {
+        return match badge::badge_encode(&entries) {
             Ok(payload) => out::affirmed(vec![
                 (Key::Payload, s(&payload)),
                 (Key::State, s(BADGE_OK)),
@@ -1374,7 +1502,7 @@ fn badge_verb(a: &Args) -> Answer {
         };
     }
     let payload = args::slurp(&decode.unwrap_or_default());
-    match badge::decode(&payload) {
+    match badge::badge_decode(&payload) {
         Ok(entries) => out::affirmed(vec![
             (Key::Count, Value::Int(entries.len() as u64)),
             (
@@ -1449,8 +1577,9 @@ fn kit_export(a: &Args) -> Answer {
             Err(t) => return ledger_trouble(&t),
         }
     };
-    // The ledger's root (its genesis entry's id): which of this machine's signed files are this ledger's.
-    let root = items.iter().filter_map(|x| zikaron::entry::check(x).ok()).find(|e| e.seq == 0).map(|e| e.id_hex()).unwrap_or_default();
+    // The ledger's root entry (its first genesis's id, `book::root_entry`): which of this machine's signed files are
+    // this ledger's.
+    let root = book::root_entry(&items).map(|e| e.id_hex()).unwrap_or_default();
     let wanted = a.many("entry");
     let entries: Vec<Vec<u8>> = if wanted.is_empty() {
         items
@@ -1462,11 +1591,11 @@ fn kit_export(a: &Args) -> Answer {
         let items_all = items.clone();
         let picked: Vec<Vec<u8>> = items
             .into_iter()
-            .filter(|b| asked.contains(&hexfmt::encode(&zikaron::entry::entry_id(b))))
+            .filter(|b| asked.contains(&hexfmt::encode(&book::entry_id(b))))
             .collect();
         let have: Vec<String> = picked
             .iter()
-            .map(|b| hexfmt::encode(&zikaron::entry::entry_id(b)))
+            .map(|b| hexfmt::encode(&book::entry_id(b)))
             .collect();
         let missing: Vec<Value> = asked
             .iter()
@@ -1501,22 +1630,15 @@ fn kit_export(a: &Args) -> Answer {
         files.push((kit_path.to_string(), args::slurp(src)));
         contents.push(kit_path.to_string());
     }
-    let mut proofs: Vec<(String, String, Vec<u8>)> = Vec::new();
-    for spec in a.many("proof") {
-        let mut parts = spec.splitn(3, '=');
-        let (Some(kit_path), Some(tx), Some(src)) = (parts.next(), parts.next(), parts.next())
-        else {
-            out::misuse(Reason::Args, out::typed(&spec), out::Said::ProofShape)
-        };
-        proofs.push((kit_path.to_string(), tx.to_string(), args::slurp(src)));
-    }
+    // The manifest's `root` (kit/2 §4.3): `--root` when given, else the root the ledger names.
+    let ledger_root = a.one("root").or_else(|| book::root_of(&entries).ok());
     let mut bundle = kitout::Bundle {
         entries,
         files,
-        proofs,
         contents,
-        root: a.one("root"),
+        root: ledger_root,
         note: a.one("note").unwrap_or_default(),
+        ..Default::default()
     };
     // From a home: the chosen records' originals as the desktop takes them, and the note's anchoring line.
     let taken = match &home {
@@ -1537,6 +1659,12 @@ fn kit_export(a: &Args) -> Answer {
         },
         (Some(SealTo::Address(_)), None) => None,
     };
+    // From a home: the exit gate the desktop's exports pass, as the last step before the package lands.
+    if let Some(r) = &home {
+        if let Err(answer) = crate::sealedsend::export_gate(r) {
+            return answer;
+        }
+    }
     let out_path = std::path::Path::new(&out_dir);
     let landed = match key {
         None => kitout::export(out_path, bundle, form).map_err(|t| kit_out_refused(&t)),
@@ -1552,25 +1680,43 @@ fn kit_export(a: &Args) -> Answer {
             }
         }
     };
+    let sealed = key.is_some();
     match landed {
         Ok(l) => {
-            let written = kit_written(&l.dropped, l.entries as u64, l.files as u64, &l.kit_id, &out_dir, l.proofs as u64);
-            match taken {
+            let written = kit_written(&l.dropped, l.entries as u64, l.files as u64, &l.kit_id, &out_dir);
+            let written = match taken {
                 Some((originals, left_out)) => written.with(vec![
                     (Key::Originals, Value::Arr(originals.iter().map(|x| s(x)).collect())),
                     (Key::LeftOut, Value::Arr(left_out.iter().map(|x| s(x)).collect())),
                 ]),
                 None => written,
-            }
+            };
+            listed_plain(written, home.as_ref(), sealed, zikaron_seal::exports::Kind::Kit, out_path)
         }
         Err(answer) => answer,
     }
 }
 
+/// A plain package exported from a home, listed for the clean-up as the desktop lists its own
+/// (`sealed::Reading::list_export`); a sealed one, or one from a plain ledger folder, is not. A listing that fails is
+/// said on stderr: the package stays written, and the answer says so.
+pub(crate) fn listed_plain(written: Answer, home: Option<&crate::sealed::Reading>, sealed: bool, kind: zikaron_seal::exports::Kind, path: &std::path::Path) -> Answer {
+    match home {
+        Some(r) if !sealed => match r.list_export(kind, path, now_secs()) {
+            Ok(()) => written,
+            Err(t) => written.telling(format!("{}: {}", out::say(NOT_LISTED.0, NOT_LISTED.1), t.tail)),
+        },
+        _ => written,
+    }
+}
+
+/// A plain export written but not listed for the clean-up: what is said.
+const NOT_LISTED: (&str, &str) = ("明文包已写,但没有登进本机的导出清单,清理看不到它", "The plain package was written but not listed for clean-up");
+
 /// A kit output failure as `kit-export` answers it, read from the kit output crate's error in one place: when the
 /// kit core judges a kit invalid, `state` is the `zikaron.kit/1` verdict and `detail` its subject; disk failures
 /// carry `path`.
-fn kit_out_refused(t: &kitout::Trouble) -> Answer {
+pub(crate) fn kit_out_refused(t: &kitout::Trouble) -> Answer {
     match (t.verdict(), t.path()) {
             (Some(v), _) => out::denied(
                 Reason::Kit,
@@ -1629,8 +1775,8 @@ pub(crate) fn seal_to(a: &Args) -> Option<SealTo> {
     }
 }
 
-/// Where `kit-export --to` looks for the address's key.
-enum Seek {
+/// Where `kit-export --to` and `grant-package --to` look for the address's key.
+pub(crate) enum Seek {
     /// A home's ledger: the home's network and this machine's read-only networks, with the home's nodes and this
     /// machine's proxy (`--proxy` given goes by it), as `scan --ledger` reads.
     Home,
@@ -1689,8 +1835,14 @@ fn seek_of(a: &Args, to: Option<SealTo>, at_home: bool) -> Option<Seek> {
 /// each past its fingerprint gate, with the home's nodes, and this machine's proxy unless `--proxy` was given (set
 /// already, `seek_of`). Not found: `E_ADDRESSED` with the table's code, exit 4 when some network was not read
 /// through.
-fn key_by(seek: Seek, address: &[u8; 20], home: Option<&crate::sealed::Reading>, proxy_given: bool) -> Result<[u8; 33], Answer> {
+pub(crate) fn key_by(seek: Seek, address: &[u8; 20], home: Option<&crate::sealed::Reading>, proxy_given: bool) -> Result<[u8; 33], Answer> {
     use zikaron_send::recipient::Net;
+    // The address is a ledger's root, and the key that opens is its key in office now (`zikaron.kit/2` §7.4), as a
+    // ledger of that root held here says it (a home's road: this machine's identities and the home's kept packages).
+    let held = match home {
+        Some(r) => r.held_office(address).map_err(|t| crate::sealed::refused(&t))?,
+        None => None,
+    };
     let (nets, readonly, unread) = match (seek, home) {
         (Seek::Given(nets), _) => (nets, Vec::new(), Vec::new()),
         (Seek::Home, Some(r)) => {
@@ -1714,8 +1866,13 @@ fn key_by(seek: Seek, address: &[u8; 20], home: Option<&crate::sealed::Reading>,
         }
         (Seek::Home, None) => (Vec::new(), Vec::new(), Vec::new()),
     };
-    zikaron_send::recipient::key_for(address, nets, &readonly, unread, zikaron_anchor::deploy::CODE_HASH).map_err(|(why, words)| addressed_refused(why, &words))
+    // Else as the succession book says it on a network on offer, else the root itself; then that key looked for on
+    // chain: both ends' one judgement (`zikaron_send::recipient::key_for_root`).
+    zikaron_send::recipient::key_for_root(address, held, nets, &readonly, unread, zikaron_anchor::deploy::CODE_HASH).map(|(k, _)| k).map_err(|(why, words)| addressed_refused(why, &words))
 }
+
+/// A package addressed to one key that the one key given does not open: what is said.
+pub const KEY_NOT_RECIPIENT: (&str, &str) = ("给出的钥不是这份记录包的接收方", "The key given is not this record package's recipient");
 
 /// A record package addressed to one key, refused: `E_ADDRESSED` with the code of the addressed package's one table
 /// (`token`, as the desktop spells it) and its evidence (`detail`, never a recipient), in that table's words; exit 4
@@ -1741,11 +1898,10 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
     let chosen: Vec<String> = b
         .entries
         .iter()
-        .filter_map(|x| zikaron::entry::check(x).ok())
+        .filter_map(|x| book::check(x).ok())
         .filter(|e| zikaron_glue::recordcheck::work_of(e.kind, &e.body).is_some())
         .map(|e| e.id_hex())
         .collect();
-    let mut names: Vec<(String, String)> = Vec::new();
     let (mut taken, mut left_out, mut contents): (Vec<String>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
     // Left out (`--originals none`): no chosen record is looked up, so none is taken or left out.
     let chosen = if with_originals { chosen } else { Vec::new() };
@@ -1762,7 +1918,7 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
             }
         };
         let name = std::path::Path::new(&row.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        match zikaron_glue::kitnames::put_original(&name, bytes, b, &mut names) {
+        match zikaron_glue::kitnames::put_original(&name, bytes, b) {
             Ok(inside) => {
                 contents.push(content);
                 taken.push(inside);
@@ -1770,12 +1926,9 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
             Err(_) => left_out.push(row.path.clone()),
         }
     }
-    if !names.is_empty() {
-        b.files.push((zikaron_glue::kitnames::NAMES_FILE.to_string(), zikaron_glue::kitnames::names_table(&names)));
-    }
     // The terms documents kept when the chosen grants were signed travel with them, at their kept path, as the
     // desktop's export carries them.
-    let grants: Vec<String> = b.entries.iter().filter_map(|x| zikaron::entry::check(x).ok()).filter(|e| e.kind == EntryType::Grant).map(|e| e.id_hex()).collect();
+    let grants: Vec<String> = b.entries.iter().filter_map(|x| book::check(x).ok()).filter(|e| e.kind == EntryType::Grant).map(|e| e.id_hex()).collect();
     for g in grants {
         if let Some((rel, doc)) = r.terms_of(&g).map_err(|t| crate::sealed::refused(&t))? {
             if !b.files.iter().any(|(p, _)| *p == rel) {
@@ -1783,24 +1936,27 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
             }
         }
     }
+    // The manifest names where the home anchors, and each entry's earliest anchor as the home's last self-audit read
+    // it (kit/2 §4.3), as the desktop's export names them.
     let ground = r.ground().map_err(|t| crate::sealed::refused(&t))?;
     if let (Some(chain_id), Some(registry)) = (ground.chain_id, ground.registry) {
-        let at = zikaron_glue::anchoredon::AnchoredOn { chain_id, from_block: ground.from_block, registry: hexfmt::encode(&registry) };
-        b.note = zikaron_glue::anchoredon::note_with(&b.note, Some(&at));
+        b.anchored_on = Some(zikaron_glue::anchoredon::AnchoredOn { chain_id, from_block: ground.from_block, registry: hexfmt::encode(&registry) });
+    }
+    if let Some(a) = r.last_anchored().map_err(|t| crate::sealed::refused(&t))? {
+        b.anchors = a.rows.into_iter().map(|(entry_id, (chain_id, tx))| zikaron_glue::pack::Anchor { entry_id, chain_id, tx }).collect();
     }
     Ok((taken, left_out))
 }
 
 /// `kit-export`'s affirmative answer, built here only (the command line's own export and the desktop's under
 /// `--home` both answer by it).
-pub(crate) fn kit_written(dropped: &[String], entries: u64, files: u64, kit_id: &str, path: &str, proofs: u64) -> Answer {
+pub(crate) fn kit_written(dropped: &[String], entries: u64, files: u64, kit_id: &str, path: &str) -> Answer {
     out::affirmed(vec![
         (Key::Dropped, Value::Arr(dropped.iter().map(|x| s(x)).collect())),
         (Key::Entries, Value::Int(entries)),
         (Key::Files, Value::Int(files)),
         (Key::KitId, s(kit_id)),
         (Key::Path, s(path)),
-        (Key::Proofs, Value::Int(proofs)),
         (Key::State, s(KIT_OK)),
     ])
 }
@@ -1818,7 +1974,37 @@ fn kit_verify(a: &Args) -> Answer {
         let v = args::slurp_json(&p);
         v.member(Key::Fragment.as_str()).cloned().unwrap_or(v)
     });
-    let unavailable: Vec<String> = a.many("unavailable");
+    let given = std::path::Path::new(&at);
+    let opened = match open_addressed(a, given) {
+        Ok(o) => o,
+        Err(answer) => return answer,
+    };
+    let p = opened.as_ref().map(|o| o.file.as_path()).unwrap_or(given);
+    let unpacked = if zikaron_glue::container::is_container_at(p) {
+        match zikaron_glue::read::unpack(p) {
+            Ok(u) => Some(u),
+            Err(b) => return out::denied(Reason::Kit, vec![(Key::Detail, s(&b.subject())), (Key::State, s(b.code()))]),
+        }
+    } else {
+        None
+    };
+    let dir = unpacked.as_ref().map(|u| u.dir.as_path()).unwrap_or(p);
+    let answer = records_of(dir, fragment.as_ref());
+    drop(unpacked);
+    let answer = match a.one("originals-to") {
+        Some(to) => originals_to(answer, p, std::path::Path::new(&to)),
+        None => answer,
+    };
+    drop(opened);
+    answer
+}
+
+/// A package addressed to one key opened first, into a plain one-file package of its own (removed when the result
+/// drops), by the first key offered that is its recipient: this machine's identities with the credential (`--ledger`
+/// naming a home the desktop keeps), or the key given (`--key`, `--key-file`); one way, not both. `None` for a package
+/// that is not addressed. No key opens it: refused by name, nothing opened kept. `kit-verify` and `grant-package`
+/// open their packages here alike.
+pub(crate) fn open_addressed(a: &Args, given: &std::path::Path) -> Result<Option<zikaron_seal::addressed::Opened>, Answer> {
     // The ways a package addressed to one key opens: this machine's identities with the credential (`--ledger`
     // naming a home the desktop keeps), or the key given (`--key`, `--key-file`); one way, not both.
     let ledger = a.one("ledger");
@@ -1835,7 +2021,6 @@ fn kit_verify(a: &Args) -> Answer {
     // A package addressed to one key is opened first, into a plain one-file package of its own (removed when this
     // returns), by the first key offered that is its recipient; that package is then verified, and its originals
     // taken, as any other. No key opens it: refused by name, nothing opened kept.
-    let given = std::path::Path::new(&at);
     let opened = if zikaron_glue::addressed::is_addressed_at(given) {
         // A seat passed over because its slot did not read may be the recipient: when no key offered opens the
         // package, its trouble is the answer, never "none of them is the recipient".
@@ -1846,7 +2031,7 @@ fn kit_verify(a: &Args) -> Answer {
                     passed = p;
                     ks.into_iter().map(zikaron_seal::addressed::Bytes).collect()
                 }
-                Err(t) => return crate::sealed::refused(&t),
+                Err(t) => return Err(crate::sealed::refused(&t)),
             },
             (None, Some(k)) => vec![k],
             (None, None) => out::misuse(Reason::Args, out::Subject::Flags(vec!["key", "ledger", "home"]), out::Said::AddressedNeedsKey),
@@ -1854,36 +2039,26 @@ fn kit_verify(a: &Args) -> Answer {
         let lent: Vec<&dyn zikaron_seal::addressed::Recipient> = keys.iter().map(|k| k as &dyn zikaron_seal::addressed::Recipient).collect();
         match (zikaron_seal::addressed::open(given, &lent), passed) {
             (Ok(o), _) => Some(o),
-            (Err(zikaron_seal::addressed::Refused::NotRecipient), Some(t)) => return crate::sealed::refused(&t),
-            (Err(r), _) => return addressed_open_refused(&r),
+            (Err(zikaron_seal::addressed::Refused::NotRecipient), Some(t)) => return Err(crate::sealed::refused(&t)),
+            // The one key given (`--key`, `--key-file`) is not the recipient: said of that key, not of this machine's
+            // identities, which were not asked.
+            (Err(r @ zikaron_seal::addressed::Refused::NotRecipient), None) if ledger.is_none() => {
+                let why = zikaron_seal::addressed::Why::NotRecipient;
+                let members = vec![(Key::Token, s(why.code())), (Key::Detail, s(r.code()))];
+                return Err(out::denied(Reason::Addressed, members).telling(out::say(KEY_NOT_RECIPIENT.0, KEY_NOT_RECIPIENT.1).to_string()));
+            }
+            (Err(r), _) => return Err(addressed_open_refused(&r)),
         }
     } else {
         None
     };
-    let p = opened.as_ref().map(|o| o.file.as_path()).unwrap_or(given);
-    let unpacked = if zikaron_glue::container::is_container_at(p) {
-        match zikaron_glue::read::unpack(p) {
-            Ok(u) => Some(u),
-            Err(b) => return out::denied(Reason::Kit, vec![(Key::Detail, s(&b.subject())), (Key::State, s(b.code()))]),
-        }
-    } else {
-        None
-    };
-    let dir = unpacked.as_ref().map(|u| u.dir.as_path()).unwrap_or(p);
-    let answer = records_of(dir, fragment.as_ref(), &unavailable);
-    drop(unpacked);
-    let answer = match a.one("originals-to") {
-        Some(to) => originals_to(answer, p, std::path::Path::new(&to)),
-        None => answer,
-    };
-    drop(opened);
-    answer
+    Ok(opened)
 }
 
 /// Opening a package addressed to one key, refused: in the addressed package's one table (`addressed_refused`); a
 /// disk or entropy failure, which has no code there, as unreadable with the system's words (`E_UNREADABLE`, exit 1,
 /// `token` `IO`).
-fn addressed_open_refused(r: &zikaron_seal::addressed::Refused) -> Answer {
+pub(crate) fn addressed_open_refused(r: &zikaron_seal::addressed::Refused) -> Answer {
     match zikaron_seal::addressed::Why::of(r) {
         Some(why) => addressed_refused(why, format!("{} {}", r.code(), r.tail()).trim()),
         None => out::denied(Reason::Unreadable, vec![(Key::Token, s(r.code())), (Key::Detail, s(r.tail()))]),
@@ -1897,16 +2072,24 @@ fn addressed_open_refused(r: &zikaron_seal::addressed::Refused) -> Answer {
 /// the answer is `E_EXTRACT` with the refusal's code (`token`), the names it is about (`names`) and what it names
 /// besides (`detail`), its words those of `zikaron_glue::extract::words`; a package that no longer passes when read
 /// again is refused as the kit law refuses it.
-fn originals_to(records: Answer, kit: &std::path::Path, to: &std::path::Path) -> Answer {
-    use zikaron_glue::extract::Refused;
+pub(crate) fn originals_to(records: Answer, kit: &std::path::Path, to: &std::path::Path) -> Answer {
     if records.value.member(Key::Reason.as_str()).and_then(|v| v.as_str()) == Some(Reason::Kit.as_str()) {
         return records;
     }
     match zikaron_glue::extract::take(kit, to) {
         Ok((_, landed)) => with_taken(records, &landed.names, &to.display().to_string()),
-        Err(Refused::Kit { verdict, subject }) => kit_refused(&verdict, subject.as_deref()),
-        Err(Refused::Unpack { code, subject }) => out::denied(Reason::Kit, vec![(Key::Detail, s(&subject)), (Key::State, s(&code))]),
-        Err(r) => {
+        Err(r) => extract_refused(r),
+    }
+}
+
+/// Taking originals out, refused: a package the kit law refuses as such; a single file that does not read; else
+/// `E_EXTRACT` with the extraction's code, the names it is about, what it names besides, in its words.
+pub(crate) fn extract_refused(r: zikaron_glue::extract::Refused) -> Answer {
+    use zikaron_glue::extract::Refused;
+    match r {
+        Refused::Kit { verdict, subject } => kit_refused(&verdict, subject.as_deref()),
+        Refused::Unpack { code, subject } => out::denied(Reason::Kit, vec![(Key::Detail, s(&subject)), (Key::State, s(&code))]),
+        r => {
             let mut ms = vec![(Key::Token, s(&r.code()))];
             if !r.names().is_empty() {
                 ms.push((Key::Names, Value::Arr(r.names().iter().map(|n| s(n)).collect())));
@@ -1921,25 +2104,21 @@ fn originals_to(records: Answer, kit: &std::path::Path, to: &std::path::Path) ->
 }
 
 /// The record verdicts of a record package folder (see [`kit_verify`]).
-fn records_of(dir: &std::path::Path, fragment: Option<&Value>, unavailable: &[String]) -> Answer {
-    let kit_id = match zikaron_kit::kitdir::verify_kit(dir) {
-        zikaron_kit::kitdir::KitVerdict::Ok { kit_id, .. } => hexfmt::encode(&kit_id),
-        zikaron_kit::kitdir::KitVerdict::Fail { verdict, subject } => return kit_refused(verdict.as_str(), subject.as_deref()),
+fn records_of(dir: &std::path::Path, fragment: Option<&Value>) -> Answer {
+    // The package under the law its manifest names (`zikaron.kit/1` read only, `zikaron.kit/2` otherwise).
+    let kit_id = match book::kit_verdict(dir) {
+        Ok(id) => id,
+        Err((verdict, subject)) => return kit_refused(&verdict, subject.as_deref()),
     };
     let items = match zikaron_glue::read::kit_entries(dir) {
         Ok(x) => x,
         Err(p) => return out::denied(Reason::Kit, vec![(Key::Detail, s(&p)), (Key::State, s(zikaron_kit::tokens::KitFailToken::Unreadable.as_str()))]),
     };
     let originals = zikaron_glue::recordcheck::originals_in_dir(dir);
-    // The chain as the fragment reads it: the audit outcome of these entries under their root, as the desktop
-    // reads it; none without a fragment, or when it does not assemble or audit.
-    let outcome = fragment.and_then(|f| {
-        let root = ledger::root_of(&items).ok()?;
-        let input = zikaron_anchor::input::assemble(f, &root, &ledger::pile_hex(&items), unavailable)?;
-        audit::audit_full(&input)
-    });
-    let read = outcome.as_ref().and_then(|o| fragment.map(|f| (o, f)));
-    let rows: Vec<zikaron_glue::door::Record> = zikaron_glue::recordcheck::records(&items, &originals, read)
+    // The chain as the fragment reads it: the first anchors of the one reading of these entries under their root,
+    // as the desktop reads them; none without a fragment, or when it does not read.
+    let first = fragment.and_then(|f| book::read(&items, f).ok()).map(|r| r.first);
+    let rows: Vec<zikaron_glue::door::Record> = zikaron_glue::recordcheck::records(&items, &originals, first.as_ref())
         .into_iter()
         .map(|r| zikaron_glue::door::Record { entry_id: r.id, content: r.content, original: r.original, chain: r.chain })
         .collect();
@@ -2019,7 +2198,7 @@ fn show(a: &Args) -> Answer {
                     Ok(x) => x,
                     Err(r) => return read_refused(r),
                 };
-                match items.into_iter().find(|b| hexfmt::encode(&zikaron::entry::entry_id(b)) == form) {
+                match items.into_iter().find(|b| hexfmt::encode(&book::entry_id(b)) == form) {
                     Some(b) => b,
                     None => return out::denied(Reason::EntryAbsent, vec![(Key::EntryId, s(&form))]),
                 }
@@ -2044,7 +2223,7 @@ fn show(a: &Args) -> Answer {
         }
         _ => out::misuse(Reason::Args, out::Subject::Flags(vec!["entry", "path"]), out::Said::OneOf),
     };
-    match zikaron::entry::check(&bytes) {
+    match book::check(&bytes) {
         Ok(e) => out::affirmed(vec![
             (Key::Author, s(&e.author)),
             (Key::EntryId, s(&e.id_hex())),
@@ -2080,12 +2259,14 @@ fn contract(_a: &Args) -> Answer {
         .collect();
     let verbs = ACCEPTS
         .iter()
-        .map(|(name, shared, own)| {
+        .map(|(name, shared, own, need)| {
             let mut ms = vec![m(Contract::Name, s(name)), m(Contract::Flags, names(&flags(shared, own)))];
             // A verb the desktop does under `--home`: the flags it takes beside `--home`.
             if let Some((_, home)) = HOME.iter().find(|(v, _)| v == name) {
                 ms.push(m(Contract::HomeFlags, names(home)));
             }
+            // What a call must give: each cell the flags that give it.
+            ms.push(m(Contract::Required, Value::Arr(need.iter().map(|n| names(&n.flags())).collect())));
             Value::Obj(ms)
         })
         .collect();
@@ -2111,6 +2292,11 @@ fn write_entry(a: &Args, kind: EntryType, body: Vec<(Field, Value)>) -> Answer {
         if a.one("key").is_some() || a.one(args::KEY_FILE).is_some() {
             out::misuse(Reason::Args, out::Subject::Flags(vec!["key", args::KEY_FILE]), out::Said::SealedNoKey);
         }
+        // Handing the ledger to another key is final and rare, and is done on the desktop by hand alone, as through its
+        // door (`--home`).
+        if kind == EntryType::Succession {
+            return crate::desk::on_desktop();
+        }
         let now = now_secs();
         let home = match crate::sealed::open(&at, now) {
             Ok(h) => h,
@@ -2120,8 +2306,16 @@ fn write_entry(a: &Args, kind: EntryType, body: Vec<(Field, Value)>) -> Answer {
             Ok(x) => x,
             Err(answer) => return answer,
         };
+        let body = with_ledger_root(kind, body, &home.items, a.one("root").as_deref());
         // The home's write gates, as for a send: its read-only mark, a ledger that broke, a ledger handed off.
         if let Some(refused) = crate::sealedsend::write_gates(&home) {
+            return refused;
+        }
+        let records = match home.terms_records() {
+            Ok(r) => r,
+            Err(t) => return crate::sealed::refused(&t),
+        };
+        if let Some(refused) = object_gate(kind, &body, &home.items, &records) {
             return refused;
         }
         // A file recorded into the home is this machine's original of that record, indexed as the desktop indexes
@@ -2134,7 +2328,7 @@ fn write_entry(a: &Args, kind: EntryType, body: Vec<(Field, Value)>) -> Answer {
             _ => None,
         };
         return seal_and_append(
-            Landing::Sealed(&home, now, original),
+            Landing::Sealed(&home, now, original.map_or(Then::Nothing, Then::Original)),
             &home.items,
             &home.author.clone(),
             kind.as_str(),
@@ -2162,6 +2356,11 @@ fn write_entry(a: &Args, kind: EntryType, body: Vec<(Field, Value)>) -> Answer {
         Ok(x) => x,
         Err(answer) => return answer,
     };
+    let body = with_ledger_root(kind, body, &items, a.one("root").as_deref());
+    // A plain ledger folder keeps no issuance records: of a grant, only the deleted work is asked.
+    if let Some(refused) = object_gate(kind, &body, &items, &[]) {
+        return refused;
+    }
     seal_and_append(
         Landing::Dir(&dir),
         &items,
@@ -2175,8 +2374,79 @@ fn write_entry(a: &Args, kind: EntryType, body: Vec<(Field, Value)>) -> Answer {
     )
 }
 
+/// The writing rules an entry that names something asks before it is signed, each the one rule every road asks: a
+/// grant's work not deleted and no clash with an exclusive grant (`zikaron_seal::terms::may_grant`, over `records`); a
+/// revocation's grant a grant of this ledger (`zikaron_glue::retraction::revocation`); an annotation's subject an entry of this
+/// ledger that may be named (`zikaron_glue::retraction::annotation`); a succession's `to` not this ledger's root nor a key of its
+/// lineage (`zikaron_glue::book::Ledger::may_succeed`). A pile naming no single root is not asked here (refused at its
+/// tip). `None`: written on.
+fn object_gate(kind: EntryType, body: &[(Field, Value)], items: &[Vec<u8>], records: &[zikaron_seal::terms::Record]) -> Option<Answer> {
+    let text = |f: Field| body.iter().find(|(x, _)| *x == f).and_then(|(_, v)| v.as_str()).map(str::to_string);
+    let refused = |r: Reason, token: &str, subject: Option<String>| -> Option<Answer> {
+        let mut m = vec![(Key::Token, s(token))];
+        if let Some(x) = subject {
+            m.push((Key::EntryId, s(&x)));
+        }
+        Some(out::denied(r, m))
+    };
+    let read = book::read(items, &book::empty_fragment()).ok()?;
+    let lines = zikaron_glue::retraction::lines_of(&read.entries);
+    match kind {
+        EntryType::Grant => {
+            let window = body.iter().find(|(f, _)| *f == Field::Window).and_then(|(_, w)| match (w.member("from"), w.member("to")) {
+                (Some(Value::Int(a)), Some(Value::Int(b))) => Some((*a, *b)),
+                _ => None,
+            });
+            match zikaron_seal::terms::may_grant(items, records, &text(Field::Work).unwrap_or_default(), window) {
+                Ok(()) => None,
+                Err(w) => {
+                    let names = match &w {
+                        zikaron_seal::terms::Withheld::Clash(ids) => ids.clone(),
+                        zikaron_seal::terms::Withheld::Deleted => Vec::new(),
+                    };
+                    Some(out::denied(Reason::GrantWithheld, vec![(Key::Token, s(w.token())), (Key::Names, Value::Arr(names.iter().map(|x| s(x)).collect()))]))
+                }
+            }
+        }
+        EntryType::Revocation => {
+            let g = text(Field::Grant)?;
+            zikaron_glue::retraction::revocation::may_revoke(&lines, &g).err().and_then(|w| refused(Reason::Revocation, w.token(), Some(g)))
+        }
+        EntryType::Annotation => {
+            let x = text(Field::Subject)?;
+            zikaron_glue::retraction::annotation::may_name(&lines, &x).err().and_then(|w| refused(Reason::Annotation, w.token(), Some(x)))
+        }
+        EntryType::Succession => {
+            let to = text(Field::To)?;
+            (!read.may_succeed(&to)).then(|| out::denied(Reason::Succession, vec![(Key::Token, s(SUCCEED_TO_IN_LINEAGE)), (Key::Detail, s(&to))]))
+        }
+        _ => None,
+    }
+}
+
+/// `succeed` whose `to` is this ledger's root or a key of its lineage.
+const SUCCEED_TO_IN_LINEAGE: &str = "E_SUCCEED_TO_IN_LINEAGE";
+
+/// A grant names the root of the ledger it is published in (law §6.3 `ledger`): `--root` when given, else the one
+/// root the ledger names. Once the ledger changed hands its signing key is not its root, and a reader audits the
+/// grant under the root it names (kit/2 §5.1, §7.1). Other entries, and a ledger naming no single root (refused
+/// further on by name), are left as they are.
+fn with_ledger_root(kind: EntryType, mut body: Vec<(Field, Value)>, items: &[Vec<u8>], root: Option<&str>) -> Vec<(Field, Value)> {
+    if kind != EntryType::Grant || body.iter().any(|(f, _)| *f == Field::Ledger) {
+        return body;
+    }
+    let named = match root {
+        Some(r) => Some(r.trim().to_ascii_lowercase()),
+        None => book::root_of(items).ok(),
+    };
+    if let Some(r) = named {
+        body.push((Field::Ledger, s(&r)));
+    }
+    body
+}
+
 /// Seconds since the epoch now (when a sealed home's credential is checked, and its queue's time).
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -2184,7 +2454,15 @@ fn now_secs() -> u64 {
 /// keeps sealed (the sealed layer's ledger and queue, at the time given, and the original of a file recorded there).
 enum Landing<'a> {
     Dir(&'a LedgerDir),
-    Sealed(&'a crate::sealed::Opened, u64, Option<Original>),
+    Sealed(&'a crate::sealed::Opened, u64, Then),
+}
+
+/// What a home records with an entry it writes: the original of a recorded file, or a delete's queue
+/// (`zikaron_seal::queue::Queue::retracting`, the record and its delete as the rule says).
+enum Then {
+    Nothing,
+    Original(Original),
+    Retracted(String, zikaron_seal::queue::Retracting),
 }
 
 /// A file recorded into a home: where it is, its name, the content it gave its record.
@@ -2228,8 +2506,8 @@ fn seal_and_append(
         // people which member and which flags, on stderr only.
         Err(t) => {
             let answer = out::denied(Reason::Entry, vec![(Key::Token, s(t.as_str()))]);
-            let kind = EntryType::of(entry_type);
-            return match (t, zikaron::entry::body_fault(kind, &body)) {
+            let kind = book::Kind::of_literal(entry_type);
+            return match (t, zikaron::v2::entry::body_fault(zikaron::v2::tokens::EntryType::of(entry_type), &body)) {
                 (zikaron::tokens::Token::BodyField, Some(member)) if body_flags(kind, member).is_some() => {
                     answer.telling(out::body_line(member, body_flags(kind, member).unwrap_or_default()))
                 }
@@ -2252,20 +2530,28 @@ fn seal_and_append(
             Ok(stored) => wrote(&sealed.entry.id_hex(), &dir.root().to_string_lossy(), seq, matches!(stored, Stored::Written)),
             Err(t) => ledger_trouble(&t),
         },
-        Landing::Sealed(home, now, original) => {
+        Landing::Sealed(home, now, then) => {
             // The original is indexed before the entry lands: a row whose entry never landed names no chosen
             // record and is never taken; an entry landed without its row would export without its original.
-            if let Some(o) = original {
-                let root = items.iter().filter_map(|b| zikaron::entry::check(b).ok()).find(|e| e.seq == 0).map(|e| e.id_hex()).unwrap_or_default();
+            if let Then::Original(o) = &then {
+                let o = Original { path: o.path.clone(), name: o.name.clone(), content: o.content.clone() };
+                let root = book::root_entry(items).map(|e| e.id_hex()).unwrap_or_default();
                 let row = zikaron_seal::records::Row { root, content: o.content, id: sealed.entry.id_hex(), seq, name: o.name, path: o.path };
                 if let Err(t) = home.index_original(row) {
                     return crate::sealed::refused(&t);
                 }
             }
-            match home.append(&sealed.entry.id_hex(), &sealed.bytes, now) {
-                Ok(written) => wrote(&sealed.entry.id_hex(), &home.ledger_root(), seq, written),
-                Err(t) => crate::sealed::refused(&t),
+            let written = match home.append(&sealed.entry.id_hex(), &sealed.bytes, now) {
+                Ok(w) => w,
+                Err(t) => return crate::sealed::refused(&t),
+            };
+            // A delete: the record and its delete follow the queue rule, written first, then the queue.
+            if let (Then::Retracted(target, plan), true) = (&then, written) {
+                if let Err(t) = home.amend_queue(|q| q.retracted(target, &sealed.entry.id_hex(), *plan)) {
+                    return crate::sealed::refused(&t);
+                }
             }
+            wrote(&sealed.entry.id_hex(), &home.ledger_root(), seq, written)
         }
     }
 }
@@ -2274,7 +2560,7 @@ fn seal_and_append(
 /// when it was not adopted here (or has no root yet, or this user has no machine folder). A list that does not
 /// read is refused by name: nothing is written past a check that could not be made.
 fn adopted_here(items: &[Vec<u8>]) -> Option<Answer> {
-    let root = items.iter().filter_map(|b| zikaron::entry::check(b).ok()).find(|e| e.seq == 0)?.id;
+    let root = book::root_entry(items)?.id;
     let (machine, _) = zikaron_os::machine::here().ok()?;
     match zikaron_seal::adopted::contains(&machine, &root) {
         Ok(false) => None,
@@ -2287,7 +2573,7 @@ fn adopted_here(items: &[Vec<u8>]) -> Option<Answer> {
 /// the handoff; `None` when its pen is here (or it has no root yet, or this user has no machine folder). A pen
 /// list that does not read is refused by name: nothing is written past a check that could not be made.
 pub(crate) fn handed_here(items: &[Vec<u8>]) -> Option<Answer> {
-    let root = items.iter().filter_map(|b| zikaron::entry::check(b).ok()).find(|e| e.seq == 0)?.id;
+    let root = book::root_entry(items)?.id;
     let (machine, _) = zikaron_os::machine::here().ok()?;
     zikaron_seal::pens::may_write(&machine, &root).err().map(|t| crate::sealed::refused(&t))
 }
@@ -2330,7 +2616,7 @@ fn read_refused(r: ledger::ReadRefused) -> Answer {
     match r {
         ledger::ReadRefused::Ledger(t) => ledger_trouble(&t),
         ledger::ReadRefused::Kit(verdict, subject) => {
-            let mut ms = vec![(Key::State, s(verdict.as_str()))];
+            let mut ms = vec![(Key::State, s(&verdict))];
             if let Some(x) = subject {
                 ms.push((Key::Detail, s(&x)));
             }
@@ -2395,7 +2681,7 @@ pub fn flag_named(x: &str) -> Option<&'static str> {
     ALL_FLAGS.iter().chain(MORE_FLAGS.iter()).find(|f| **f == x).copied()
 }
 
-/// The twenty-six verbs: the first column of [`ACCEPTS`], in its order.
+/// The twenty-two verbs: the first column of [`ACCEPTS`], in its order.
 pub const VERBS: [&str; ACCEPTS.len()] = {
     let mut names = [""; ACCEPTS.len()];
     let mut i = 0;

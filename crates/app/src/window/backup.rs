@@ -73,9 +73,9 @@ impl Win {
         let (mut close, mut first_pin) = (false, false);
         let mut go: Option<Action> = None;
         let esc;
-        // The export and mirror cards show the home's reading: measured again once the ledger moved.
-        if matches!(which, Bk::Export | Bk::Mirror) && self.shell.take_measure_due() {
-            self.auto(Action::Measure, now);
+        // The export and mirror cards show the home's reading: measured when it is not of the ledger as it is.
+        if matches!(which, Bk::Export | Bk::Mirror) {
+            self.measure_if_due(now);
         }
         match which {
             // What goes in and where it is saved, one group (the folder chosen at the bottom left); the backup's
@@ -269,7 +269,7 @@ impl Win {
             // bottom left), one group; the same sheet for the first export and every later one.
             Bk::Mirror => {
                 let last = self.shell.settings.mirror.clone();
-                let since = match self.shell.archive.as_ref().map(|a| (a.items, a.mirror.clone())) {
+                let since = match self.shell.archive_now().map(|a| (a.items, a.mirror.clone())) {
                     Some((n, crate::mirror::Mirrored::At { entries, .. })) => fill1(Key::U3EntriesCount, &n.saturating_sub(entries).to_string()),
                     _ => "\u{2014}".to_string(),
                 };
@@ -347,11 +347,21 @@ impl Win {
         }
     }
 
-    /// What this machine holds, in one line (identities; this home's ledger entries and records; settings).
+    /// Ask for the home's reading where it is shown, when it is due (`Shell::take_measure_due`, the one judgement).
+    pub(super) fn measure_if_due(&mut self, now: f64) {
+        if self.shell.take_measure_due() {
+            self.auto(Action::Measure, now);
+        }
+    }
+
+    /// What a backup of this machine carries, in one line (`Shell::backup_carries`: identities; every seat home's
+    /// ledger entries and records, counted from the files the backup collects); not read for the ledger as it is,
+    /// it says so, never an older number.
     pub(super) fn data_content(&self) -> String {
-        let ids = self.shell.identities.as_ref().map(|r| r.rows.len()).unwrap_or(0);
-        let (items, records) = self.shell.archive.as_ref().map(|a| (a.items, a.records)).unwrap_or((0, 0));
-        crate::lang::filln(Key::BackupContent, &[&ids.to_string(), &items.to_string(), &records.to_string()])
+        match self.shell.backup_carries() {
+            Some((ids, items, records)) => crate::lang::filln(Key::BackupContent, &[&ids.to_string(), &items.to_string(), &records.to_string()]),
+            None => t(Key::SetNotRead).to_string(),
+        }
     }
 }
 

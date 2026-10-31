@@ -22,6 +22,14 @@ pub(super) fn ground(shell: &Shell) -> Result<crate::auditx::Ground, crate::faul
         // Placeholder: the background pass raises this to the chain's latest block (see `run_audit`).
         to_block: shell.settings.from_block,
         senders: crate::auditx::senders_of(&pile.items),
+        // The chains anchored on before, read with the rest of the basis; their upper ends are read from the chain
+        // with the anchoring chain's (`run_audit`).
+        earlier: shell
+            .basis_chains()
+            .into_iter()
+            .skip(1)
+            .map(|(chain, registry, from_block)| crate::auditx::Window { chain, registry, from_block, to_block: from_block })
+            .collect(),
     })
 }
 
@@ -61,8 +69,22 @@ pub(super) fn run_audit(
     // disagreement.
     let (n, _) = crate::chainx::head_block(eps, g.chain)?;
     g.to_block = n.max(g.from_block);
+    // Each other chain of the basis up to its own head; a chain whose head cannot be read is left out of this pass's
+    // basis (law §9.4: a chain not read is no empty result), and the scan names it.
+    let mut unread: Vec<String> = Vec::new();
+    g.earlier.retain_mut(|w| match crate::chainx::head_block(eps, w.chain) {
+        Ok((h, _)) => {
+            w.to_block = h.max(w.from_block);
+            true
+        }
+        Err(f) => {
+            unread.push(format!("chainId={} {}", w.chain, f.evidence()));
+            false
+        }
+    });
     let home = crate::home::Home::open(root)?;
-    let v = crate::auditx::online(&home, eps, &g)?;
+    let mut v = crate::auditx::online(&home, eps, &g)?;
+    v.unanswered.extend(unread);
     Ok(Done::Audited {
         broken: v.broken(),
         label: v.label,

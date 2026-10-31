@@ -66,17 +66,6 @@ fn read_wire(path: &str) -> (Vec<u8>, W) {
     (b, v)
 }
 
-fn adoptions_of(v: &W) -> Vec<(u64, [u8; 32])> {
-    let mut out = Vec::new();
-    for e in v.member("adoptions").and_then(|x| x.as_arr()).unwrap_or(&[]) {
-        let (Some(c), Some(t)) = (e.member("chainId").and_then(|x| x.as_u64()), e.member("tx").and_then(|x| x.as_str())) else {
-            misuse("导入元素要 {chainId, tx}")
-        };
-        out.push((c, h32(t)));
-    }
-    out
-}
-
 fn h32(x: &str) -> [u8; 32] {
     let b = zikaron::hexfmt::decode(x).unwrap_or_else(|| misuse(&format!("{x} 不是十六进制")));
     if b.len() != 32 {
@@ -187,7 +176,6 @@ fn replay_fragment(path: &str) -> Result<Value, (String, String)> {
         Some(b) => b.raw(&src).to_vec(),
         None => b"null".to_vec(),
     };
-    let adoptions = adoptions_of(&fx);
     let recorded = fx.member("rpc").cloned().unwrap_or(W::of(Body::Obj(Vec::new())));
     let Body::Obj(chains) = &recorded.body else { misuse("录制的 rpc 不是对象") };
     let mut replays: Vec<(u64, rpc::Replay)> = Vec::new();
@@ -201,7 +189,7 @@ fn replay_fragment(path: &str) -> Result<Value, (String, String)> {
     }
     let mut eps: Vec<(u64, &mut dyn rpc::Endpoint)> =
         replays.iter_mut().map(|(c, r)| (*c, r as &mut dyn rpc::Endpoint)).collect();
-    match scan::run(&basis_bytes, &adoptions, &mut eps) {
+    match scan::run(&basis_bytes, &mut eps) {
         Err(r) => Err((r.code().into(), r.detail())),
         Ok(Err(no_label)) => Ok(no_label),
         Ok(Ok(s)) => Ok(scan::fragment(&s)),
@@ -350,10 +338,6 @@ fn main() -> ExitCode {
         // flagged).
         "scan-live" => {
             let (basis_src, _) = read_wire(&f.need("basis"));
-            let adoptions = match f.one("adoptions") {
-                Some(p) => adoptions_of(&read_wire(&p).1),
-                None => Vec::new(),
-            };
             let specs = endpoint_specs(&f);
             // Single source is counted per chain, by distinct endpoints, not by rounds: one endpoint agreeing
             // with itself across rounds corroborates nothing.
@@ -376,7 +360,7 @@ fn main() -> ExitCode {
                 let names: Vec<String> = https.iter().map(|(c, h)| format!("{c}={}", h.name())).collect();
                 let mut eps: Vec<(u64, &mut dyn rpc::Endpoint)> =
                     https.iter_mut().map(|(c, h)| (*c, h as &mut dyn rpc::Endpoint)).collect();
-                match scan::run(&basis_src, &adoptions, &mut eps) {
+                match scan::run(&basis_src, &mut eps) {
                     Err(r) => return refused(r.code(), &r.detail()),
                     Ok(Err(no_label)) => return say(&no_label),
                     Ok(Ok(s)) => runs.push((names.join(","), scan::fragment(&s))),
@@ -397,11 +381,6 @@ fn main() -> ExitCode {
         // Record: write down every question and answer of a live scan in the fixture shape.
         "record" => {
             let (basis_src, _) = read_wire(&f.need("basis"));
-            let adoptions_path = f.one("adoptions");
-            let adoptions = match &adoptions_path {
-                Some(p) => adoptions_of(&read_wire(p).1),
-                None => Vec::new(),
-            };
             let specs = endpoint_specs(&f);
             let out = f.need("out");
             let mut recorders: Vec<(u64, rpc::Recorder)> = Vec::new();
@@ -413,7 +392,7 @@ fn main() -> ExitCode {
             let fragment = {
                 let mut eps: Vec<(u64, &mut dyn rpc::Endpoint)> =
                     recorders.iter_mut().map(|(c, r)| (*c, r as &mut dyn rpc::Endpoint)).collect();
-                match scan::run(&basis_src, &adoptions, &mut eps) {
+                match scan::run(&basis_src, &mut eps) {
                     Err(r) => return refused(r.code(), &r.detail()),
                     Ok(Err(no_label)) => no_label,
                     Ok(Ok(s)) => scan::fragment(&s),
@@ -424,19 +403,7 @@ fn main() -> ExitCode {
                 rpc_obj.push((c.to_string(), W::of(Body::Arr(r.exchanges))));
             }
             let basis_w = wire::parse(&basis_src).unwrap_or_else(|| misuse("基底不是 JSON"));
-            let adoptions_w = W::of(Body::Arr(
-                adoptions
-                    .iter()
-                    .map(|(c, t)| {
-                        W::of(Body::Obj(vec![
-                            ("chainId".into(), W::of(Body::Num(c.to_string()))),
-                            ("tx".into(), W::of(Body::Str(zikaron::hexfmt::encode(t)))),
-                        ]))
-                    })
-                    .collect(),
-            ));
             let fixture = W::of(Body::Obj(vec![
-                ("adoptions".into(), adoptions_w),
                 ("basis".into(), basis_w),
                 ("expected".into(), W::of(Body::Str(String::from_utf8_lossy(&canon_bytes(&fragment)).into_owned()))),
                 ("rpc".into(), W::of(Body::Obj(rpc_obj))),
@@ -445,7 +412,7 @@ fn main() -> ExitCode {
                 .unwrap_or_else(|e| misuse(&format!("写不下 {out}:{e}")));
             say(&Value::Obj(vec![("ok".into(), Value::Bool(true)), ("recorded".into(), Value::Str(out))]))
         }
-        // The two anchoring forms.
+        // The registry anchoring form (law §9.1).
         "anchor" => {
             let specs = endpoint_specs(&f);
             let (chain, url) = specs[0].clone();
@@ -462,8 +429,7 @@ fn main() -> ExitCode {
             };
             let form = match f.need("form").as_str() {
                 "registry" => send::Form::Registry,
-                "bare" => send::Form::Bare,
-                _ => misuse("--form 只认 registry 或 bare"),
+                _ => misuse("--form 只认 registry"),
             };
             let registry = f.one("registry").map(|x| h20(&x));
             let hashes: Vec<[u8; 32]> = f.many("hash").iter().map(|x| h32(x)).collect();
@@ -516,7 +482,7 @@ fn main() -> ExitCode {
                 Err(e) => refused("E_SEND", &format!("{e:?}")),
             }
         }
-        // Fragment plus three more fields make the audit input.
+        // Fragment plus two more fields make the audit input.
         "audit-input" => {
             let (_, read) = read_wire(&f.need("fragment"));
             // Accepts a multi-endpoint reading (the output of `scan-live`) or a bare fragment; the reading
@@ -525,10 +491,9 @@ fn main() -> ExitCode {
             let frag = wire::to_core(&frag).unwrap_or_else(|| misuse("片段不在法 §3 的值域里"));
             let root = f.need("root");
             let pile = strings_of(f.one("pile"));
-            let unavailable = strings_of(f.one("unavailable"));
-            match input::assemble(&frag, &root, &pile, &unavailable) {
+            match input::assemble(&frag, &root, &pile) {
                 Some(v) => say(&v),
-                None => refused("E_FRAGMENT", "片段缺 anchors / basis / evidence 之一"),
+                None => refused("E_FRAGMENT", "片段缺 anchors / basis 之一"),
             }
         }
         // Hand to the core for the report.
@@ -539,37 +504,18 @@ fn main() -> ExitCode {
             let path = f.words.first().cloned().unwrap_or_else(|| misuse("usage: zka audit <input.json>"));
             let bytes = std::fs::read(&path).unwrap_or_else(|e| misuse(&format!("读不出 {path}:{e}")));
             // The report goes out unchanged; its label only sets the exit code, by the shell's table (`audit`):
-            // COMPLETE 0, GAPS and UNAVAILABLE 3, a broken chain, no label or an answer that is no report 1.
+            // COMPLETE 0, GAPS and UNPROVEN 3, a broken chain, no label or an answer that is no report 1.
             let report = input::audit(&bytes);
             let label = zikaron::json::parse(&report).ok().and_then(|v| v.member("label").and_then(|l| l.as_str()).map(str::to_string));
-            use zikaron::tokens::Label;
-            let exit = match [Label::Complete, Label::Gaps, Label::Unavailable, Label::BrokenChain].into_iter().find(|l| Some(l.as_str()) == label.as_deref()) {
+            use zikaron::v2::tokens::Label;
+            let exit = match label.as_deref().and_then(Label::parse) {
                 Some(Label::Complete) => 0,
-                Some(Label::Gaps | Label::Unavailable) => PARTIAL,
+                Some(Label::Gaps | Label::Unproven) => PARTIAL,
                 _ => DENIED,
             };
             say_bytes_as(&report, exit)
         }
-        // §9.7 proof kit capture.
-        "kit-capture" => {
-            let specs = endpoint_specs(&f);
-            let (chain, url) = specs[0].clone();
-            let mut ep = rpc::Http::new(&url).unwrap_or_else(|| misuse("端点只认 http:// 或 https:// 地址"));
-            let txh = h32(&f.need("tx"));
-            let hash = h32(&f.need("hash"));
-            let emitter = f.one("emitter").map(|x| h20(&x));
-            match kit::capture(&mut ep, chain, &txh, &hash, emitter) {
-                Ok(v) => {
-                    if let Some(out) = f.one("out") {
-                        std::fs::write(&out, format!("{}\n", String::from_utf8_lossy(&canon_bytes(&v))))
-                            .unwrap_or_else(|e| misuse(&format!("写不下 {out}:{e}")));
-                    }
-                    say(&v)
-                }
-                Err(e) => refused("E_KIT_CAPTURE", &format!("{e:?}")),
-            }
-        }
-        // §9.7 offline kit verification (no node asked).
+        // §9.6 offline kit verification (no node asked).
         "kit-verify" => {
             let path = f.words.first().cloned().unwrap_or_else(|| misuse("usage: zka kit-verify <kit.json>"));
             let (_, k) = read_wire(&path);
@@ -599,6 +545,6 @@ fn main() -> ExitCode {
                 Err(r) => refused(r.code(), &r.detail()),
             }
         }
-        _ => misuse("usage: zka <scan|agree|replay|scan-live|record|anchor|audit-input|audit|kit-capture|kit-verify> ..."),
+        _ => misuse("usage: zka <scan|agree|replay|scan-live|record|anchor|audit-input|audit|kit-verify> ..."),
     }
 }

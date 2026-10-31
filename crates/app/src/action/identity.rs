@@ -179,8 +179,12 @@ pub(super) fn imported(form: ImportForm, seat: crate::roles::Role, network: &str
         // Importing from words: the person holds the words, which counts as a backup.
         ImportForm::Words(text) => {
             let f = crate::identity::from_words(text.expose())?;
+            // Words that took a seat over (new words of a key change) know their key, not its root: the family's
+            // succession book names the root where it reads on the chosen network; where it does not, each key is its
+            // own root, and the ledger's key in office is followed once the ledger is here (`follow_office`).
+            let roots = crate::identity::derived_pair(&f).map(|(a, g)| book_roots(network, [a, g])).unwrap_or([None, None]);
             crate::register::change(|reg| {
-                let row = crate::identity::add_words(reg, &f, true, label)?;
+                let row = crate::identity::add_words_rooted(reg, &f, true, label, roots)?;
                 crate::identity::choose_network(reg, &row.id, network)
             })?
         }
@@ -228,6 +232,18 @@ pub(super) fn imported(form: ImportForm, seat: crate::roles::Role, network: &str
         }
     };
     Ok(row)
+}
+
+/// The roots the family's succession book names for these keys on the network `name` (a row of the known deployments
+/// table), each `None` where the key is its own root, or the book does not read there (no row, other code, no answer).
+fn book_roots(name: &str, keys: [Address; 2]) -> [Option<Address>; 2] {
+    let Some(d) = crate::deploy::named(name) else { return [None, None] };
+    // The nodes this machine reads that chain with (its read-only networks on it), else the row's own.
+    let mine: Vec<crate::chainx::Endpoint> = crate::home::machine_dir().ok().and_then(|m| crate::readnets::read(&m).ok()).unwrap_or_default().iter().filter(|n| n.chain_id == d.chain_id).flat_map(|n| n.endpoints()).collect();
+    let eps: Vec<crate::chainx::Endpoint> = if mine.is_empty() { d.endpoint_specs().iter().filter_map(|s| crate::chainx::Endpoint::parse(s)).collect() } else { mine };
+    crate::chainx::speak();
+    let Ok(zikaron_send::book::State::At(at)) = zikaron_send::book::state(&eps, d.chain_id) else { return [None, None] };
+    keys.map(|k| zikaron_send::book::address(&eps, d.chain_id, &at, zikaron_anchor::book::Call::Root, &k.0).ok().map(Address).filter(|r| *r != k))
 }
 
 pub(super) fn delete_identity(shell: &mut Shell, id: &str) -> Result<String, crate::fault::Fault> {

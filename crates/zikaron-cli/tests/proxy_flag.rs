@@ -125,7 +125,7 @@ fn scan(dir: &std::path::Path, node: u16, proxy: Option<&str>, env: &[(&str, Str
     let basis = dir.join("basis.json");
     std::fs::write(
         &basis,
-        br#"{"adoptionChains":[],"bareTx":[],"chains":[{"chainId":31337,"fromBlock":0,"registries":["0x5fbdb2315678afecb367f032d93f642f64180aa3"],"senders":["0x70997970c51812dc3a010c7d01b50e0d17dc79c8"],"toBlock":2}]}"#,
+        br#"{"chains":[{"chainId":31337,"fromBlock":0,"registries":["0x5fbdb2315678afecb367f032d93f642f64180aa3"],"senders":["0x70997970c51812dc3a010c7d01b50e0d17dc79c8"],"toBlock":2}]}"#,
     )
     .expect("basis");
     let endpoint = format!("31337=http://node.invalid:{node}");
@@ -211,7 +211,7 @@ fn any_other_proxy_is_misuse() {
         assert_eq!((r.code, r.out.is_empty()), (2, true), "{bad:?}: {}", r.err);
         assert!(r.err.lines().next().unwrap_or("").contains("--proxy"), "{bad:?}: {}", r.err);
     }
-    let r = Command::new(BIN).args(["anchor", "--endpoint", "31337=http://127.0.0.1:1", "--key", "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", "--form", "bare", "--hash", &format!("0x{}", "11".repeat(32)), "--proxy", "proxy.example:8080"]).current_dir(&dir).env(zikaron_os::HOME_VAR, own_home()).output().expect("zikaron runs");
+    let r = Command::new(BIN).args(["anchor", "--endpoint", "31337=http://127.0.0.1:1", "--key", "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &format!("0x{}", "11".repeat(32)), "--proxy", "proxy.example:8080"]).current_dir(&dir).env(zikaron_os::HOME_VAR, own_home()).output().expect("zikaron runs");
     assert_eq!((r.status.code(), r.stdout.is_empty()), (Some(2), true), "anchor takes the same flag");
     let _ = std::fs::remove_dir_all(&dir);
 }

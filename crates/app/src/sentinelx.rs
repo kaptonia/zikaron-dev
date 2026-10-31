@@ -52,11 +52,15 @@ pub fn key_of(a: &Alarm) -> String {
     }
 }
 
-/// Whom the upstream ledger was handed to by the latest succession after this grant (seq `after`), if any.
-/// Reads only entries the core accepted (via `diligx::successions`). Grants signed after a succession were
-/// signed by the new key, so that handover gets no note for them.
-pub fn handed_after(upstream: &[Vec<u8>], after: u64) -> Option<String> {
-    crate::diligx::successions(upstream).iter().filter(|x| x.seq > after).last().map(|x| x.to.clone())
+/// Whom the upstream ledger was handed to by the latest hand-over after this grant (`grant`, its id), if any, read
+/// from the ledger's lineage (the one ledger reading, `zikaron_glue::book`, both segments): the successions after the
+/// grant in the one list that hand the ledger to another holder (`Entry::hands_off`). A key rotation keeps the
+/// ledger with its holder (law §6.5) and the migration that closes a `zikaron/1` ledger moves it nowhere, so
+/// neither gets the note; grants signed after a hand-over were signed by the new holder, so that one gets none.
+pub fn handed_after(upstream: &[Vec<u8>], grant: &str) -> Option<String> {
+    let read = zikaron_glue::book::read(upstream, &zikaron_glue::book::empty_fragment()).ok()?;
+    let at = read.position(grant)?;
+    read.entries[at + 1..].iter().filter(|e| e.hands_off()).last().and_then(|e| e.to().map(str::to_string))
 }
 
 /// What to alert after a re-check pass. Looks only at cards; keys already alerted are skipped. Returns (new

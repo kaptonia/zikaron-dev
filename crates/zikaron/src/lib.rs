@@ -19,3 +19,4 @@ pub mod hexfmt;
 pub mod json;
 pub mod tokens;
 pub mod trace;
+pub mod v2;

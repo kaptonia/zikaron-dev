@@ -54,11 +54,21 @@ pub fn settle<E: End>(end: &E, ids: &[String], anchored: bool, at: Option<&Inclu
 /// recorded as anchored (`Queue::seen_out`); entries owed an anchor that are neither queued nor on chain join it
 /// (`Queue::push`, which refuses one recorded as anchored). One read-modify-write under [`amend`]; the queue as
 /// written comes back for the end's copy.
-pub fn follow<E: End>(end: &E, on_chain: &[String], owed: &[String], at: u64) -> Result<Queue, E::Fail> {
+///
+/// `on_chain` names each entry with the chain it was read on (an entry read on one chain still waits for another);
+/// `owed` names each entry with whether it goes alone (a succession or a migration, queued on every chain of the basis,
+/// `others` being the basis's chains beside the anchoring one, law §5.7).
+pub fn follow<E: End>(end: &E, on_chain: &[(String, u64)], owed: &[(String, bool)], others: &[u64], at: u64) -> Result<Queue, E::Fail> {
     amend(end, |q| {
-        q.seen_out(on_chain);
-        for id in owed {
-            let _ = q.push(id, at);
+        let mut chains: Vec<u64> = on_chain.iter().map(|(_, c)| *c).collect();
+        chains.sort_unstable();
+        chains.dedup();
+        for c in chains {
+            let ids: Vec<String> = on_chain.iter().filter(|(_, x)| *x == c).map(|(id, _)| id.clone()).collect();
+            q.seen_out_on(&ids, c);
+        }
+        for (id, alone) in owed {
+            let _ = q.push_entry(id, *alone, others, at);
         }
     })
     .map(|(_, q)| q)

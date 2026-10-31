@@ -83,7 +83,7 @@ const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
 /// The table: one row per kind, in the order of [`Kind::ALL`].
-pub const TABLE: [Landing; 38] = [
+pub const TABLE: [Landing; 39] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     // The settings page's chain row shows a failed read instead of the previous result.
@@ -93,10 +93,8 @@ pub const TABLE: [Landing; 38] = [
     row(Kind::Ledger, TOAST, SAID),
     // The toast comes with the receipt; a receipt with a status other than 1 is reported as a failed send.
     Landing { then: Then::ReadChain, ..row(Kind::Anchor, TOAST, SAID) },
-    row(Kind::Depth, TOAST, SAID),
     row(Kind::Kit, TOAST, SAID),
     row(Kind::Grants, TOAST, SAID),
-    row(Kind::Adopt, TOAST, SAID),
     row(Kind::Sighting, QUIET, SAID),
     row(Kind::Book, TOAST, SAID),
     row(Kind::Diligence, TOAST, SAID),
@@ -136,6 +134,10 @@ pub const TABLE: [Landing; 38] = [
     row(Kind::Extract, TOAST, SAID),
     // The chain's time for a new grant's start: it shows in place, and a failed read only on the grant form.
     row(Kind::ChainTime, QUIET, SAID),
+    row(Kind::Rotate, QUIET, SAID),
+    // Clearing plain exports: the list shows on its sheet; what the deletion did gets a toast.
+    row(Kind::CleanList, QUIET, SAID),
+    row(Kind::Clean, TOAST, SAID),
 ];
 
 /// The row of a kind.

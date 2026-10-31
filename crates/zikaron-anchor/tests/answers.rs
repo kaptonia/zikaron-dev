@@ -181,7 +181,7 @@ fn an_estimate_is_refused_by_the_one_table_and_a_broadcast_goes_once() {
             _ => Reply::Drop,
         });
         let mut ep = Http::new(&url).expect("an endpoint");
-        let got = send::anchor_estimated(&mut ep, &[7u8; 32], 31337, send::Form::Bare, None, &[[0xaa; 32]], None, Duration::ZERO);
+        let got = send::anchor_estimated(&mut ep, &[7u8; 32], 31337, send::Form::Registry, Some([0x11; 20]), &[[0xaa; 32]], None, Duration::ZERO);
         let broadcasts = asked.lock().expect("asked").iter().filter(|m| *m == rpc::BROADCAST).count();
         (got.err(), broadcasts)
     };

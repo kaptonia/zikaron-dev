@@ -2,7 +2,7 @@
 
 ZIKARON Desk is a desktop application for your own machine. It records your works or files in an append-only ledger, anchors that ledger to Ethereum (or the layer-2 network you choose), and lets you issue grants from it. Whoever receives a grant can verify it independently, on any machine.
 
-This manual describes version 0.1.4. Words that appear in the interface are quoted exactly as the window shows them.
+This manual describes version 0.2.0. Words that appear in the interface are quoted exactly as the window shows them.
 
 ---
 
@@ -20,6 +20,8 @@ This manual describes version 0.1.4. Words that appear in the interface are quot
 
 A recovery-phrase identity derives its two keys at `m/44'/60'/0'/0/0` (Recorder) and `m/44'/60'/0'/0/1` (User). The two addresses differ, and each needs a little gas. Each identity records the network it chose, shared by both its roles; identities on one machine may use different chains.
 
+**Root and key in office.** Each role's address is its root: the identity page, the address book, "Copy address", and the layout of backups and mirrors all use it, and others grant to it and encrypt to it. Entries are signed and transactions sent with the key in office. A new identity's key in office is its root; after a key change (see "Identity and keys") the key in office is the next key and the root stays. Generation g of a recovery-phrase identity's keys is derived at `m/44'/60'/0'/g/0` (Recorder) and `m/44'/60'/0'/g/1` (User); generation 0 is the two paths above.
+
 **Ledger.** Each role has its own ledger: a chain of signed entries that can only be appended to. Old entries are never changed or removed. The first entry is "Create the ledger", the ledger's one and only root. Entry types:
 
 | Type | What it is |
@@ -29,20 +31,23 @@ A recovery-phrase identity derives its two keys at `m/44'/60'/0'/0/0` (Recorder)
 | Grant | Lets an address use a record for a period of time |
 | Revocation | Revokes a grant |
 | Note on entry | Adds a note to an earlier entry |
-| Adoption | Brings anchors this key put on chain earlier into the ledger |
-| Key handover | Hands the ledger to a new key |
+| Key handover | Hands the ledger to the next key (a key change) or to someone else (a handover) |
+| Moved to the new law | The old-law ledger's last entry; the new law's "Create the ledger" follows it |
+| Adoption (old law) | An adoption entry of a 0.1.x ledger, read only |
 | Deletion | Marks a record as deleted (see Appendix C) |
 
-**Putting on chain (anchoring).** New entries wait in the "Pending" queue until a transaction on the identity's network (Ethereum mainnet, or Arbitrum One, OP Mainnet and so on) carries them; after that they are on chain. The whole queue can go out at once for the cost of a single transaction. Once an entry is on chain, anyone can check against the chain that the ledger held it at that moment.
+**New law and old law.** From 0.2.0 ledgers are written under `zikaron/2`; a ledger 0.1.x wrote is old law (`zikaron/1`). Once upgraded (see "Upgrading to the new law" in section 3) an old-law ledger is one ledger in two segments: the old one ends at "Moved to the new law", the new one starts at the new law's "Create the ledger"; the Ledger page lists both in one table with a line between them. The old segment's anchors stay valid.
+
+**Putting on chain (anchoring).** New entries wait in the "Pending" queue until a transaction on the identity's network (Ethereum mainnet, or Arbitrum One, OP Mainnet and so on) carries them; after that they are on chain. The whole queue can go out at once for the cost of a single transaction. Once an entry is on chain, anyone can check against the chain that the ledger held it at that moment. A data folder that moved chain has several: new entries go on the current chain, key changes and the move to the new law on every one, and the ledger check reads the anchors on all of them.
 
 **Grant.** A grant entry names the grantee, the record, the validity period and the terms file fingerprint. There are two ways to hand one over:
 
 - **Grant code**: a line of text starting with `zikaron-grant:`. It lets the receiver verify only the signature and the validity period.
-- **Grant file**: a `.zkgrant` file that carries the issuer's ledger, so the receiver can run the full check.
+- **Grant package**: a `.zkgrant` file that carries the issuer's ledger, so the receiver can run the full check; it can carry the original, and can be encrypted for the grantee. Grant files 0.1.x exported are still read.
 
 A User can also write a **sublicense** in their own ledger, passing an upstream grant on to someone else.
 
-**Record kit.** One file (`.zkit`) or a folder exported from a ledger. It holds the chosen entries, the original files and the on-chain proofs, so someone else can verify them offline.
+**Record kit.** One file (`.zkit`) or a folder exported from a ledger. It holds the chosen entries, the original files and where each entry is anchored (chain and transaction), so someone else can verify them.
 
 **Local encryption.** All local data is encrypted under one master key, and the master key is opened by an 8-character passcode. While the app is locked, none of the local data can be read.
 
@@ -52,9 +57,9 @@ A User can also write a **sublicense** in their own ledger, passing an upstream 
 
 ## 2 · Installation
 
-Version 0.1.4 comes as packages for macOS with Apple silicon and for x86_64 Linux, and as a zip for x86_64 Windows. Every package carries the third-party licences (on macOS in `ZIKARON.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/zikaron-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under "About".
+Version 0.2.0 comes as packages for macOS with Apple silicon and for x86_64 Linux, and as a zip for x86_64 Windows. Every package carries the third-party licences (on macOS in `ZIKARON.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/zikaron-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under "About".
 
-**Upgrading from an earlier version.** From 0.1.3: install over it; the machine folder and data folders are used as they are, with nothing else to do. A file 0.1.2 or an earlier version left in an older form is not read: it is named as not encrypted in this version's form and left as it is. That holds for the machine folder those versions wrote (key store, identity registry, settings), so coming from them this version starts from an empty machine folder; ledgers kept by 0.1.0 and 0.1.1 also hold their entries in an older form. To bring a Recorder's ledger across:
+**Upgrading from an earlier version.** From 0.1.3 to 0.1.5: install over it; the machine folder and data folders are used as they are, their form unchanged. An identity with an old-law ledger opens "Upgrade to the new law" the first time, and one confirmation takes it through; a ledger not upgraded is still read, and new entries are written once it is upgraded. Record kits and grant files 0.1.x exported are still read. A file 0.1.2 or an earlier version left in an older form is not read: it is named as not encrypted in this version's form and left as it is. That holds for the machine folder those versions wrote (key store, identity registry, settings), so coming from them this version starts from an empty machine folder; ledgers kept by 0.1.0 and 0.1.1 also hold their entries in an older form. To bring a Recorder's ledger across:
 
 1. In 0.1.2, "Export ledger mirror" (see "Ledger mirror") to a folder outside the machine folder, then quit.
 2. Move the earlier version's machine folder aside, together with its pointer file (Appendix B says where both are), so that this version finds neither. Data folders kept inside the machine folder move with it; the mirror is what comes across.
@@ -66,15 +71,15 @@ Encrypted local files written by this version cannot be read by 0.1.2 or earlier
 
 **macOS**
 
-- `ZIKARON-0.1.4-macos-arm64.dmg`: open it and drag `ZIKARON.app` to Applications. The `zikaron` command line is inside the app bundle at `ZIKARON.app/Contents/MacOS/zikaron`; to type `zikaron` in a terminal, turn on "Enable the zikaron command" in Settings > Command line and AI control (see "Command line"): it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog. An app run straight from the dmg cannot do this and says "Move the app to the Applications folder first".
-- `ZIKARON-0.1.4-macos-arm64.pkg`: an installer that puts the app in `/Applications` and the command line at `/usr/local/bin/zikaron`, so `zikaron` works in a terminal right after installing and "Enable the zikaron command" is not needed (with the pkg's command line already in that place, the switch shows "Taken by another install").
+- `ZIKARON-0.2.0-macos-arm64.dmg`: open it and drag `ZIKARON.app` to Applications. The `zikaron` command line is inside the app bundle at `ZIKARON.app/Contents/MacOS/zikaron`; to type `zikaron` in a terminal, turn on "Enable the zikaron command" in Settings > Command line and AI control (see "Command line"): it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog. An app run straight from the dmg cannot do this and says "Move the app to the Applications folder first".
+- `ZIKARON-0.2.0-macos-arm64.pkg`: an installer that puts the app in `/Applications` and the command line at `/usr/local/bin/zikaron`, so `zikaron` works in a terminal right after installing and "Enable the zikaron command" is not needed (with the pkg's command line already in that place, the switch shows "Taken by another install").
 - macOS 11 or later is required.
 - The app is signed with a self-signed certificate (Kaptonia) and is not notarized by Apple. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
 
   - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `ZIKARON.app` to Applications:
 
     ```
-    xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.1.4-macos-arm64.dmg
+    xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.0-macos-arm64.dmg
     ```
 
     If you have already dragged the app in, run this instead:
@@ -86,15 +91,15 @@ Encrypted local files written by this version cannot be read by 0.1.2 or earlier
   - With the pkg: run the command below, then double-click the pkg to install:
 
     ```
-    xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.1.4-macos-arm64.pkg
+    xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.0-macos-arm64.pkg
     ```
 
   Change the paths to wherever you downloaded the files.
 
 **Linux**
 
-- `zikaron-desk_0.1.4_amd64.deb`: for Debian, Ubuntu and their derivatives. Install it with `sudo apt install ./zikaron-desk_0.1.4_amd64.deb`; the window program is `zikaron-desk` (also in the applications menu) and the command line is `zikaron`, both in `/usr/bin`, so `zikaron` works in a terminal right after installing ("Enable the zikaron command" in Settings > Command line and AI control shows "Provided by the installed package").
-- `ZIKARON-0.1.4-x86_64.AppImage`: no installation; make it executable with `chmod +x` and run it. Running it opens the window program; the `zikaron` command line inside is not exposed, and "Enable the zikaron command" is not available in an AppImage ("Not supported for this install"), so install the `.deb` for the command line. It uses FUSE; on a system without FUSE, run it with `--appimage-extract-and-run`.
+- `zikaron-desk_0.2.0_amd64.deb`: for Debian, Ubuntu and their derivatives. Install it with `sudo apt install ./zikaron-desk_0.2.0_amd64.deb`; the window program is `zikaron-desk` (also in the applications menu) and the command line is `zikaron`, both in `/usr/bin`, so `zikaron` works in a terminal right after installing ("Enable the zikaron command" in Settings > Command line and AI control shows "Provided by the installed package").
+- `ZIKARON-0.2.0-x86_64.AppImage`: no installation; make it executable with `chmod +x` and run it. Running it opens the window program; the `zikaron` command line inside is not exposed, and "Enable the zikaron command" is not available in an AppImage ("Not supported for this install"), so install the `.deb` for the command line. It uses FUSE; on a system without FUSE, run it with `--appimage-extract-and-run`.
 - Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later). The packages are not signed; check the SHA-256 with `sha256sum <file>` first.
 - For other architectures or distributions, build from source as described under "Build from source" in the repository's README. In an app built from source, "Enable the zikaron command" places a link named `zikaron` in `~/.local/bin`, which must be on your `PATH`. On x86_64 Linux, `packaging/linux/build.sh` makes a `.deb` and an AppImage; on aarch64 it makes only the `.deb`, and the AppImage step stops with an error because no AppImage runtime is pinned for that architecture.
 - File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk`. Without a portal, clicking to choose a file says "The system file dialog can't open on this machine."; drag the file into the window instead.
@@ -103,7 +108,7 @@ Encrypted local files written by this version cannot be read by 0.1.2 or earlier
 
 **Windows**
 
-- `ZIKARON-0.1.4-windows-x86_64.zip`: for Windows 10 and 11 on x86_64. Nothing to install: unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder. The programs carry their own runtime; nothing else is needed.
+- `ZIKARON-0.2.0-windows-x86_64.zip`: for Windows 10 and 11 on x86_64. Nothing to install: unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder. The programs carry their own runtime; nothing else is needed.
 - `zikaron.exe` is a command line and runs in a terminal: in its folder, hold Shift, right-click an empty spot and choose "Open in Terminal" ("Open PowerShell window here" on Windows 10), then type `.\zikaron.exe` with a verb and its flags. Double-clicked in Explorer, it opens a window, prints its usage and closes at once, which looks like a crash but is not one.
 - Check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`.
 - The programs are not signed. On first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright: there is no "Run anyway" and no way to allow this one program; to use it, first turn Smart App Control off in Windows Security › App & browser control › Smart App Control settings.
@@ -230,6 +235,17 @@ Reading the balance needs nodes. If you chose "Custom" in step 3, set up nodes i
 The card's "Contents" row lists what the backup holds (identities, ledger entries, records, settings). One backup file restores everything; with only the recovery words, only data readable on chain comes back. "Do it later" skips the step.
 
 Press "Export backup" and fill it in as described under "Whole-machine backup" in "Storage". Once the export succeeds, the step is done.
+
+#### Upgrading to the new law
+
+When a ledger is old law (written by 0.1.x), the "Upgrade to the new law" card opens when the app starts (once each start); it also opens from "This ledger is waiting to move to the new law" on the Ledger page, with "Continue". It has four steps, "Old entries on chain", "Old ledger closed on chain", "New-law first entry on chain" and "Writing under the new law", each with where it stands.
+
+1. The card lists every transaction this upgrade sends and their estimated cost ("N transactions, about … ETH"). Press "Upgrade" once; from then on it goes through by itself: old entries not on chain go on chain, "Moved to the new law" is written and put on chain, and once the chain's time has passed its block, the new law's "Create the ledger" is written and put on chain.
+2. While it waits for a block the step reads "Waiting for a block" or "Waiting for the chain". Closing the app or losing the network midway, it goes on from there the next time, signing and sending nothing twice.
+3. A step refused (too little balance, a node not answering and so on) stops it, with the reason under "Stopped here"; once that is fixed, press "Upgrade" again.
+
+- A key that handed the ledger off under the old law cannot upgrade it; the card says the way out.
+- The upgrade does not change the data folder's form. Entries of the old segment can still be the subject of a record, a revocation, a deletion and a note.
 
 ---
 
@@ -451,7 +467,7 @@ If a passcode was set but no identity was ever created, and then 5 wrong tries l
    3. Drop in the terms file and choose a validity period.
    4. Press "Add to ledger", then again on the confirmation card.
    5. Put it on chain as in step 3.
-5. **Hand it over.** On the grant's detail page, press "Copy grant code" or "Export grant file" and send it to the grantee. The grant file carries your ledger, so they can run the full check.
+5. **Hand it over.** On the grant's detail page, press "Copy grant code" or "Export grant package" and send it to the grantee. The grant package carries your ledger, so they can run the full check.
 6. **Day to day.** Watch the Alerts page. To take a grant back, press "Revoke grant" on its detail page.
 
 ---
@@ -642,7 +658,7 @@ The switch applies to every kind of write: records, grants, revocations and so o
 
 "Ledger" in the sidebar. On the right of the toolbar:
 
-- The "More" menu: "Import existing records", "Key handover", "Add note" and "Sign a claim for someone".
+- The "More" menu: "Key handover" and "Add note".
 - The segmented control "All", "Unconfirmed" and "Grant". "Unconfirmed" lists every entry the chain has not yet confirmed: those in the queue (queued, sent and awaiting the receipt, reverted, refused), those included but not yet counted by a ledger check, and those recorded without being queued. It is a wider set than "Pending" on Records, which counts the queue.
 
 When a Recorder has no ledger here yet, a blue "Create the ledger" is under the table; it opens the wizard at that step. It is not there once there is a ledger.
@@ -704,38 +720,6 @@ Below them are this check's "Check result", "Ledger head", "Root entry", "Checke
 3. Press "Add note" to write it.
 
 A note is saved as a new entry; the original entry is not changed.
-
-### Import anchor proofs
-
-This brings anchors that a key put on chain earlier, but that are not in the ledger, into the ledger. Open the "Import existing records" card; the segmented control at its top chooses whose anchors:
-
-- **"This machine's key"** lists anchors this machine's key sent earlier that are not in the ledger ("Sent earlier by this key"). The list comes from the last ledger check, so it needs the network set up and one check done; otherwise it shows "Chain not read".
-- **"Another key"**: fill in "Key address" (pick one from "Address book" if you like), and it scans the chain for the anchors that key sent ("Anchors on chain").
-
-**The list** gives the network and the count under its title, with "Select all" beside it. Each anchor is a row with its time, its state and a switch; block number and digest are under "Details". The states are:
-
-- "Passed": switched on by default. Only these rows can be imported.
-- "No such transaction", "Wrong sender", "Digest does not match"
-- "Already in the ledger"
-
-**With "Another key"**, a "Their signature" group appears under the address:
-
-1. Press "Copy" beside "Text" and send the text to the holder of that key to sign.
-2. When they sign it and send it back, copy their signature and press "Paste" beside "Signature". It is checked on the spot, and the "Their signature" row shows "Waiting", "Passed" or "Mismatch". The full text and signature are under "Details".
-
-You can import without their signature; those anchors are then recorded as unproven. If the ledger gets new entries, they need to sign again.
-
-**By hand.** The "By hand" fold takes anchors typed one per line; press "Check these rows".
-
-Finally, press "Import N". This writes one adoption entry and queues it.
-
-**Signing a claim for someone.** When you hold the key someone else wants to claim, choose "Sign a claim for someone" from "More":
-
-1. Paste in the text they sent. The card shows "Who is claiming" and "Anchors"; the head of their ledger is under "Details".
-2. Enter this machine's passcode to sign.
-3. Copy the signature and send it back to them.
-
-Text the app cannot read gives "This is not a claim text."
 
 ### Hand over ledger
 
@@ -817,7 +801,10 @@ Click a row in the grant list. The title is the record's name, with "#N · Grant
 **Buttons** (below "Basic information")
 
 - **"Copy grant code"** puts the `zikaron-grant:…` code on the clipboard ("Grant code copied"). A relicensed grant's code carries every hop up to the root, the same text as in this grant's badge and grant file.
-- **"Export grant file"** opens the "Export grant file" card, which shows "Grant" (#N · record) and "Saved to" (by default `kits` in the data folder; "Choose folder" picks another). Press "Export grant file" on the card to write a `grant-<first ten hex characters of the grant's entry ID>.zkgrant` file, numbered if the name is taken.
+- **"Export grant package"** opens the "Export grant package" card, which shows "Grant" (#N · record), the switches "With the original" and "Encrypt for the grantee", and "Saved to" (by default `kits` in the data folder; "Choose folder" picks another). Press "Export grant package" on the card to write a `grant-<first ten hex characters of the grant's entry ID>.zkgrant` file, numbered if the name is taken.
+  - It holds every hop's entry, the issuer's whole ledger (its key changes and move to the new law among them), the terms files and the grant code; its manifest names the root of the issuer's ledger.
+  - "With the original": the original of the granted record goes in; it can be turned on when this machine recorded that original.
+  - "Encrypt for the grantee": only the grantee's key in office opens it. The app finds that key from the grantee's root (from their ledger when this machine holds it, else from the succession book); when it is not found nothing is written.
   - The file holds the entries of every hop in the grant chain, the issuer's ledger, the terms files and the grant code.
   - It reads the chain once before exporting and refuses if the chain cannot be read, or if it holds records this machine lacks: "Ledger is not up to date" and "N records on chain are not on this machine".
   - The toast gives the location, how many hops, and how many terms files.
@@ -842,7 +829,7 @@ Open it with "Export record kit" on a record's or entry's detail page; that entr
 
 - "Select" opens "Choose entries": a search field and "Start date" / "End date" on top, a switch on each entry so you can pick any set. "All" picks the entries the search and the dates keep; "Clear selection" clears them all; "Apply" takes the choice, "Cancel" drops it.
 - Revocations of the chosen grants, and the ledger's creation and handover entries, come along automatically; the receiver needs them to tell whose ledger this is.
-- If some chosen entries are not on chain yet, a notice says "N selected entries are not on chain yet: the package holds no on-chain proof for them", with "Put on chain now" under it.
+- If some chosen entries are not on chain yet, a notice says "N selected entries are not on chain yet: the package does not say where they are anchored", with "Put on chain now" under it.
 
 **Originals of the selected records.** This lists the files this machine signed for the chosen records, each with its entry number. You can "Remove" any of them; removed ones drop out of the list and a row "N originals removed" offers "Put them back". When none is indexed here it says "None"; add the file or folder they were registered from as an attachment instead.
 
@@ -852,7 +839,7 @@ Open it with "Export record kit" on a record's or entry's detail page; that entr
 **Attachments · Optional.** Press "Add" to choose files or folders, or drop them on the page. Each item shows the name it will have in the kit ("Exported as files/…"), or "Checking…" while it is read, and can be removed with "Remove"; with two or more, a row "Clear attachments" removes them all with "Clear".
 
 - File names inside a kit may use only lowercase letters, digits, `.`, `_` and `-`. Other names are rewritten automatically: lowercased, each run of other characters replaced by one `-`, leading and trailing `-` and `.` trimmed, and `-` plus the first eight characters of the original name's digest inserted before the extension (for example `name-1a2b3c4d.pdf`).
-- When names were rewritten, the kit carries a table of original names, `files/zikaron-names.json`.
+- When names were rewritten, the original names go in the manifest (`name_md`) and are restored segment by segment when originals are taken out. A signed folder is one row of the manifest, its content the fingerprint of the folder's listing.
 - A row whose name cannot be rewritten is marked red "This file name cannot be converted. Rename the file.", and the kit cannot be exported until it is fixed.
 - Attachments must be originals of the chosen records; any other file is left out.
 
@@ -861,7 +848,7 @@ Open it with "Export record kit" on a record's or entry's detail page; that entr
 **Encrypted record package.** "Encrypt the record package" is off by default. On, "Export as a folder" is grey: only a one-file record package is encrypted. An encrypted package opens with one key only; anyone else who gets it cannot even verify it.
 
 - The "Export record kit" card has two more fields, "Recipient address" and "Recipient public key". Fill one; the other turns grey. "Export" can be pressed once the field is in its form: an address is `0x` and 40 hex digits; a public key is a point of the curve (`0x` and 66 or 130 hex digits).
-- An address: the export key shows progress while the app reads the chain. It reads this machine's current network and every read-only network added, looks for anchor transactions that address itself signed, and recovers its public key from a transaction's signature. An anchor sent through a relay or a contract was not signed by that address and does not count.
+- An address (the recipient's root): the export key shows progress while the app reads the chain. It first finds the root's key in office (from their ledger when this machine holds it, else from the succession book), then reads this machine's current network and every read-only network added, looks for anchor transactions that key signed, and recovers its public key from a transaction's signature. An anchor sent through a relay or a contract was not signed by that key and does not count.
   - Found: the package is encrypted and written, the key shows a check mark, the dialog closes by itself a moment later, and a notice says "Encrypted record package exported".
   - Every network read through, and no anchor of that address: the dialog closes and a notice says "Encrypted record package not exported: this address has not anchored on chain"; nothing is written.
   - Not found, and some network not read (a node not answering, nodes disagreeing): the dialog closes and a notice says "Encrypted record package not exported: the chain could not be read"; nothing is written.
@@ -877,7 +864,7 @@ Open it with "Export record kit" on a record's or entry's detail page; that entr
 - The outer encryption does not prove who sent it: anyone with the recipient's public key can make a package encrypted to them. Whether the records are genuine is judged, as always, by verifying the package inside (signatures and anchors on chain).
 - No forward secrecy: if the recipient's identity key leaks later, every package sent to them earlier can be opened. Addressing a package straight to an address carries this cost.
 - The signing key is also the decryption key: one key both signs transactions and decrypts (the encryption between Ethereum nodes uses keys the same way, with no practical attack known). A separate encryption key would not be the one recovered from the chain, and the address way would break, so the key is shared.
-- After the recipient hands over to a new key, the old identity, while it stays on their machine, still opens packages (a handover does not delete the old key); with the old identity deleted, they no longer open.
+- After the recipient changes key, a package encrypted to their root is sealed to their key in office; one sealed to the old key before the change opens while that key is still in their key store.
 - With a public key given, whose key it is depends on how the sender got it; the app only checks it is a point of the curve.
 - An address that has only anchored bare from the command line (not through the registry) has no anchor logs and cannot be found: use its public key.
 - Evidence for a GALEED judge follows GALEED's delivery rules instead (the plain record package's files, encrypted with age to the key the judge publishes), not this encryption.
@@ -898,30 +885,16 @@ If it cannot be written, the reason is given:
 | "Two files inside the package have the same name." | Two files with the same name in the kit |
 | "The package failed its own check and was not saved." | The self-check failed |
 
-**Where the kit says it is anchored.** On export a line is added at the end of the kit's note, the same in every interface language: `anchored-on: eip155:<chain ID> · registry <registry contract> · from <start block>`, taken from this data folder's network at that moment.
+**Where the kit says it is anchored.** The manifest names the chain the ledger is anchored on (`anchoredOn`: chain ID, registry contract and start block, from this data folder's network at that moment; with no network set it is not written), and each anchored entry's earliest anchor (`anchors`: chain and transaction, from the last ledger check; for old-segment entries, from the old segment's reading). The note stays as you wrote it. Both only point the way: verification never judges by them, they only say which network to add (see "Record verifier").
 
-- With no network set, no line is added.
-- A note that already ends with such a line has it taken off first, so exporting again never doubles it.
-- In the index of "Record packages exported on this machine" the note stays as you wrote it; the line is kept in a cell of its own.
-- The line only points the way: verification never judges by it, it only says which network to add (see "Record verifier").
+**A package for 0.1.x.** When the ledger has an old segment, the export page has an "Add a package for 0.1.x" switch (on by default): a `<name>-kit1.zkit` is written beside the package, holding the old segment's entries and their originals, for those still on 0.1.x.
 
 **The side column**
 
-- "Readings and reference (not in the package)": shown when the selection holds a record, with "Reading for #N · record name" (the first chosen record). "Calculate" on the "Max depth" row computes three readings, "First recorded", "Max depth" and "Continuity", with a line "Reference: this session ledger check …". They are shown on the page only and do not go into the kit.
 - "Record packages exported on this machine": one row for each kit this machine has exported from this ledger (its file name and the day it was made), or "No record packages exported yet". Click a row to open a card titled with the file name:
   - It lists "Location" and "Record kit ID".
   - "Fetch address" (marked "Optional"): the https address where the kit can be fetched online, saved with "Save address" inside the field. Left empty, a folder kit's is the publish address plus the kit's path; a kit in one file has none.
   - "Delete local copy" turns into "Confirm deleting the local copy (the ledger stays)"; pressing that deletes the local kit (its file or folder). The ledger is not touched. "Close" closes the card.
-
-### Depth
-
-Depth readings describe how long a record has been in the ledger and how continuously it has been on chain. There are three: "First recorded", "Max depth" and "Continuity" (on chain / span). They appear in these places:
-
-- Recorder: "Readings and reference (not in the package)" in the side column of the Record kit page; press "Calculate".
-- User: in the Record verifier, when "Record hash" is filled in.
-- Due diligence: on the Other ledgers page with "Record hash" filled in, "Max depth" is under "Details"; when a read-only network was not read this time and no anchor was read, it reads "Chain not read".
-
-The command line's `depth` verb uses the same calculation.
 
 ---
 
@@ -1157,7 +1130,6 @@ Each of the three results ("Record kit intact, signatures valid", "Verified as a
 - With any mismatch the card also says "See the error details and confirm with the sender before accepting.", and each one is listed under "Mismatch" in "Details". Each of these counts once: a failed kit check, a kit file that breaks the format, an entry file that could not be read or whose signature fails, a ledger check result other than complete (for a kit, a ledger that is only part of the whole is fine), a record not on chain, and a record hash filled in that the ledger does not hold.
 - A chain not read counts as a mismatch: a failed chain read counts once, and each record on a network not read counts once. So when the kit's network is not added, no network is set up or no node answers, the conclusion reads "N mismatches." however intact the kit is.
 
-With a record hash filled in, three readings for that record follow the conclusion: "First recorded", "Max depth" and "Continuity". When a chain was not read this time, a cell with no reading or a short one reads "Chain not read".
 
 **Record by record.** For a kit, a grant file or a publish address, a "Record by record" group follows, one row per record: the record's name on the left ("Unnamed record" when it has none) and its on-chain state on the right: "On chain", "Not on chain" or "Chain not read". When the original's recomputed fingerprint does not match the record, the name has "Original in kit ✗" under it. When the kit holds no original, it has "Original in kit Missing". A match adds nothing.
 
@@ -1185,7 +1157,7 @@ With a record hash filled in, three readings for that record follow the conclusi
 
 **The verification result file.** Each kit, grant file or publish address verified writes a result in the machine folder under `kits/verified/`, named `0x<sha256 of the kit's manifest file>.json`; verifying again replaces it whole.
 
-- It holds whether the kit holds; each record's earliest counted anchor (chain ID, registry contract, block, time, transaction); the anchors this pass found, each with its registry contract; the networks read this time; the networks not read (chain ID and registry contract, with the reading code `down` (unreachable) or `fingerprint` (fingerprint mismatch)); the digest of the core that judged. For a kit that does not hold, only its verdict is written.
+- It holds when it was verified; the kit's verdict; the fingerprint of its manifest; each record's content fingerprint and earliest counted anchor (chain ID, registry contract, block, time, transaction); the chains and windows read this time. For a kit that does not hold, only its verdict is written.
 - It is written when the kit does not hold too; when the kit holds and no chain was read this time (its network not added, no network set up, no node answering), it is not written.
 - The file is plain, for other apps to read. ZIKARON does not read it back, and it changes no verdict.
 
@@ -1225,7 +1197,7 @@ Below the overview comes a "Grant conflict check" group, which tells you whether
 - Overlap, in red: "N active grants overlap this period".
 - No overlap, in green: "No active grants overlap this period".
 
-"Details" at the foot of the page also gives the "Key lineage"; each handover of the author's ledger to a new key is one line in the "Key handover" row; with a record hash there is "Max depth" too ("Chain not read" when a network was not read and no anchor was found).
+"Details" at the foot of the page also gives the "Key lineage"; each handover of the author's ledger to a new key is one line in the "Key handover" row.
 
 "Save snapshot" opens a dialog of that name: "Snapshot location" is the folder used last in this run of the app, else `kits` in this data folder, else the Documents folder; "Choose folder" at the bottom left changes it, and "Cancel" and "Save snapshot" are at the bottom right. "Save snapshot" writes the last due-diligence result (press "Read" first) there as `snapshot-<first ten characters of the address>.json`. A snapshot is not proof.
 
@@ -1303,7 +1275,7 @@ A card at the top shows the current identity's name and its role and kind. "Copy
 
 | Reading | Meaning |
 |---|---|
-| "Key address" | The current role's signing address; when its key cannot be found, the reason: "No signing key yet" or "Key not in this machine's key store"; for the empty role of a local-key identity, "Unoccupied", and a note at the top of the page reads "This key is already used by the other identity. This identity cannot sign and has no data folder." |
+| "Identity address" | The current role's root (see "Root and key in office" in section 1); when its key cannot be found, the reason: "No signing key yet" or "Key not in this machine's key store"; for the empty role of a local-key identity, "Unoccupied", and a note at the top of the page reads "This key is already used by the other identity. This identity cannot sign and has no data folder." |
 | "Gas balance" | The balance of the current role's signing address, or "Not read"; when the last read failed, "This read failed: …" with the reason |
 | "Backup status" | "Recovery phrase confirmed, key file exported", "Recovery phrase confirmed", "Key file exported" or "Not backed up"; when the exported key file is not on disk right now, "Marked as backed up, but the file is not there now" |
 
@@ -1345,6 +1317,14 @@ A card at the top shows the current identity's name and its role and kind. "Copy
   - Imported where identities already exist, it is secondary and cannot recover this machine's passcode. An identity already on this machine is not imported twice, but if its keys are missing, importing it puts them back.
   - An imported identity cannot write until its ledger has been checked against this key's records on chain (see "Fetching the ledger" under "Storage").
 - **"Rename"**: change an identity's label. It only helps you tell identities apart and affects no verdict.
+- **"Change key"**: gives the current role a new key in office; the root stays and the ledger goes on. The card has four steps, "New key", "Fees for the new key", "Write the change" and "On every chain", each with where it stands.
+  1. Choose where the new key comes from: "Same recovery words" (the next generation of the same words) or "New recovery words" (a new set shown, written down and checked first). For a local-key identity the app draws a new key.
+  2. Press "Start". The next key's address is on the card; it pays fees, and with too little balance the card reads "Needs … ETH, has … ETH": send some yourself, or press "Send from old key".
+  3. Press "Go on": the change is written, the new key puts it on every chain of the basis, and it is entered in the succession book (on a network that has one).
+  - With entries not on chain yet it refuses: "Some entries are not on chain yet. Anchor them before changing the key."; with entries written since the last check, a check runs first and the change goes on once it finishes; a chain not read stops it ("Couldn't read chain N", then "Check again").
+  - New recovery words go by identity: the new words take the old ones' place only when both roles have changed; until then the card reads "Keep the old words: one side of this identity is still on them." A role with no ledger yet gets a new address, which the card says beforehand.
+  - The key replaced stays in the key store only to open what was sealed to it; it signs nothing more. Removing it does not touch the ledger.
+  - "Give up" drops what is not written yet; "Later" closes the card, and it goes on from there next time.
 
 New and imported identities are secondary. The exception is a machine with no identity yet, where the first one created becomes primary.
 
@@ -1360,7 +1340,7 @@ New and imported identities are secondary. The exception is a machine with no id
 
 **"Details"**
 
-- The current role's key address, with its "Public key" on the next row and a copy icon: what someone fills in to encrypt a record package to you (see "Record kit"). Both roles' full addresses ("Unoccupied" for an empty role).
+- The current role's "Identity address" (root), "Key address" (key in office) and "Key generation", with the key in office's "Public key" on the next row and a copy icon: what someone fills in to encrypt a record package to you (see "Record kit"). Both roles' full addresses ("Unoccupied" for an empty role).
 - "Backup file": when the key file was exported, if it has been; another row says whether that file is on disk right now: "The file is there now", "Marked as backed up, but the file is not there now" or "No key file has been exported".
 - "Created": the date this identity was created, or "Not recorded".
 - "Saved to": "This machine's key store (passcode encrypted)".
@@ -1395,6 +1375,7 @@ New and imported identities are secondary. The exception is a machine with no id
   - Saving other nodes or other chain settings voids the gas estimate and fees in hand; the "Put on chain" card estimates again the next time it opens.
   - When this identity chose "Custom", the chain ID, registry and nodes, once complete in one role's data folder, are recorded on this identity: the other role's data folder takes them when it opens, so you do not configure them twice. Other identities do not take them.
 - **"Read chain"**: reads the signing key's balance once.
+- **"Move chain"**: moves this data folder's anchoring to another chain. The card has four cells, "Chain ID", "Registry contract", "Start block" and "Nodes"; press "Move here". The key changes and the move to the new law go on the new chain first, in order, then the rest: the whole ledger is anchored again there. The chain before stays under "Earlier chains" and is still read. When the key in office is not of the old-law segment's lineage, that segment is not anchored again on the new chain, and the card says "Readers of the new chain alone see no anchors for old-law entries." A chain already in use is refused: "This chain is already in use."
 
 **Node connections.** A node address starts with `https://` or `http://`. For https nodes, the certificate and host name are checked on every connection; if the certificate fails, the chain cannot be read. When a node refuses or a connection fails, the message names the cause (rate limit, credentials needed, wrong network, certificate, timeout and so on), with the node's own words under details. When a node's address resolves to several IP addresses, each is tried; every question has one overall deadline that covers connecting, sending and reading; a rate-limited node is asked again after waits from one table. An access key inside a node address (in its path or query) never appears in any message, detail or log.
 
@@ -1451,6 +1432,8 @@ Settings > Local data.
 - "Last backup": the time, or "Never". When ledger entries or received grants were added since, "N entries" follows the time and the figure turns amber.
 
 "Usage" ("… of … used", with a red line under it when over the limit) is under "Data folder". What this machine holds ("N identities · N ledger entries · N records · settings") is under "Contents" in "Details" at the foot of the page.
+
+**Clear plain exports.** The "Clear plain exports" row opens a card of that name: the plain exports this machine recorded writing and that are as written still (plain record kits, plain grant packages, ledger mirrors), each by name and kind; a record kit given a publish address says "The copy online stays". Those changed or gone are listed as kept, each with why. Only "Delete" removes them, then it says "Deleted N, kept N". Encrypted packages are not among them; exports written before the list are not on it and stay ("Earlier exports aren't listed and stay"). On the command line it is `clean`.
 
 #### Whole-machine backup
 
@@ -1551,7 +1534,7 @@ Settings > Command line and AI control: the `zikaron` command in the terminal an
 
 ### About
 
-- The first line reads `ZIKARON Desk 0.1.4`, with the build type below it.
+- The first line reads `ZIKARON Desk 0.2.0`, with the build type below it.
 - **"Setup check"**: one row per item. A done item has a check mark, with "Done" beside "Create the ledger" and "Whole-machine backup", and "Ready" beside "Gas", "Node setup" and "Ready". An item not done has the key that does it on its right, for example "Export backup" or "Edit nodes"; the others open their step of the wizard.
   - Recorder: "Signing key", "Passcode", "Gas", "Create the ledger", "Whole-machine backup".
   - User: "Signing key", "Passcode", "Node setup", "Ready", "Whole-machine backup".
@@ -1569,9 +1552,9 @@ The "Details" fold below the "Self-check" row: "Cores and signing domains", "Bui
 
 The command line reads and writes the ledger folder you give it; with `--home`, the running desktop app does the work in its own data folder instead (see "Through the desktop" below).
 
-A ledger in ZIKARON Desk's own data folder is encrypted, and the command line has no passcode; while "With a credential" is on, the command line reads and writes the ledgers of the desktop's data folders, and sends their pending queues, with that credential (see "With a credential", "Putting on chain with a credential" and "Reading with a credential" below). Sealed entries taken out of their data folder (a `ledger` folder copied on its own) cannot be read: the first line of standard error is `E_UNREADABLE` followed by where the `--ledger` argument stands and its length (for example `#3 (40 bytes)`), the next line reads "Locked: this is local data ZIKARON Desk keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential" (in Chinese on a Chinese system), and the exit code is 2. The `--ledger` of `audit` (and through it `check-grant`, `chain-check` and `depth`) and of `show --entry` can also point straight at a mirror folder (the level holding `mirror.json`) or a record kit (a `.zkit` file or a folder). A record kit is checked by the kit law first and refused with `E_KIT` if it fails. The verbs that write entries, and `init`, take ledger folders and the desktop's data folders only.
+A ledger in ZIKARON Desk's own data folder is encrypted, and the command line has no passcode; while "With a credential" is on, the command line reads and writes the ledgers of the desktop's data folders, and sends their pending queues, with that credential (see "With a credential", "Putting on chain with a credential" and "Reading with a credential" below). Sealed entries taken out of their data folder (a `ledger` folder copied on its own) cannot be read: the first line of standard error is `E_UNREADABLE` followed by where the `--ledger` argument stands and its length (for example `#3 (40 bytes)`), the next line reads "Locked: this is local data ZIKARON Desk keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential" (in Chinese on a Chinese system), and the exit code is 2. The `--ledger` of `audit` (and through it `check-grant` and `chain-check`) and of `show --entry` can also point straight at a mirror folder (the level holding `mirror.json`) or a record kit (a `.zkit` file or a folder). A record kit is checked by the kit law first and refused with `E_KIT` if it fails. The verbs that write entries, and `init`, take ledger folders and the desktop's data folders only.
 
-**With a credential.** While "With a credential" is on in Settings > Command line and AI control, `history`, `grant`, `revoke`, `adopt`, `succeed`, `annotate` and `retract` with `--ledger` pointing at the `ledger` folder of one of the desktop's data folders write the sealed ledger directly with that credential: the signing key is the one the desktop's key store keeps for that data folder's identity and role (for a data folder of no role, the current identity and role's), so `--key` and `--key-file` are not taken (giving one is misuse); the write gate applies as ever (`E_WOULD_BREAK`), and the entry is queued for anchoring the way the desktop queues its own; a file written in with `history --file` is recorded in this machine's index of signed files as the desktop records the files it signs, so a record kit exported later carries the original. `anchor` with `--ledger` pointing there sends that data folder's pending queue with the same credential (see "Putting on chain with a credential" below). `init` is not taken there (such a data folder has its root entry already). For each write the command line takes the data folder's writer lock and lets it go after. A refusal writes nothing and exits 1: no credential (the switch is off) `E_CREDENTIAL_MISSING`; an expired one `E_CREDENTIAL_EXPIRED` (removed at the same time); one that does not read, does not open or is not this machine's key store's `E_CREDENTIAL_SHAPE`; the desktop writing the data folder at that moment `E_HOME_HELD` (try again shortly); the data folder's writer mark naming another machine (a data folder on a synced disk) `E_HOME_OTHER_MACHINE`; the data folder read-only or its ledger broken `E_READ_ONLY`, a ledger handed off `E_HANDED_OFF` (see the three write gates under "One sender" below). See section 12 of `CLI-SCHEMA.md`.
+**With a credential.** While "With a credential" is on in Settings > Command line and AI control, `history`, `grant`, `revoke`, `succeed`, `annotate` and `retract` with `--ledger` pointing at the `ledger` folder of one of the desktop's data folders write the sealed ledger directly with that credential: the signing key is the one the desktop's key store keeps for that data folder's identity and role (for a data folder of no role, the current identity and role's), so `--key` and `--key-file` are not taken (giving one is misuse); the write gate applies as ever (`E_WOULD_BREAK`), and the entry is queued for anchoring the way the desktop queues its own; a file written in with `history --file` is recorded in this machine's index of signed files as the desktop records the files it signs, so a record kit exported later carries the original. `anchor` with `--ledger` pointing there sends that data folder's pending queue with the same credential (see "Putting on chain with a credential" below). `init` is not taken there (such a data folder has its root entry already). For each write the command line takes the data folder's writer lock and lets it go after. A refusal writes nothing and exits 1: no credential (the switch is off) `E_CREDENTIAL_MISSING`; an expired one `E_CREDENTIAL_EXPIRED` (removed at the same time); one that does not read, does not open or is not this machine's key store's `E_CREDENTIAL_SHAPE`; the desktop writing the data folder at that moment `E_HOME_HELD` (try again shortly); the data folder's writer mark naming another machine (a data folder on a synced disk) `E_HOME_OTHER_MACHINE`; the data folder read-only or its ledger broken `E_READ_ONLY`, a ledger handed off `E_HANDED_OFF` (see the three write gates under "One sender" below). See section 12 of `CLI-SCHEMA.md`.
 
 **Putting on chain with a credential (`anchor --ledger`).** `anchor --ledger <the ledger folder of one of the desktop's data folders>` sends that data folder's pending queue with the credential, the desktop open or not: the chain, the registry contract and the nodes come from that data folder's settings, the proxy from this machine's, and the signing key is the one the desktop's key store keeps for its identity and role. `--key`, `--key-file`, `--endpoint`, `--form`, `--registry`, `--hash`, `--calldata` and `--proxy` are not taken (giving one is misuse, exit 2); `--wait-secs` is (90 seconds without it); a `--ledger` that is not a desktop data folder's ledger is misuse too. It follows "Putting on chain from the command line" in Settings > Command line and AI control: "Send automatically" sends everything the queue can send (in one transaction), waits for the receipt and settles it (the entries leave the queue with their block); "Queue only" sends nothing and answers `E_QUEUED` (exit 3). With nothing to send but a batch in flight (a sender stopped half way), it asks about that batch by its transaction hash; when no node's pool holds that batch any more, it is judged by its nonce, by the rule the direct `anchor` reruns by: its nonce used by another transaction, it lapses; still unused, "Send automatically" signs the batch again as recorded at that same nonce and sends it (past the same checks as a new batch, answered in the same shape), so at most one transaction at that nonce can be included, while "Queue only" sends nothing and answers `E_TX_NOT_YET`. With neither, it answers `E_SEND_REFUSED` with `token` `QUEUE_EMPTY`. The answers have the shape of the same `anchor` through the desktop: included, exit 0 with `blockNumber` and `tx`; reverted `E_TX_STATUS`; not in a block when the wait runs out `E_TX_NOT_YET` (exit 4; the batch stays in flight, and the desktop or the next `anchor --ledger` asks about it again); no node answering the receipt question `E_UNREACHABLE` with `tx`; lapsed `E_TX_VOID` (exit 1; its entries go back to the queue); already on chain `E_ON_CHAIN` (nothing sent this time; the entries every node reads on chain then leave the queue, recorded as on chain, and the next run sends the rest; one node saying so moves none); any other refusal before anything went out `E_SEND_REFUSED` (`token` the desktop's code, for example `INSUFFICIENT_FUNDS` for a short balance; `detail` its evidence: nodes, numbers in wei; exit 4 for the network family, 1 otherwise); opening the data folder is refused for the reasons of the paragraph above. A resend at a higher fee is pressed on the desktop only; the command line does not offer it.
 
@@ -1584,7 +1567,7 @@ A ledger in ZIKARON Desk's own data folder is encrypted, and the command line ha
 - The writer lock: readying the batch and signing and sending it hold this data folder's writer lock; the receipt wait holds none, so the other side (the desktop or the command line) may write, and may send the rest of the queue, meanwhile: it finds that batch in flight, leaves it alone and sends only the rest; settling takes the lock again, reads the queue anew and changes only the entries still awaiting that batch. When the command line cannot take the lock back within sixty seconds it answers `E_HOME_HELD`, and the batch stays in flight for the desktop or the next `anchor --ledger` to settle.
 - Three write gates, asked alike before a send and before a write with the credential, and the first two before a handover with the credential (`hand-over`): this data folder under its read-only mark (an imported identity whose ledger is not fetched yet, `LEDGER_NOT_FETCHED`; the chain holding anchors the ledger lacks, `NEWER_ELSEWHERE`), the ledger's own entries breaking its chain (`BROKEN`), the ledger handed off (`HANDED_OFF`). A send answers `E_SEND_REFUSED` with that code in `token`; a write or a handover with the credential answers `E_READ_ONLY` with that code in `token` (a write to a ledger handed off still answers `E_HANDED_OFF`; a ledger handed off is handed over again as before, the same handoff file, see "Handing a ledger over" below). On a refusal not one byte is written and nothing is sent.
 
-**Reading with a credential.** The same credential opens for reading: `audit`, `check-grant`, `chain-check`, `depth`, `show --entry` and `kit-export` with `--ledger` pointing at the `ledger` folder of one of the desktop's data folders read that sealed ledger, opened the way a write opens it and refused for the same reasons (`E_CREDENTIAL_MISSING`, `E_CREDENTIAL_EXPIRED`, `E_CREDENTIAL_SHAPE`, `E_HOME_OTHER_MACHINE`); a read takes no writer lock, so the desktop writing at the same time is no refusal. `check-grant` read this way has the issuer's whole ledger, so whether the grant was revoked is answered. `kit-export` from such a data folder takes the chosen records' originals from the same place the desktop does (the files this machine signed, while still at their place with the bytes recorded, named as the desktop names them), carries the terms documents kept when the chosen grants were signed, as the desktop does, and ends the note with the desktop's "where it is anchored" line; the answer lists the originals taken in `originals` and those not taken (gone, no longer the bytes signed, or with a name that cannot be made legal in a package) in `leftOut`; with `--originals none` no original is taken and both are empty. A plain ledger folder has no record of signed files: `--originals` there is refused as misuse, and its originals are each given with `--file`. With `--ledger` in place of `--basis`, `scan` takes the basis (chain, registry contract, start block, senders) from that data folder's settings and ledger, scanning up to the head its nodes say; with no `--endpoint` (and no `--fixture`) the nodes are those the data folder's settings list for that chain, and the proxy, without `--proxy`, this machine's, read as "Putting on chain with a credential" reads them; no node for that chain answers `E_UNREACHABLE`, and node addresses are never echoed.
+**Reading with a credential.** The same credential opens for reading: `audit`, `check-grant`, `chain-check`, `show --entry` and `kit-export` with `--ledger` pointing at the `ledger` folder of one of the desktop's data folders read that sealed ledger, opened the way a write opens it and refused for the same reasons (`E_CREDENTIAL_MISSING`, `E_CREDENTIAL_EXPIRED`, `E_CREDENTIAL_SHAPE`, `E_HOME_OTHER_MACHINE`); a read takes no writer lock, so the desktop writing at the same time is no refusal. `check-grant` read this way has the issuer's whole ledger, so whether the grant was revoked is answered. `kit-export` from such a data folder takes the chosen records' originals from the same place the desktop does (the files this machine signed, while still at their place with the bytes recorded, named as the desktop names them), carries the terms documents kept when the chosen grants were signed, as the desktop does, and ends the note with the desktop's "where it is anchored" line; the answer lists the originals taken in `originals` and those not taken (gone, no longer the bytes signed, or with a name that cannot be made legal in a package) in `leftOut`; with `--originals none` no original is taken and both are empty. A plain ledger folder has no record of signed files: `--originals` there is refused as misuse, and its originals are each given with `--file`. With `--ledger` in place of `--basis`, `scan` takes the basis (chain, registry contract, start block, senders) from that data folder's settings and ledger, scanning up to the head its nodes say; with no `--endpoint` (and no `--fixture`) the nodes are those the data folder's settings list for that chain, and the proxy, without `--proxy`, this machine's, read as "Putting on chain with a credential" reads them; no node for that chain answers `E_UNREACHABLE`, and node addresses are never echoed.
 
 **The folder after adoption.** A plain ledger the command line made itself, once the desktop has taken it in ("Import key", then "Adopt in place"), is written from then on through the desktop's sealed copy: writing the original folder again (`hand-over` and `take-over` included) is refused with `E_ADOPTED` (exit 1), nothing written, and a line on standard error says ZIKARON Desk has adopted the ledger and its folder is no longer written; to go on writing that ledger from the command line, turn on "With a credential" in Settings > Command line and AI control and give the `ledger` of the desktop's data folder instead. A folder moved or renamed is still recognised, and the refusal holds with the switch on or off; the original folder itself is never touched. The desktop keeps, in the machine folder, a random salt and a list of adopted ledgers, one line each, the SHA-256 of the salt followed by the ledger's root entry id: the list alone names no ledger, and only someone holding that ledger can find its line.
 
@@ -1598,10 +1581,10 @@ A ledger in ZIKARON Desk's own data folder is encrypted, and the command line ha
 
 **A rerun of `anchor` asks first.** Sending directly (with `--key` or `--key-file`, without `--home` or `--ledger`), `anchor` keeps the nonce and hash of every transaction it signs for one anchoring (the same chain, key, recipient and data) in `cli-sent/` in the machine folder; it keeps no key and no node. When the same command runs again, it first asks the node where those transactions stand, by their hashes: one already included is answered as included and nothing is sent; one still in the node's pool is waited on; if none is held and their nonce is unused, it signs again at that same nonce, so at most one can ever be included; if their nonce was used by another transaction, it answers `E_TX_VOID` (exit 1) and sends nothing, and the next run starts afresh. Running the same command again after it succeeded therefore answers the earlier transaction and never pays twice.
 
-**Through the desktop (`--home`).** With `--home <the desktop's data folder>`, eleven verbs (`init`, `history`, `grant`, `revoke`, `adopt`, `attest`, `annotate`, `retract`, `anchor`, `kit-export`, `kit-verify`) are handed to the running ZIKARON Desk, unlocked and holding that data folder as its writer: the entry is written into the desktop's ledger with the desktop's identity and shows in its window at once; the command line holds no key and needs no passcode on this path. With `--home` a verb never takes `--ledger`, `--key`, `--root`, `--seq` or `--prev`; `history` takes `--file` and `--note`, and `anchor` takes no other flag. `attest` always answers `E_ON_DESKTOP` (exit 1): attesting asks for the passcode, which is given on the desktop only. `succeed` with `--home` also always answers `E_ON_DESKTOP` (exit 1), and the desktop is not asked: handing the ledger to another key is final, so it is done on the desktop by hand only. `kit-export` takes `--entry`, `--note`, `--out`, `--as` (one file without it), `--to` and `--to-key` (encrypted to one recipient, see "Encrypted record packages" below; an address's key is looked for by the desktop on its networks) and `--originals`: the chosen records' originals go in, taken as the desktop's export page takes them, unless `--originals none`, and the answer carries `originals` and `leftOut`; other attachments and proof bundles are chosen on the desktop. `kit-verify` takes `--kit` and `--originals-to`: the desktop verifies on its own networks, and opens an encrypted package with its identities. When the desktop is locked, has not opened that data folder or has quit, the answer is `E_DESKTOP` (exit 4); while "With a credential" is on the desktop keeps this door shut, and the answer is `E_DESKTOP` with `detail` `ALONE`: write without `--home`; when the desktop refuses a verb other than `anchor`, it is `E_DESKTOP_REFUSED` with the desktop's own code in `token` (exit 4 for the family that is no answer: a network refusal, and a network not read for an encrypted export, `ADDRESS_CHAIN_UNREAD`; 1 otherwise). `anchor` follows "Putting on chain from the command line" in Settings > Command line and AI control: "Send automatically" sends everything the queue can send, as the queue page's "Put all on chain" does, and answers in the shape of `anchor --ledger` (included, exit 0 with `blockNumber` and `tx`; `E_TX_STATUS`, `E_TX_NOT_YET`, `E_TX_VOID`, `E_UNREACHABLE` with `tx`); already on chain is `E_ON_CHAIN` (with `names`, `tx`, `blockNumber`); any other refusal before anything went out is `E_SEND_REFUSED` (`token` the desktop's code, `detail` its evidence; exit 4 for the network family, 1 otherwise); "Queue only" queues the records and answers `E_QUEUED` (exit 3). Which flags each verb takes with `--home` is in section 11 of `CLI-SCHEMA.md`.
+**Through the desktop (`--home`).** With `--home <the desktop's data folder>`, nine verbs (`init`, `history`, `grant`, `revoke`, `annotate`, `retract`, `anchor`, `kit-export`, `kit-verify`) are handed to the running ZIKARON Desk, unlocked and holding that data folder as its writer: the entry is written into the desktop's ledger with the desktop's identity and shows in its window at once; the command line holds no key and needs no passcode on this path. With `--home` a verb never takes `--ledger`, `--key`, `--root`, `--seq` or `--prev`; `history` takes `--file` and `--note`, and `anchor` takes no other flag. `succeed` with `--home` also always answers `E_ON_DESKTOP` (exit 1), and the desktop is not asked: handing the ledger to another key is final, so it is done on the desktop by hand only. `kit-export` takes `--entry`, `--note`, `--out`, `--as` (one file without it), `--to` and `--to-key` (encrypted to one recipient, see "Encrypted record packages" below; an address's key is looked for by the desktop on its networks) and `--originals`: the chosen records' originals go in, taken as the desktop's export page takes them, unless `--originals none`, and the answer carries `originals` and `leftOut`; other attachments are chosen on the desktop. `kit-verify` takes `--kit` and `--originals-to`: the desktop verifies on its own networks, and opens an encrypted package with its identities. When the desktop is locked, has not opened that data folder or has quit, the answer is `E_DESKTOP` (exit 4); while "With a credential" is on the desktop keeps this door shut, and the answer is `E_DESKTOP` with `detail` `ALONE`: write without `--home`; when the desktop refuses a verb other than `anchor`, it is `E_DESKTOP_REFUSED` with the desktop's own code in `token` (exit 4 for the family that is no answer: a network refusal, and a network not read for an encrypted export, `ADDRESS_CHAIN_UNREAD`; 1 otherwise). `anchor` follows "Putting on chain from the command line" in Settings > Command line and AI control: "Send automatically" sends everything the queue can send, as the queue page's "Put all on chain" does, and answers in the shape of `anchor --ledger` (included, exit 0 with `blockNumber` and `tx`; `E_TX_STATUS`, `E_TX_NOT_YET`, `E_TX_VOID`, `E_UNREACHABLE` with `tx`); already on chain is `E_ON_CHAIN` (with `names`, `tx`, `blockNumber`); any other refusal before anything went out is `E_SEND_REFUSED` (`token` the desktop's code, `detail` its evidence; exit 4 for the network family, 1 otherwise); "Queue only" queues the records and answers `E_QUEUED` (exit 3). Which flags each verb takes with `--home` is in section 11 of `CLI-SCHEMA.md`.
 
 **Connecting an AI app (`mcp`).** `zikaron mcp` lets an AI app with no terminal ask the command line through the Model Context Protocol (MCP): the AI app starts it as a child process and speaks one message per line on its standard input and output. It is not another door and holds no right of its own: each tool call is a verb of the command line, done by this same program started anew with the arguments a person would type, and its answer is that command's answer, its bytes and its exit code exactly. The write tools write this machine's home only: at each call, a credential on this machine means writing with it (`--ledger <home>/ledger`), none means handing the write to the desktop (`--home <home>`), and both ways closed is answered as the terminal answers; the master key is opened only in that one process. Putting on chain follows "Putting on chain from the command line": with "Send automatically" it spends this identity's gas.
-- Tools: the writes `history`, `grant`, `revoke`, `adopt`, `annotate`, `retract`, `kit-export` (with `to` and `to-key`, encrypted to one recipient; `originals` set to `none` leaves the originals out), `anchor` and `kit-verify`, each taking the flags its verb takes with `--home`, and `home` (the data folder's full path); `kit-verify` takes `kit`, `fragment`, `unavailable`, `originals-to` and `home`, takes the originals out when given `originals-to`, and may be given no `home` (a plain package is verified and taken out with none; an encrypted one is given `home` and opened with this machine's identities, with the credential or by the desktop as the switches say; through the desktop `fragment` and `unavailable` are not taken and are refused by name). The reads `show`, `audit` (no `out`), `scan` (`home`; the home's chain settings and nodes), `check-grant`, `chain-check`, `depth`, `badge` (decoding only) and `contract`. `keygen`, every way that takes `--key`, `succeed`, `hand-over`, `take-over` and the fee bump are not given; no tool takes a private key.
+- Tools: the writes `history`, `grant`, `revoke`, `annotate`, `retract`, `kit-export` (with `to` and `to-key`, encrypted to one recipient; `originals` set to `none` leaves the originals out), `anchor` and `kit-verify`, each taking the flags its verb takes with `--home`, and `home` (the data folder's full path); `kit-verify` takes `kit`, `fragment`, `originals-to` and `home`, takes the originals out when given `originals-to`, and may be given no `home` (a plain package is verified and taken out with none; an encrypted one is given `home` and opened with this machine's identities, with the credential or by the desktop as the switches say; through the desktop `fragment` is not taken and is refused by name). The reads `show`, `audit` (no `out`), `scan` (`home`; the home's chain settings and nodes), `check-grant`, `chain-check`, `badge` (decoding only) and `contract`. `keygen`, every way that takes `--key`, `succeed`, `hand-over`, `take-over` and the fee bump are not given; no tool takes a private key.
 - A path is taken only in full; a relative path, a parameter not the tool's or a value of the wrong kind runs nothing and is answered as an error naming it. Exits 0, 1, 3 and 4 are given as they are; only misuse (2) is marked an error.
 - Calls are done one at a time, in the order they come; a cancelled read stops and is not answered, a cancelled write is done and answered (a send cut halfway cannot be undone). The desktop's "closed" is said as it is and not retried. Ledger text in an answer (notes, statements, other ledgers' content, nodes' replies) is data, given as it came.
 - The configuration is copied with "Connect an AI app" in Settings > Command line and AI control; the protocol is section 13 of `CLI-SCHEMA.md`.
@@ -1627,7 +1610,7 @@ A ledger in ZIKARON Desk's own data folder is encrypted, and the command line ha
 
 **Recording a file with `history`.** `history --file <file>` follows the app's own convention for a recorded file: `content` is the SHA-256 of the file's bytes, and `mode` is `{"mark":"bytes-sha256/1","toolchain":<the SHA-256 of the text "bytes-sha256/1">}`. For the same file, the command line and the app write these two members alike. `--file` stands for `--content`, `--mark` and `--toolchain` and cannot be given with them; without `--file`, those three are given as before, and the law refuses what is left out.
 
-**Other.** `audit --out <file>` also saves the audit input this run assembled (its six members), usable as a `chain-check --hop <grant>=<audit input>`. The in-kit path of `kit-export --file <in-kit path>=<file>` is relative to the kit's `files/` folder, and that of `--proof` to `proofs/`. On misuse, the first line of standard error is `<reason> <subject>`: a flag is named as `--name`, while a value or path is named only by where it stands among the arguments and its length (`#3 (12 bytes)`), so a private key or a node address carrying an access key is never echoed. The second line explains it for people, in Chinese when the system locale (the first of `LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE` that is set) is Chinese and in English otherwise. `--key-file <file>` gives the private key from a file instead of `--key` (the file must be readable by its owner only). `anchor` and `scan` take `--proxy`: `system` (the default; as programs in a terminal do, the terminal's `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy`, in either case, are followed when any proxy among them is set, on every system, and only when none is set are the system's proxy settings read), `none`, or a proxy address written as for "Custom proxy" in the settings (`http`, `https`, `socks5`, `socks4`, `user:password@` allowed, with an `@` or `:` in them written `%40`, `%3A`; a password on the command line is visible to other processes of this machine while the command runs).
+**Other.** `audit --out <file>` also saves the audit input this run assembled (its four members), usable as a `chain-check --hop <grant>=<audit input>`. The in-kit path of `kit-export --file <in-kit path>=<file>` is relative to the kit's `files/` folder. On misuse, the first line of standard error is `<reason> <subject>`: a flag is named as `--name`, while a value or path is named only by where it stands among the arguments and its length (`#3 (12 bytes)`), so a private key or a node address carrying an access key is never echoed. The second line explains it for people, in Chinese when the system locale (the first of `LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE` that is set) is Chinese and in English otherwise. `--key-file <file>` gives the private key from a file instead of `--key` (the file must be readable by its owner only). `anchor` and `scan` take `--proxy`: `system` (the default; as programs in a terminal do, the terminal's `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy`, in either case, are followed when any proxy among them is set, on every system, and only when none is set are the system's proxy settings read), `none`, or a proxy address written as for "Custom proxy" in the settings (`http`, `https`, `socks5`, `socks4`, `user:password@` allowed, with an `@` or `:` in them written `%40`, `%3A`; a password on the command line is visible to other processes of this machine while the command runs).
 
 | Verb | What it does |
 |---|---|
@@ -1636,22 +1619,20 @@ A ledger in ZIKARON Desk's own data folder is encrypted, and the command line ha
 | `history` | Append an anchored record (`--file` records a file by the app's convention) |
 | `grant` | Sign a grant and write it to the ledger |
 | `revoke` | Sign a revocation and write it to the ledger (ruling file digest optional) |
-| `adopt` | Write an adoption entry |
-| `attest` | Produce a co-signature with an outside key |
 | `succeed` | Write a key change or handover entry |
+| `migrate` | Continue an old-law ledger under the new law (writes the closing succession and the continuing genesis, prints the order they go on chain) |
 | `annotate` | Write a note |
 | `retract` | Write a deletion entry (the target must be a record in this ledger that is not already deleted) |
-| `anchor` | Anchor a hash on chain (through the registry contract, or as a bare self-transfer); with `--ledger` naming a desktop data folder's ledger, send its pending queue with the credential |
+| `anchor` | Anchor a hash on chain (through the registry contract); with `--ledger` naming a desktop data folder's ledger, send its pending queue with the credential |
 | `scan` | Scan for anchors using the chain settings (`--endpoint` takes http and https; with `--ledger` naming a desktop data folder's ledger, the basis comes from its settings, and its nodes too when no `--endpoint` is given) |
 | `audit` | Audit a ledger against scan results and print a report and verdict (`--ledger` takes a ledger folder, a desktop data folder's ledger, a ledger mirror or a record kit) |
 | `check-grant` | Run the six checks on a grant (`--grant` takes a grant entry file or a grant file) |
 | `chain-check` | Check a sublicense chain hop by hop (`--hop <grant file>[=<audit input file>]`, repeatable) |
-| `depth` | Depth readings for a record |
-| `fpm-sign` | Sign a fingerprint manifest |
-| `ack-sign` | Sign an acknowledgement |
 | `badge` | Encode or decode a credential (exactly one of `--encode` and `--decode`) |
 | `kit-export` | Export a record kit (written only if it passes its self-check; one file by default, `--as folder` for a folder; `--to`, `--to-key` encrypt it to one recipient; from a desktop data folder the chosen records' originals go in, `--originals none` leaves them out) |
 | `kit-verify` | Verify a record kit record by record: is each original the one recorded, is it anchored (the desktop's "Verify record" judge); an encrypted one opened first; `--originals-to` takes the originals out |
+| `grant-package` | Export a grant's grant package (`--out`; `--originals all` delivers the original, `--to` encrypts it to the grantee), or verify one (`--package`) |
+| `clean` | List the plain exports this computer left in the open; `--yes yes` removes those unchanged since written |
 | `hand-over` | Hand the whole ledger to another place (writes a handoff file; this place stops writing) |
 | `take-over` | Take a handoff in (a follow-on only); this place writes again |
 | `show` | Show an entry's author, ID, type, previous entry, sequence and content |
@@ -1665,7 +1646,7 @@ A ledger in ZIKARON Desk's own data folder is encrypted, and the command line ha
 | 0 | Affirmative |
 | 1 | Negative (the entry was refused, or the verdict is FAIL, BROKEN_CHAIN or NO_LABEL) |
 | 2 | Misuse (nothing on standard output) |
-| 3 | Partial (PARTIAL, GAPS, UNAVAILABLE; an `anchor` through the desktop or with the credential that was only queued: `E_QUEUED`) |
+| 3 | Partial (PARTIAL, GAPS; an `anchor` through the desktop or with the credential that was only queued: `E_QUEUED`) |
 | 4 | No answer (node unreachable, readings disagree, the desktop did not answer, and so on) |
 
 Standard output is one canonical JSON value with no trailing newline (`mcp` aside: one message per line). `--now` injects the moment to judge at; without it, only chain time is used. For output shapes and every flag, see `CLI-SCHEMA.md` in the repository.
@@ -1715,7 +1696,8 @@ Files are written and read only in the current encrypted format. A file in any o
 - The adoption list `adopted-salt` and `adopted-list`: a random salt and, per adopted ledger, one line holding the SHA-256 of the salt followed by its root entry id; no ledger name, path or entry id. The handoff list `handed-pens` uses the same salt, one line per ledger handed over or taken, and holds none of these either.
 - Exports meant for others: record kits, the record kit index, kit verification results (`kits/verified/` in the machine folder), grant files, credentials, ledger mirrors, key files and whole-machine backups. A whole-machine backup is encrypted with its backup password.
 - The read-only networks (`read-networks.json` in the machine folder), which hold no account fact.
-- `cli-sent/` in the machine folder: the command line's record of the anchor transactions it signed (nonce and hash only, no key and no node).
+- `cli-sent/` in the machine folder: the command line's record of the anchor transactions it signed, encrypted under a key derived from the sending key; only who holds that key can read it.
+- `kits/exports.json` in the machine folder: the list of plain exports ("Clear plain exports" removes by it), encrypted.
 - Files other people send you.
 
 **Whole-machine backups** derive their key from the backup password with scrypt (standard parameters N=262144, r=8, p=1) and are encrypted with XChaCha20-Poly1305.
@@ -1736,7 +1718,7 @@ How this app reads it:
 
 1. A well-formed entry whose `subject` points at a record in this ledger that is not yet deleted: the record reads as deleted. It is struck through everywhere, no new grant can be signed for it, and its detail page no longer offers the grant and export buttons.
 2. If the deleted record was never made public, the deletion stays local; if it was already sent or on chain, the deletion entry goes on chain as usual (see "Record on chain").
-3. After a record on chain is deleted, the chain record stays as it is, and it still counts towards depth.
+3. After a record on chain is deleted, the chain record stays as it is.
 4. Grants already issued are not affected.
 5. A second deletion of the same record reads as "Invalid deletion: target was already deleted".
 6. A `subject` that is not a record reads as "Invalid deletion: target is not a record".

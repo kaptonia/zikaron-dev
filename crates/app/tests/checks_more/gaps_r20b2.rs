@@ -98,7 +98,7 @@ fn the_gates_own_mouths_name_the_passcode_they_hand_and_forget_it() {
         a.forget_pin();
         assert_eq!(a.gate_pin().map(|p| p.expose().len()), Some(0), "{}: wiped", a.name());
     }
-    let asked = Action::AttestFor { text: String::new(), pin: typed() };
+    let asked = Action::RevealWords { pin: typed() };
     assert!(asked.gate_pin().is_none() && asked.pin_asked().is_some(), "an action that passes the gate is not a gate mouth");
 }
 
