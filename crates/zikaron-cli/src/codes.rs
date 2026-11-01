@@ -195,9 +195,6 @@ pub enum Reason {
     /// `annotate`: the writing rule of an annotation's subject refused it (`token`: `E_NAME_SHAPE`,
     /// `E_NAME_NOT_IN_LEDGER`, `E_NAME_NOT_A_TARGET`; `entryId` the subject); nothing was written.
     Annotation,
-    /// `succeed` on a plain ledger folder: `to` is the ledger's root or a key of its lineage (`token`
-    /// `E_SUCCEED_TO_IN_LINEAGE`, `detail` the `to`); nothing was written.
-    Succession,
     /// `kit-verify --originals-to`: the originals were not taken out (`token` says why, as `zikaron_glue::extract` codes it;
     /// `names` the names already in the folder or clashing, `detail` the path or the system's words); nothing was written.
     Extract,
@@ -258,13 +255,12 @@ impl Reason {
             Reason::GrantWithheld => "E_GRANT_WITHHELD",
             Reason::Revocation => "E_REVOCATION",
             Reason::Annotation => "E_ANNOTATION",
-            Reason::Succession => "E_SUCCESSION",
             Reason::Extract => "E_EXTRACT",
             Reason::Addressed => "E_ADDRESSED",
         }
     }
 
-    pub const ALL: [Reason; 49] = [
+    pub const ALL: [Reason; 48] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -311,7 +307,6 @@ impl Reason {
         Reason::GrantWithheld,
         Reason::Revocation,
         Reason::Annotation,
-        Reason::Succession,
         Reason::Extract,
         Reason::Addressed,
     ];

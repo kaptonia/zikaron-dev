@@ -272,15 +272,15 @@ fn the_cli_schema_lists_the_verbs_done_through_the_desktop() {
     assert_eq!(rows, real);
 }
 
-/// Handing the ledger to another key is done on the desktop by hand only: `succeed --home` with a desktop
-/// listening for that home answers `E_ON_DESKTOP` (exit 1) in either language, the desktop is asked nothing,
-/// and nothing is written into the home.
+/// Moving a home to `zikaron/2` is done on the desktop by hand only: `migrate --home` with a desktop listening for
+/// that home answers `E_ON_DESKTOP` (exit 1) in either language, the desktop is asked nothing, and nothing is written
+/// into the home.
 #[test]
-fn succeed_through_the_desktop_is_done_on_the_desktop_only() {
-    let b = Bench::new("succeed");
+fn migrate_through_the_desktop_is_done_on_the_desktop_only() {
+    let b = Bench::new("migrate");
     let (closer, rx) = desktop(&b.place(), |_| Some(Reply::Wrote { entry_id: "0xe".into(), ledger: "/l".into(), seq: 1 }.to_bytes()));
     for (lang, line) in [(EN, "This action must be done on the desktop"), (ZH, "此动作须在桌面上做")] {
-        let (code, out, err) = b.run(&["succeed", "--home", b.home.to_str().unwrap(), "--to", &format!("0x{}", "11".repeat(20)), "--kind", "rekey", "--effective", "5"], lang);
+        let (code, out, err) = b.run(&["migrate", "--home", b.home.to_str().unwrap(), "--effective", "5"], lang);
         assert_eq!((code, String::from_utf8_lossy(&out).to_string()), (1, r#"{"ok":false,"reason":"E_ON_DESKTOP"}"#.to_string()), "{lang}: {err}");
         assert_eq!(err.lines().next(), Some(line), "{lang}");
     }

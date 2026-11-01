@@ -226,7 +226,7 @@ fn the_spacing_and_sizes_are_the_designed_ones() {
     assert_eq!((k::LABEL_W, k::KV_ROW_GAP, k::KV_COL_GAP), (132.0, 14.0, 20.0), "key-value rows");
     assert_eq!((k::SWITCH_W, k::SWITCH_H, k::SEG_H), (34.0, 20.0, 34.0), "switch and segments");
     assert_eq!((k::PILL_H, k::TAG_H, k::TAG_MIN_W, k::MARK), (24.0, 24.0, 52.0, 18.0), "pills, tags and marks");
-    assert_eq!((k::SHEET_W, k::SHEET_WIDE, k::SHEET_XWIDE), (460.0, 520.0, 640.0), "sheet widths");
+    assert_eq!((k::SHEET_NARROW, k::SHEET_W, k::SHEET_WIDE, k::SHEET_XWIDE), (392.0, 460.0, 520.0, 640.0), "sheet widths");
     assert_eq!(k::RAIL_W, 216.0, "the rail");
 }
 

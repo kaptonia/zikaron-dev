@@ -51,11 +51,11 @@ rejection is an answer.
 - `badges/` (159 cases) - `bNNN_*.payload` holds one payload for
   `zkk2 badge-decode`; `eNNN_*/NN.zk1` are the ordered entry files of one
   `zkk2 badge-encode` invocation.
-- `kits/` (186 cases) - each `kNNN_*/` is one directory, and each `kNNN_*.zkit`
+- `kits/` (206 cases) - each `kNNN_*/` is one directory, and each `kNNN_*.zkit`
   one file in the one-file form, for `zkk2 kit-verify`.
-- `packages/` (34 cases) - each `gNNN_*/` or `gNNN_*.zkgrant` is one grant
+- `packages/` (37 cases) - each `gNNN_*/` or `gNNN_*.zkgrant` is one grant
   package for `zkk2 grant-package`.
-- `checks/` (208 cases) - `cNNN_*.grant.zk1` with an optional
+- `checks/` (218 cases) - `cNNN_*.grant.zk1` with an optional
   `cNNN_*.audit.json`; the `args` array carries `--audit` and `--now` where
   the case uses them.
 - `chains/` (26 cases, plus the misuse cases' hops files) - `hNNN_*.hops.json`
@@ -72,7 +72,7 @@ rejection is an answer.
 
 `predicted` is a third opinion and never authoritative: the predictor is the
 corpus author's reading of the law, written to the same clauses as the
-candidate core, so agreement between the two is one reading measured twice;
+criterion, so agreement between the two is one reading measured twice;
 the independent evidence is the three implementations of the review rounds.
 Beside the cases the manifest carries:
 

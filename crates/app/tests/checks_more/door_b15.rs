@@ -210,7 +210,7 @@ fn a_request_is_done_by_the_action_layer_as_a_click_is() {
 }
 
 /// Each entry-writing verb through the door writes its entry: `init` on a rooted home is refused by name;
-/// `history`, `grant`, `revoke`, `succeed` and `retract` each land and answer their entry (an action layer
+/// `history`, `grant`, `revoke` and `retract` each land and answer their entry (an action layer
 /// refusal answers its code).
 #[test]
 fn each_writing_verb_lands_its_entry() {
@@ -242,11 +242,10 @@ fn each_writing_verb_lands_its_entry() {
     assert!(matches!(r, Reply::Wrote { seq: 3, .. }), "revoke: {r:?}");
     let r = ask(&mut shell, b.ask("retract", &[("subject", &work_entry), ("note", "gone")]));
     assert!(matches!(r, Reply::Wrote { seq: 4, .. }), "retract: {r:?}");
-    // Handing the ledger to another key is done only by hand on the desktop: not a command-line verb, refused
-    // by name, nothing written.
+    // A verb the door's table does not list is refused by name, nothing written.
     let before = head(&shell);
-    let r = ask(&mut shell, b.ask("succeed", &[("to", &format!("0x{}", "12".repeat(20))), ("kind", "handover"), ("effective", "5"), ("statement", "s")]));
-    assert!(matches!(&r, Reply::Refused { code, network: false, .. } if code == "DOOR_UNREAD"), "succeed: {r:?}");
+    let r = ask(&mut shell, b.ask("migrate", &[("effective", "5")]));
+    assert!(matches!(&r, Reply::Refused { code, network: false, .. } if code == "DOOR_UNREAD"), "migrate: {r:?}");
     assert_eq!(head(&shell), before, "nothing written");
     assert!(!me.is_empty());
     // A refusal answers the action layer's code: a malformed subject.

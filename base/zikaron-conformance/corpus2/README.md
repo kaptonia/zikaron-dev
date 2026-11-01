@@ -32,7 +32,7 @@ and sec 4.3 decision order and this law's sec 8 walk are implemented inside
   signed as HARNESS2.md says. The sibling `sNNN_*.meta.json` names the
   private key and, where the case passes one, the domain, for `zk2 sign
   <privkey-hex> <path> [domain]`.
-- `audit/` (773 cases, two files each) - `aNNN_*.json` is one `zk2 audit
+- `audit/` (843 cases, two files each) - `aNNN_*.json` is one `zk2 audit
   <path>` input in the HARNESS2.md format; the sibling `aNNN_*.note` says
   what the scenario probes.
 - misuse cases (category `misuse`, no files of their own) - argument vectors
@@ -66,7 +66,7 @@ Each case carries the author's prediction as a third opinion:
   `domain` member only where the case passes one.
 
 None of these is authoritative: the predictor is the corpus author's reading
-of the law, written to the same clauses as the candidate core, so agreement
+of the law, written to the same clauses as the criterion, so agreement
 between the two is one reading measured twice; the independent evidence is
 the three implementations of the review rounds. Where the two
 implementations agree with each

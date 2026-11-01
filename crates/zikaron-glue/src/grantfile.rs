@@ -76,6 +76,17 @@ pub fn open(bytes: &[u8]) -> Result<Opened, Refused> {
     open_pairs(&pairs)
 }
 
+/// What a package asked to carry its work's original names as left out: the places listed and not taken; where it
+/// delivered nothing and no place is listed (the index of signed files lists no folder), the work itself. Asked and
+/// not delivered is never said by silence.
+pub fn left_out(work: &str, delivered: bool, places: Vec<String>) -> Vec<String> {
+    if delivered || !places.is_empty() {
+        places
+    } else {
+        vec![work.to_string()]
+    }
+}
+
 /// Whether an enumeration carries a grant code (`files/zikaron-grant.txt`): a grant package, to be read as one
 /// ([`open_pairs`]), rather than a record package.
 pub fn is_package(pairs: &[(String, Vec<u8>)]) -> bool {
@@ -208,7 +219,7 @@ pub fn build(p: Parts) -> Result<crate::pack::Bundle, String> {
             entries.push(b);
         }
     }
-    let mut b = crate::pack::Bundle { entries, root: p.root, anchored_on: p.anchored_on, anchors: p.anchors, ..Default::default() };
+    let mut b = crate::pack::Bundle { entries, root: p.root, anchored_on: p.anchored_on, anchors: p.anchors, one_work: true, ..Default::default() };
     b.files.push((CODE_FILE.to_string(), p.code.into_bytes()));
     for (rel, bytes) in p.terms {
         if !b.files.iter().any(|(x, _)| *x == rel) {

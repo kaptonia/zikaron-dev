@@ -546,3 +546,492 @@ fuzzing the parent record counts. No digest is superseded: this is the first
 naming of `zikaron.kit/2`. Left to the judge: B7 (embedding the
 `zikaron.kit/1` core for a `zikaron/1` grant under `continues` null, now
 `UNKNOWN`) and py 2 (anchoring by segment).
+
+
+## Revision of 2026-10-30: the second of the handing off
+
+`zikaron/2` §7.4 moved on 2026-10-30 (its record's section of this name says
+why and how): a key has retired also at a record of its retirement's own
+second that anchors what the key signed above its retiring seq. No rule of
+this law changes; §9's stray-anchor bullet, which said "every later anchor
+of that key stands in `DISCARDED`", now names the anchors at which the key
+has retired, the later ones and those of the retirement's second anchoring
+what it signed above its retiring seq. §10.4 and §10.5 returned to their
+unnamed form, to carry the new `zikaron/2` digest and this law's digest over
+it at the naming; `kit2-py` is byte for byte the core named on 2026-10-29.
+
+### Round 0: the checkpoint
+
+The kit generator's predictor took the parent's predicate. One case moved
+with it: `c2_grant_after_own_migration_anchored` and its reversed twin, the
+grant the seat signs after its own migration and anchors in the migration's
+second, read under the named text as timely, a ledger entry and a hard
+`AUTHORITY_MISMATCH` (check 2 failing, `BROKEN_LEDGER`), and reads now as
+anchored by a record at which the seat has retired: `DISCARDED`, the grant
+`RETIRED` and no ledger entry under a `COMPLETE` record (check 3 failing,
+`NOT_IN_LEDGER`), the verdict `FAIL` either way. The case is renamed
+`c3_grant_after_own_migration_anchored_in_its_second` with its note
+rewritten, and `c2_grant_after_own_migration_anchored_before_it` is added
+beside it: the same grant anchored by the seat a second before the
+migration's record, at which the seat has not retired, timely, a ledger
+entry, the hard finding and `BROKEN_LEDGER`, so the old reading's witness
+stands. The kit corpus has 687 cases at seed 1 (checks 210, from 208).
+`compare-kit2.py` at seed 1, the criterion as candidate: zero divergences,
+zero disagreements, hand and code agreeing on every case (manifest sha256
+`0x29611f21f58e8f70389b1f81f7a98373a179464b4e11683b143fb4da7bd819b8`, bytes
+read `0x02538e884f25ba1304dd44d651ce7858e07778e6861131a3aacf9bd752c15ff4`).
+At seeds 2 to 6 the regenerated kit corpus reads zero divergences and zero
+disagreements at every seed (bytes read
+`0xdf040d49708dbd184ef69b5951ec3635d7dbef48fde051f87b3aefb64be01288`,
+`0x4a93cf2349f7b5c1cb753d90f3249162a7574122b1f13bbec7ddf2c804f9ea29`,
+`0x9687fafe90372f4c8990c489ac2f86cbf2e13250acf7cd76da27b1034dcee1fd`,
+`0xb2388947a9250e562f6802648833a37f48162a3391f46212dd47f591355211b4`,
+`0xf9fd557bf6a3b65bb571784c6124ebee204fae7a6485c3e70e4b0565a95201de`).
+`bcov.py kit2` at seed 1: 687 cases, 1350 arms, 164 not both-sided, one more
+than round 6, the core's `elif` lowering a retiring seq when a key's two
+handing offs are anchored in one second, which no kit case holds and `core2`
+takes; the arm the rebuilt case left, the walk past a closed ledger, is
+taken again by the added case; at seeds 2 to 6, 165 to 166, one more than
+round 6 at each seed, the `elif` alone.
+
+### Round 1: the parent's fold, two cases
+
+Round 1 of the parent's revision folded one `[load-bearing]` item of
+`zikaron/2` §7.4 (its record's round-1 section says which): in the
+retirement's second timeliness is decided by the bounded byte string's own
+position against the retiring seq, whatever the record anchors and however
+the `prev` line reaches it. No rule of this law changes. §9's stray-anchor
+bullet is retitled "A retired key's stray anchor counts for nothing at a
+record at which the key has retired", names the succession or migration that
+retired the key, and says that a stray anchor of that second whose bytes
+nobody holds is one at which the key has not retired and stands in
+`MISSING`, so the record is not `COMPLETE` (Python's item 4, Node's item 3,
+D's item 7). The kit generator's predictor took the parent's loop; no kit
+case moved. Two cases were added with their reversed twins (691 cases at
+seed 1, checks 214):
+`c3_grant_after_own_migration_reached_through_stranger_anchored_by_seat_in_its_second`,
+a stranger's entry over the grant the seat signed after its own migration,
+anchored in the migration's second by the seat (the record anchors what
+another key signed, so the seat has not retired at it and it counts; the
+grant is made timely by no record of that second, `RETIRED`; the stranger's
+entry `EXCLUDED`, the record's hash `MISSING`, `GAPS`, checks 3, 4 and 6
+`UNKNOWN`, `PARTIAL`), and
+`c3_grant_after_own_migration_reached_through_stranger_record_in_its_second`,
+the same entry anchored by the stranger (the record `DISCARDED`, `COMPLETE`,
+the grant `RETIRED`, check 3 fails, `FAIL`); under the round-0 text both
+read the grant as timely through the stranger's entry, a ledger entry and a
+hard `AUTHORITY_MISMATCH`, check 2 failing.
+
+The first measurement of the three implementers' round-6 `zkk2` programs
+unchanged over the round-0 corpus: 2 divergences at every seed 1 to 6, the
+rebuilt pair, resting on the parent's same-second clause through §7.2 checks
+2 and 3 (check 2 `FAIL` to `PASS`, check 3 `UNKNOWN` to `FAIL`, the verdict
+`FAIL` either way); brought to the text, zero at every seed; probes with the
+criterion as a black box, Rust 10,500, Node 12,000 and 2,640 determinism
+runs, Python 16,000 kit invocations, no disagreement. `compare-kit2.py` at
+seed 1 over the folded tree, the criterion as candidate: zero divergences,
+zero disagreements, hand and code agreeing on every case (manifest sha256
+`0x9103f91bd1a0fcb65c1049b9e6aee4aab3b9174c6ae7414231012f7faeb2e34b`, bytes
+read `0x1202790e9765e4480d55ff33a83a90b601e4a16ba0efec83179ba4ba2b41cd4b`);
+at seeds 2 to 6 zero and zero (bytes read
+`0x1c7b38f5955cabaf7ceee37ab3eb483540b08c1c76172e69b434312394e8f35d`,
+`0x8836ef86194d9bad31e2e8725d5191eefc61ba9e370d83ddf1859c3a93c34b06`,
+`0xdc47387a5284fbbec453d5769e636b56b5e6ea167b99edee166546b527123eb3`,
+`0x06d8bbc07165b033f0c6f1db359e392181d905174e4ca58ae24c0bcba76d7834`,
+`0x94f523902574b9c60794f127ea255ed352bef790c080cfbfd20aac6815803908`).
+`bcov.py kit2` at seed 1: 691 cases, 1352 arms, 164 not both-sided, the
+round-0 set, the `elif` alone beyond round 6; at seeds 2 to 6, 166, 165,
+165, 166 and 165, each seed's round-0 set. The kit named on 2026-10-29 over
+the core named that day, against the folded tree at seed 1: 6 divergences
+and zero disagreements, the rebuilt pair and the two added kit cases with
+their reversed twins.
+
+### Round 2: the parent's closing round, two cases
+
+Round 2 of the parent's revision folded text alone (its record's round-2
+section says what). Of this law, §9's stray-anchor bullet is retitled "A
+retired key's stray anchor enters no reconciliation at a record at which the
+key has retired", decides by the pile the reader was handed and by
+`zikaron/2` §4.3, says that such a record of the retirement's own second
+still reaches along `prev` the line it anchors, so that what the key signed
+there at or before its retiring seq is timely and a fork it forms fails
+check 2, and places every other anchor of that key in that second where the
+parent's §8.5 and §8.6 place a kept record by its verdict, a counted one in
+`MISSING`, a row the bytes, once in the pile, can turn into a `DISCARDED`
+one (A's item 2, D's item 1, Rust's items 1 and 3, Python's item 4, Node's
+item 3); §7.2's check 3 parenthetical reads "as surely as its key's signing
+above its retiring seq with no record earlier than its retirement reaching
+it" (Rust's item 2); the unnamed §10.4 says the digest is written on a line
+of its own, in backticks, the form its digest script reads (E's item 8); the
+note of
+`c3_grant_after_own_migration_reached_through_stranger_anchored_by_seat_in_its_second`
+names checks 3, 4 and 6 (E's item 7). No rule changes. The kit corpus gained
+D's two cases with their reversed twins (695 cases at seed 1, checks 218):
+`c2_grant_before_own_migration_low_twin_bounded_by_discarded_record`, the
+seat's grant at seq 1, its migration at seq 2 anchored at T0+2, its own
+seq-2 twin of the migration and a seq-3 entry over the twin anchored by the
+seat at T0+2, where the record is `DISCARDED` and still makes the twin
+timely by its position, a fork, check 2 `FAIL`, `FAIL`; and
+`green_grant_before_own_migration_low_twin_record_a_second_after`, the same
+record a second later, `GREEN`. Under the conjoined forms of round 1 the
+first reads `GREEN`; the kit corpus had let those forms through at every
+seed (D's mutants F1a, F1b, Q4a, Q4c, Q6, Q7), and these two cases catch
+them.
+
+The first measurement of the three implementers' round-1 `zkk2` programs
+unchanged over the round-1 kit corpus: 4 divergences and zero disagreements
+at every seed 1 to 6, the two cases round 1 added with their twins (check 2
+`FAIL` to `PASS`; check 3 `UNKNOWN` to `FAIL` where the stranger sent the
+record), through the parent's §7.4; brought to the folded text, zero at
+every seed. Probes against the folded core: Rust 4,000 grant checks, 1,500
+chain checks and 1,500 determinism runs; Node 6,000 kit inputs by both
+programs and 2,832 determinism invocations; Python 3,000 inputs in 12,000
+invocations; no disagreement. `compare-kit2.py` at seed 1 over the folded
+tree, the criterion as candidate: zero and zero (manifest sha256
+`0x5263fd1885fd2ccc347eb6a6fdd0b5de6649d0037b93cc8212df066c7fd1b79e`, bytes
+read `0x643465e1108eb9b627fa9a346b8906ef13fc0ecdfa6189f7a7b044402d3730c9`);
+at seeds 2 to 6 zero and zero (bytes read
+`0x2eb9e89727f4d98b2d971ded7a8caf5175f5b4cac9e428ff2af5282242516c46`,
+`0x8ab3a7218ffe896de23462a152946e73718cdf233320bac36acad23f2a570e39`,
+`0x70ed79feb509d292381a63c858ed6afb8fc95a235710d9e2ba16648e9cdfcdf8`,
+`0x5337b471c522ef030c7e2f3a404dcf7ed5de005709ae6214ba825490680e2fd3`,
+`0x2b1a40ca92e15be02cd79fc0e6af4f395aa75b97cd3e29c92a36adc8ada74c05`).
+`bcov.py kit2` at seed 1: 695 cases, 1352 arms, 164 not both-sided, the
+round-0 set, the `elif` alone beyond round 6; at seeds 2 to 6, 166, 165,
+165, 166, 165. The kit named on 2026-10-29 over the core named that day,
+against the folded tree at seed 1: 6 divergences and zero disagreements, the
+rebuilt pair and the four added cases with their twins. The closing
+measurement: the three round-2 `zkk2` programs, unchanged, over the folded
+kit corpus at seeds 1 to 6: zero divergences and zero disagreements for
+Rust, Node and Python at every seed, the bytes read equal to the
+criterion's. The round closes; the naming follows.
+
+### Naming (2026-10-31)
+
+On 2026-10-31 §10.4 took the `zikaron/2` digest
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a` as the
+digest of the core this law's core embeds, and §10.5 named the release
+digest `0xca0cfc1342c1e51b92acfb34b7fc1e8b5654b3a063e8a5585c26f0b253ca6a1d`,
+computed by `zikaron-conformance/criterion-digest-kit2.sh` over the four
+files of `zikaron-conformance/kit2-py/` (`zkk2.py`
+`87d790b88cce64dcd2a8a03d5fc6d82052058dde329ce84ecd46078d821deee9`,
+`zkk2doc.py`
+`1587474e3f3ecd79d67c249d2e37d4dbf7e734750b6e685c174c52b3f8d8e3ee`,
+`zkk2kit.py`
+`c492af409347d87631ecc3d26144305a2c562dc46a7d7a3e5dbe71a4f1805523`,
+`zkk2read.py`
+`afa4c91872a021126ce66cd1d9e289705b48de9140efd49080b295083f16c208`) and that
+`zikaron/2` digest. The four files are the files named on 2026-10-29 byte
+for byte; the digest moves because the embedded core's digest moved, and
+supersedes
+`0x6daf50a36b10d3cda520aea06961492c3a9de7f752db774fb953532c2ec7fd0e`, named
+on 2026-10-29 and unnamed by the revision at its round 0. The law's text at
+the naming has sha256
+`ebf2df3ad324e64359c057acd5a6c78cba3757cee4b70df69bf50ba294899130`. How it
+converged: the parent's three rounds (its record's naming section), in each
+of which the three implementers' `zkk2` programs read zero divergences and
+zero disagreements over the kit corpus at seeds 1 to 6 once brought to the
+text, the round-2 programs unchanged reading zero over the folded corpus;
+the kit corpus at seed 1 has 695 cases, checks 218; §10.1's fuzzing against
+the core named, Rust 4,000 grant checks, 1,500 chain checks and 1,500
+determinism runs, Node 6,000 kit inputs by both programs and 2,832
+determinism invocations, Python 3,000 inputs in 12,000 invocations, zero
+disagreements, beside round 1's 10,500, 12,000 and 32,000 against the
+checkpoint core; `BOUNDARY-AUDIT.md`'s kit2 arms not both-sided, 164 at seed
+1, the round-6 set and the parent's `elif`.
+
+## Revision of 2026-10-31: the directory original's name
+
+**Why the text moved.** The ZIKARON seat's proposal of 2026-10-31 (from the
+product's case Z-1, round r27, boards 599 and 601), written as a revision
+document at the judge's order: §4.2 admits kit paths from `a-z0-9._-` alone;
+§4.3's `files` row carries `name_md`, the name a file had before it was made
+a kit path, and a file under a directory original carries its path relative
+to that directory; the `contents` row had `content` and `path` alone. So a
+recorded directory's own name travelled nowhere, and a reader restoring
+names (§9) landed the top directory under its transliterated kit path. The
+bytes, the §4.4 step 5 digest and `KIT_OK` were unaffected; the gap was one
+of use: whoever receives a kit holding a directory original renames the top
+directory by hand, and the product, which reads the law, has no place to
+carry the name (the 0.1.x name table `files/zikaron-names.json` was a
+product convention outside the law, and the law took the names into the
+manifest for files only). The inverted form gives a directory original the
+carrier a file has: an optional `name_md` on its `contents` row, read by no
+predicate, so that every kit of this law can restore a directory's name, the
+product's and anyone's. Alternatives rejected: the top name as the first
+segment of each `files` row's `name_md` (changes the step-5 digest or asks
+step 5 to strip a segment, and breaks §9's "a name and never a path");
+`note_md` (prose, nothing to test); a separate names file (the manifest just
+absorbed the names); a manifest-level `directories` member (heavier than one
+member on the row that already identifies the directory). The revision is
+one in place under the standard's general rule 6: the law was named on
+2026-10-29 and 2026-10-31 and no release carries its core (ZIKARON 0.2.0
+waits on this round; the GALEED and ERAVON kit readers are not live), so the
+spec id stays `zikaron.kit/2` and §10.5 is renamed by the same act; once a
+release holds the core, a new member would need `zikaron.kit/3`, since the
+closed lists of `members` and `contents` refuse it.
+
+**What changed.** §4.3's `contents` row reads "exactly the members `content`
+(hex32), `path` (a kit path), and, optionally, `name_md` (prose string: for
+a directory original, the name the directory had before it was made a kit
+path, one name and never a path; a producer omits it where the kit path
+spells the name, and on a file original, whose `files` row carries the name;
+no rule tests this)"; the closed-list sentence of §4.3 covers the member as
+it covers `files`'s (a foreign member fails `contents`; a `name_md` that is
+not a string fails `contents`; form tested, value untested). §4.5 gains "The
+directory's own name travels as that `contents` row's `name_md`, read by no
+predicate of this law, so that a reader lands the directory under the name
+it had and its files under theirs." §9 "Restoring names" counts a `contents`
+row's `name_md` among the one-name values §4.3 tests nowhere and has the
+reader land a directory original under its row's `name_md` where present and
+under the last segment of its `path` otherwise. §4.4's seven steps, §4.1,
+§4.1a, §4.2, §5.1, §6 to §8 and §10.3 are unchanged; §10.5 returned to its
+unnamed form; §10.4 keeps the `zikaron/2` digest, that law and its core
+being untouched.
+
+**Where the drafting took a reading the proposal left open**, for the judge
+and the round-1 readers. The proposal leaves §5 unchanged, a package's
+`contents` rows being read under §4.3. §5.3 said `GP_OK` carries "the
+manifest's `contents` rows as given" and §5.2 step 8 "the `contents` rows";
+with a row that may carry `name_md`, "as given" would put the name into the
+result, which the core and the `grant-package` output line of
+`HARNESS-KIT2.md` do not do, each writing `content` and `path` (of the three
+implementations measured in the previous revision, Node's and Python's
+echoed the rows as given, which under the two-member row was the same two
+members, and Rust's would have; the reading moved each by one line). Round 0
+reads the result as carrying each row's `content` and `path` and writes it
+so in §5.2 step 8 and §5.3: the result is the verdict's data, digests the
+reader joins to the grant's `work` and the paths that hold them; the
+manifest the reader holds carries the names of files and directories alike;
+and no result row carries a file's `name_md` either. The alternative, the
+row as given, would move the core, the harness and every implementation for
+a value no consumer of the result reads. The package case
+`ok_directory_original_named` witnesses the reading taken.
+
+The core `kit2-py/zkk2kit.py` moved in its key-set constants and in
+`check_manifest`'s `contents` loop: a row is an object whose member set is
+`{content, path}` or `{content, path, name_md}`, and `name_md` where present
+is a prose string, each failure the rule `contents`; `zkk2.py`, `zkk2doc.py`
+and `zkk2read.py` are unchanged, and `verify_grant_package` builds its
+result from the `(content, path)` pairs as before. `HARNESS-KIT2.md` is
+unchanged. `kit2-py/NOTES.md` §7 records the reading.
+
+### Round 0: the checkpoint
+
+The three edits were applied with every existing passage drawn from the text
+and occurring once in it, and the touched paragraphs rewrapped at 76
+columns. The kit generator's predictor took the same member set and form
+test, `crow` and `assemble` carry a directory original's name, and the
+hand-built cases gained nine kits and two packages (706 cases at seed 1,
+from 695; checks 218): `ok_directory_original_named` and its one-file twin
+(the row carries the name, `KIT_OK`), `rule_contents_name_md_form` (an int)
+and `rule_contents_name_md_null` (`E_KIT_MANIFEST`, `contents`),
+`ok_directory_original_name_md_with_slash` (a `/` inside the name fails no
+rule), `ok_directory_original_name_md_redundant` (the name the path spells),
+`rule_contents_row_members_beyond_name_md` (`name_md` beside a foreign
+member fails), `ok_contents_file_original_name_md` (admitted on a file
+original, tested by nothing), `rule_contents_row_not_object` (the
+closed-list sentence's first arm, now a branch of its own), and the packages
+`ok_directory_original_named` (`GP_OK`, the result rows `content` and
+`path`) and `kit_manifest_contents_name_md_form` (`E_KIT_MANIFEST` with
+`contents` through step 1); the note of `rule_contents_row_members` names
+the three members. The core named on 2026-10-31 over the new corpus: 6
+divergences at seeds 1 to 6 and zero disagreements, the cases whose named
+row verifies (`ok_contents_file_original_name_md`,
+`ok_directory_original_name_md_redundant`,
+`ok_directory_original_name_md_with_slash`, `ok_directory_original_named`,
+`ok_directory_original_named_onefile`, and the package
+`ok_directory_original_named`) and nothing else, each read `E_KIT_MANIFEST`
+with `contents` by that core, as the proposal says of a core in the field.
+`compare-kit2.py` at seed 1, the criterion as candidate: zero divergences,
+zero disagreements, hand and code agreeing on every case (manifest sha256
+`0x110717729214831ecf609ba84370dcf946f03f71b4412e3c3fb99901ad9004e4`, bytes
+read `0x7ae4aee34513cf695954526822045e99cf5517f06f325e733deb97bd621d048d`);
+at seeds 2 to 6 zero and zero (bytes read
+`0x0914959100f363db9e3b83ed0b213df693f92a4d5eb98ef2cba23b0807010341`,
+`0xee95b203d2fcd85bbb91aa8b0651a315102adbddd31fa260faad4468d94929e6`,
+`0x64101e2c4f62dfcfc74f881c997a0b888f071b1088953ec9d631a5e4e81a3f8a`,
+`0x82aef93bb029189f84732d6bbe8841c11506359741e42d88b1e561ca7631d0c2`,
+`0xd7aa794b558fdaadda1b94b3603dcf5a67228201e3312856ca9385907593fb78`).
+`bcov.py kit2` at seed 1: 706 cases, 1356 arms, 164 not both-sided; at seeds
+2 to 6, 166, 165, 165, 166, 165; `BOUNDARY-AUDIT.md`'s subsection of this
+revision names the arms the moved loop adds and says each is taken on both
+sides.
+
+### Round 1: six seats, one fold
+
+Six seats at Court `54ef0317`: readers A (the text), D (the corpus and the
+comparator) and E (tooling, records and scripts), and the implementers Rust,
+Node and Python with their programs of the previous revision's round 2. The
+first measurement, programs unchanged, over the round-0 kit corpus: 6
+divergences and zero disagreements at every seed 1 to 6 for each of the
+three, the six cases round 0 added whose named row verifies (`kits/k049`,
+`k050`, `k053`, `k054`, `k056` and `packages/g035`), one class resting on
+§4.3's member list, as the round expected; brought to the text, zero
+divergences and zero disagreements at every seed for each. Probes against
+the criterion as a black box, `name_md` of every JSON type on directory and
+file originals in directory kits, one-file kits and packages, foreign
+members beside it, rows failing another test of the rule, twins, `GP_OK` and
+`E_GP_CONTENT` over named rows, determinism: Rust 13,226 cases with 1,500
+reruns and 1,000 shuffled twins, 15,726 invocations per program; Node 9,119
+cases, 20,854 invocations; Python 7,454 inputs, 29,816 invocations; zero
+disagreements, panics, hangs or nondeterministic answers; each seat
+confirmed that the order of tests within the row is unobservable (one rule
+name is the whole subject), that `GP_OK` rows carry `content` and `path`,
+and that `E_GP_CONTENT`'s subject is the row's `path`. Every seat reproduced
+round 0's counts and digests; E's manifest digests at seeds 2 to 6 and the
+per-case witnesses of the three new branch points are in its report.
+
+**One `[load-bearing]` item, reported by all six seats.** §4.3's `contents`
+row said "rows distinct; sorted by `content` then `path`". With `name_md`
+outside the sort key, two rows of one `content` and `path` that differ in
+`name_md`, or in whether they carry it, are distinct rows and sorted with a
+tie, so the text gave `KIT_OK` (through §5.3, a `GP_OK` with two identical
+result rows, and under §9 one directory original with two names), while the
+core and the generator's predictor key distinctness on the pair and give
+`E_KIT_MANIFEST` with `contents`; no case witnessed the boundary (A's mutant
+M8, D's mutant B, Python's twins mutant and Node's literal program pass
+every seed). Folded as text, the core and predictor unchanged and no answer
+of the criterion moved: "no two rows share both `content` and `path`,
+whatever their `name_md`; sorted by `content` then `path`; may be empty".
+The inverted form, every seat's: a row's identity is its sort key, as
+`files`'s "paths distinct" already is, so no optional member of a row, this
+one or a later one, can make two rows of one original.
+
+**Text items folded.** §9 "Restoring names" (A, Rust, Node, Python, D, E):
+one carrier per kind of original, the reader taking a file's name from its
+`files` row alone and a directory original's from its `contents` row, stated
+in reader voice ("a `files` row's `name_md` is `/`-separated where the row
+lies under a directory original …; a `contents` row's `name_md` is one name
+wherever its row lies, which §4.3 tests nowhere, and names a directory
+original alone, a file original's name being its `files` row's; … restores a
+file original that lies under a directory original, on its own, under the
+last segment of its `files` row's name"), since a file original's `contents`
+row may carry a `name_md` no rule tests
+(`ok_contents_file_original_name_md`) and a `contents` row of a file
+original under a directory original fell into the `/`-separated clause by
+position. §4.3's parenthesis (A, Python): "prose string; data for readers,
+read by no predicate of this law" first, so that no descriptive clause reads
+as a test, the omission clause by "the last segment of its `path`" (§9's
+fallback), and a `contents` row's `name_md` on a file original "naming
+nothing (§9)". §4.5 (Rust): "with the names their `files` rows' `name_md`
+restore". `BOUNDARY-AUDIT.md` (E): the kit2 classes name their arms by
+function and source text where they named line numbers that round 0's
+constant line moved; the revision's subsection says two branch points
+replace the loop's first test and one is added after the `path` test, and
+gives the case count per seed. This record's round 0 (E, Node): the sixth
+divergent case, the package `ok_directory_original_named`; the previous
+implementations echoed the rows as given, which under the two-member row was
+the same two members. `kit2-py/NOTES.md` §7 records that distinctness reads
+the pair. **Not taken.** Python's general rule for §1 ("a list this law
+sorts holds no two elements equal on its keys"): each sorted list of §4.3
+already states its distinctness over its keys, and the row's own sentence is
+where an implementer reads it. The stricter form A, D and Python considered,
+refusing `name_md` on a file original's row: it would move the core and flip
+`ok_contents_file_original_name_md` for nothing the reader rule does not
+give; the judge's proposal admits the member on any row and places the name
+in the `files` row, and the text now says what a reader does with it.
+**Tooling.** The randomized lawful kits give half their directory originals
+a random `name_md` (A, D), so seeds 2 to 6 exercise the member beyond the
+hand-built cases; the naming script's guard and heading (E) follow the
+record's structure and name the revision.
+
+**Corpus.** Eleven kit cases and one package case (718 cases at seed 1, from
+706; kits 206, packages 37, checks 218): the twins
+`rule_contents_rows_share_content_and_path_one_named`, its tie-order twin
+`rule_contents_rows_share_content_and_path_bare_first`,
+`rule_contents_rows_share_content_and_path_names_differ` and the package
+`kit_manifest_contents_rows_share_content_and_path`, each `E_KIT_MANIFEST`
+with `contents` (D's k057 and k058, Python's and Node's twin forms); the
+untested names `ok_directory_original_name_md_empty`, `_dot` and `_dotdot`,
+`KIT_OK` (A's P6 to P8, D's k059 and k060, Python's mutant); and D's
+`content_named_directory_mismatch` (`E_KIT_CONTENT` with `work`),
+`rule_contents_named_row_unlisted_path`,
+`rule_contents_named_file_original_sha_mismatch`,
+`ok_contents_file_original_under_directory_name_md` (a `contents` row's
+`name_md` of `../Another Cut.bin` on a file original under a directory
+original, `KIT_OK`) and `rule_order_contents_name_md_before_note`, each
+catching one of D's mutants C to G that the round-0 corpus let through at
+every seed; the note of `rule_contents_duplicate_rows` names the pair.
+`compare-kit2.py` at seed 1, the criterion as candidate: zero divergences,
+zero disagreements, hand and code agreeing on every case (manifest sha256
+`0xfb012418cef9fb4766a6c8000b896d9e3cc52e7e0e6b06a455b8b7de8b447563`, bytes
+read `0x074b2734762b72061b8176d91dbb772bf323129719cbe43822ab12ab1802a553`);
+at seeds 2 to 6 zero and zero (bytes read
+`0xa4384dc4f4f6d2dd8f7db3c0b0c9f4f3affd534effb383de381e60101c2cb181`,
+`0x64fa51b497dd31d7c8282ac6e0c3a5c3a7392bcc47091fd0e7a98e91270d119d`,
+`0xacfe62550bccdebd78fd6283f826d0e808e51baeb33cac5bfc992420981ada59`,
+`0x3378182f164413f7706c674dff3b6ca6ee330de53136d7ef0471d5a927fd9d7b`,
+`0xb91f43d2771978ee16b784bbcc36017ad31742fb1a8910393af873c82abfe29b`). The
+core named on 2026-10-31 over the folded corpus: 16/15/18/15/14/15
+divergences at seeds 1 to 6 and zero disagreements, every case whose
+`contents` row carries a string `name_md` and passes the row's rule, the
+hand-built `content_named_directory_mismatch`,
+`ok_contents_file_original_name_md`,
+`ok_contents_file_original_under_directory_name_md`,
+`ok_directory_original_name_md_dot`, `ok_directory_original_name_md_dotdot`,
+`ok_directory_original_name_md_empty`,
+`ok_directory_original_name_md_redundant`,
+`ok_directory_original_name_md_with_slash`, `ok_directory_original_named`,
+`ok_directory_original_named_onefile` and the randomized kits whose
+directory originals are named (5/4/7/4/3/4 at seeds 1 to 6), each read
+`E_KIT_MANIFEST` with `contents` by that core. `bcov.py kit2` at seed 1: 718
+cases, 1356 arms, 164 not both-sided, the missed set round 0's; at seeds 2
+to 6, 168, 165, 165, 166, 166: the `kit2-py` arms' missed set is seed 1's at
+every seed, and the parent cores' arms vary with the randomized kits'
+entries, whose random draws the directory names moved (`zk2entry.py`'s
+optional-member tests at seed 2, where one arm is reached by no case and the
+measure counts 1355 arms; `zkcanon.py`'s `\r` escape at seed 6), joining the
+`impl-py` variation across seeds seen before.
+
+**The closing measurement.** The three round-1 `zkk2` programs, unchanged,
+over the folded kit corpus at seeds 1 to 6: zero divergences and zero
+disagreements for Rust, Node and Python at every seed, the bytes read equal
+to the criterion's. The round closes; the naming follows.
+
+### Naming (2026-10-31, the directory original's name)
+
+On 2026-10-31 §10.5 named the release digest
+`0xa1eca3cb48587edbe35ee238b05608bd67a00af55d9a5c476e9fd950270c788f`,
+computed by `zikaron-conformance/criterion-digest-kit2.sh` over the four
+files of `zikaron-conformance/kit2-py/` (`zkk2.py`
+`87d790b88cce64dcd2a8a03d5fc6d82052058dde329ce84ecd46078d821deee9`,
+`zkk2doc.py`
+`1587474e3f3ecd79d67c249d2e37d4dbf7e734750b6e685c174c52b3f8d8e3ee`,
+`zkk2kit.py`
+`319dc3468be4044c8d4ef5ca83dd09ba48519cce24b180b4f5f42e09cf86a6b1`,
+`zkk2read.py`
+`afa4c91872a021126ce66cd1d9e289705b48de9140efd49080b295083f16c208`) and the
+`zikaron/2` digest §10.4 carries,
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a`, named
+in that law's §12.5 on 2026-10-31 and untouched by this revision. `zkk2.py`,
+`zkk2doc.py` and `zkk2read.py` are the files named on 2026-10-31 byte for
+byte; `zkk2kit.py` moved in `check_manifest`'s `contents` loop as the rounds
+above say. The digest supersedes
+`0xca0cfc1342c1e51b92acfb34b7fc1e8b5654b3a063e8a5585c26f0b253ca6a1d`, named
+on 2026-10-31 and unnamed by this revision at its round 0. The law's text at
+the naming has sha256
+`4edfa20826a71bc74fdd62ea52c36d29f5e2f8ca92017bb7efa41f34a5d31161`. How it
+converged: a round 0 (the ZIKARON seat's proposal applied to §4.3, §4.5 and
+§9, the reading taken in §5.2 step 8 and §5.3, the core, the predictor and
+the corpus, Court `54ef0317`) and a round 1 of six seats (readers A, D and
+E, implementers Rust, Node and Python) whose one `[load-bearing]` item moved
+a sentence of §4.3's `contents` row and no answer of the core, folded once
+with the text items and twelve cases (Court `da537319`); the three
+implementers' programs of the previous revision, unchanged, read six
+divergences at every seed over the round-0 corpus, the cases round 0 added
+whose named row verifies, and brought to the text read zero; after the fold
+the three round-1 programs, unchanged, read zero divergences and zero
+disagreements over the folded corpus at seeds 1 to 6, the bytes read equal
+to the criterion's; the comparator with the criterion as candidate read zero
+at every seed of both rounds, hand and code agreeing on every case. The kit
+corpus at seed 1 has 718 cases, checks 218. §10.1's fuzzing against the core
+named, the probes of round 1 with the criterion as a black box: Rust 13,226
+cases with 1,500 reruns and 1,000 shuffled twins, 15,726 invocations per
+program and 31,452 in all; Node 9,119 cases in 20,854 invocations; Python
+7,454 inputs in 29,816 invocations; zero disagreements, panics, hangs or
+nondeterministic answers; counted, as the namings of 2026-10-29 and
+2026-10-31 count them, with the previous revisions' probes against the cores
+this one descends from, which their naming sections carry.
+`BOUNDARY-AUDIT.md`'s kit2 arms not both-sided, 164 at seed 1, the set of
+the revision of 2026-10-30.

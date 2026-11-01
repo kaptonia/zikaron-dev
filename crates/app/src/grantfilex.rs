@@ -238,8 +238,9 @@ pub fn export(_pass: &crate::exitgate::Pass, home: &Home, id: &str, folder: &Pat
         }
         Pick::Listed => {
             let t = zikaron_seal::records::take(&crate::recordsx::read(&crate::home::machine_dir()?)?, &mine, &work);
+            let left_out = zikaron_glue::grantfile::left_out(&work, t.original.is_some(), t.left_out);
             parts.original = t.original;
-            (t.taken, t.left_out)
+            (t.taken, left_out)
         }
     };
     let delivered = parts.original.is_some();

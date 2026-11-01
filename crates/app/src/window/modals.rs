@@ -42,7 +42,6 @@ impl Win {
         self.ux.u3.sending = None;
         self.ux.u3.bump_press = None;
         self.ux.u3.form = None;
-        self.ux.u3.succeed_confirm = false;
         self.ux.u3.kit_pick = None;
         self.ux.u3.work_pick = false;
         self.clash_modal = false;
@@ -316,7 +315,6 @@ impl Win {
             None => {}
         }
         match self.ux.u3.form {
-            Some(U3Form::Succeed) => self.succeed_sheet(ctx, now),
             Some(U3Form::Annotate) => self.annotate_sheet(ctx, now),
             None => {}
         }
@@ -386,7 +384,16 @@ impl Win {
         self.sheets_clear();
         self.ux.rotate_open = true;
         self.ux.rot_words = 0;
+        self.ux.rot_to_given = false;
+        self.ux.rot_new_words = false;
+        self.ux.rot_addr.clear();
+        self.ux.rot_asked.clear();
+        self.shell.rot_vetted = None;
         self.rot_pending_read();
+        // What stands is read off the ledger's table: one not read yet is read now.
+        if self.shell.rows.is_none() {
+            let _ = apply(&mut self.shell, Action::ReadLedger);
+        }
         self.act(Action::Rotate { step: crate::action::RotateStep::Look }, now);
     }
 
@@ -399,33 +406,49 @@ impl Win {
         self.ux.rot_unhomed = self.shell.identities.as_ref().and_then(|r| r.now()).is_some_and(|(r, _)| r.seats().into_iter().any(|s| !crate::action::holds_ledger(r, s)));
     }
 
-    /// The key change (`rotatex`): four steps each with where it stands (new key and book, the new key's fees, the
-    /// change written, on chain and taken up), read off the register, the ledger and the chain, and one key that takes
-    /// the next step. Before a change: where the next key comes from (the same words, new words copied first, or a key
-    /// drawn for an identity of one key).
+    /// The key change (`rotatex`). First what stops it starting: entries off chain, a chain whose succession book does
+    /// not read; each says so and where to go. Then how: a key made here (from the same words or new ones; an identity
+    /// of one key has it drawn) or a given address (asked of, confirmed). Then its steps, each with where it stands, read
+    /// off the register, the ledger and the chain, and one key that takes the next step.
     fn rotate_sheet(&mut self, ctx: &egui::Context, now: f64) {
         use crate::action::RotateStep;
         use crate::rotatex::{Source, Stage};
         if !self.ux.rotate_open {
             return;
         }
-        let stage = crate::action::rotation_stage(&self.shell).unwrap_or(Stage::Ready);
+        let mut stage = crate::action::rotation_stage(&self.shell).unwrap_or(Stage::Ready);
+        // A change done before "change key" was pressed is behind this one, unless the ledger went with it.
+        if stage == Stage::Done && !self.ux.rot_walked && self.shell.handed.is_none() {
+            stage = crate::action::start_stage(&self.shell).unwrap_or(Stage::Ready);
+        }
         let busy = self.shell.tasks.in_flight(crate::task::Kind::Rotate) || self.shell.tasks.in_flight(crate::task::Kind::Anchor);
         let words = self.shell.identities.as_ref().and_then(|r| r.now()).map(|(r, _)| r.kind() == crate::identity::Kind::Words).unwrap_or(false);
-        let next = self.shell.identities.as_ref().and_then(|r| r.now()).and_then(|(r, s)| r.office(s)).and_then(|o| o.next).map(crate::key::Address);
+        let made = self.shell.identities.as_ref().and_then(|r| r.now()).and_then(|(r, s)| r.office(s)).and_then(|o| o.next).map(crate::key::Address);
+        let handed = self.shell.handed.as_deref().and_then(crate::key::Address::parse);
+        let given = self.shell.rot_given.or(handed);
+        let next = made.or(given);
         let fresh = self.shell.new_words.as_ref().map(|f| (f.words(), f.picks));
         // A seat of this identity with no ledger: new words move its address (said before the words are confirmed).
         let unhomed = self.ux.rot_unhomed;
         let pending = self.ux.rot_pending;
-        let (mut go, mut close, mut look) = (None::<Action>, false, false);
+        let (mut go, mut close, mut look, mut to_chain, mut back) = (None::<Action>, false, false, false, false);
         let at = stage.step().unwrap_or(0);
+        let addr = crate::key::Address::parse(&self.ux.rot_addr);
+        let confirming = stage == Stage::Ready && self.ux.rot_to_given && addr.is_some() && addr == self.shell.rot_vetted;
+        let refused = if !busy && self.ux.rot_to_given && !self.ux.rot_asked.is_empty() && self.ux.rot_asked == self.ux.rot_addr.trim() {
+            self.shell.failed.get(&crate::task::Kind::Rotate).map(|f| f.human().to_string())
+        } else {
+            None
+        };
+        let spec = sheet::Spec::new("rotate", tk::SHEET_W);
+        let spec = if matches!(stage, Stage::Owed { .. } | Stage::Bookless { .. } | Stage::Ready) && self.ux.rot_words == 0 { spec.keys_above(tk::S5) } else { spec };
         let out = sheet::show(
             ctx,
-            sheet::Spec::new("rotate", tk::SHEET_W),
+            spec,
             self,
             |ui, me| {
-                sheet::title(ui, t(Key::RotTitle), "");
                 if me.ux.rot_words > 0 {
+                    sheet::title(ui, t(Key::RotTitle), "");
                     if unhomed {
                         card::form(ui, |ui, f| f.note(ui, t(Key::RotUnhomedNote)));
                     }
@@ -443,24 +466,79 @@ impl Win {
                     });
                     return;
                 }
-                card::form(ui, |ui, f| {
-                    if let Stage::Owed { n } = &stage {
-                        f.note(ui, &format!("{} ({n})", t(Key::FaultWhatRotateOwed)));
+                match &stage {
+                    Stage::Owed { n } => {
+                        sheet::title(ui, t(Key::RotOwedTitle), "");
+                        ui.add_space(tk::S2 - 6.0);
+                        paint::text(ui, t(Key::RotOwedLede), Type::Body, c(C::Ink2));
+                        ui.add_space(tk::S4 - tk::S3);
+                        zikaron_ui::sheetparts::fact(ui, t(Key::ItemUnanchored), &fill1(Key::U3EntriesCount, &n.to_string()));
                         return;
                     }
+                    Stage::Bookless { chains } => {
+                        sheet::title(ui, t(Key::RotBooklessTitle), "");
+                        ui.add_space(tk::S4 - 6.0);
+                        ui.spacing_mut().item_spacing.y = tk::S2;
+                        for (chain, _) in chains {
+                            zikaron_ui::sheetparts::fact(ui, &fill1(Key::ChainNumbered, &chain.to_string()), "");
+                        }
+                        return;
+                    }
+                    Stage::Ready if confirming => {
+                        sheet::title(ui, t(Key::RotConfirmTitle), "");
+                        card::form(ui, |ui, f| {
+                            let hex = addr.map(|a| a.hex()).unwrap_or_default();
+                            let _ = f.info(ui, t(Key::RotNewKey), card::Show::Mono(&format!("{}\u{2026}{}", &hex[..hex.len().min(6)], &hex[hex.len().saturating_sub(4)..])));
+                            let _ = f.info(ui, t(Key::RotConfirmHow), card::Show::Text(t(Key::RotConfirmGiven)));
+                        });
+                        ui.add_space(tk::S2 - tk::S3);
+                        paint::text(ui, t(Key::RotConfirmWarn), Type::Small, c(C::Ink2));
+                        return;
+                    }
+                    Stage::Ready => {
+                        sheet::title(ui, t(Key::RotTitle), "");
+                        card::form(ui, |ui, f| {
+                            for (to_given, key) in [(false, Key::RotModeLocal), (true, Key::RotModeGiven)] {
+                                let on = me.ux.rot_to_given == to_given;
+                                let (row, _) = f.line(ui, None, t(key), "", false, false, c(C::Ink), |ui| zikaron_ui::sheetparts::radio(ui, if to_given { "rot-given" } else { "rot-local" }, on));
+                                let hit = ui.interact(row.rect, egui::Id::new(("rot-mode", to_given)), egui::Sense::click());
+                                if hit.clicked() {
+                                    me.ux.rot_to_given = to_given;
+                                }
+                                let _ = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            }
+                        });
+                        ui.add_space(14.0 - tk::S3);
+                        if me.ux.rot_to_given {
+                            fields::stack(ui, |ui, st| {
+                                let line = refused.as_deref().map(|s| (s, true));
+                                st.field(ui, t(Key::RotNewKey), None, line, |ui, w| fields::line(ui, &mut me.ux.rot_addr, "0x\u{2026}", w, fields::Look { mono: true, bad: refused.is_some(), ..Default::default() }));
+                            });
+                        } else if words {
+                            fields::stack(ui, |ui, st| {
+                                st.field(ui, t(Key::RotSource), None, None, |ui, _| {
+                                    let cells = [t(Key::RotSourceSame).into(), t(Key::RotSourceNew).into()];
+                                    if let Some(i) = seg::seg(ui, "rot-source", &cells, usize::from(me.ux.rot_new_words)) {
+                                        me.ux.rot_new_words = i == 1;
+                                    }
+                                });
+                            });
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
+                sheet::title(ui, t(Key::RotTitle), "");
+                card::form(ui, |ui, f| {
                     if stage == Stage::Behind {
                         f.note(ui, t(Key::FaultWhatAuditBehind));
                         return;
                     }
-                    if let Stage::Bookless { chains } = &stage {
-                        let named: Vec<String> = chains.iter().map(|(c, _)| c.to_string()).collect();
-                        f.note(ui, &format!("{} ({})", t(Key::FaultWhatRotateBookless), named.join(", ")));
-                        return;
-                    }
-                    let steps = [Key::RotStepKey, Key::RotStepGas, Key::RotStepWrite, Key::RotStepChain];
+                    // A key not made here takes no fees from here.
+                    let steps = [(1, Key::RotStepKey), (2, Key::RotStepGas), (3, Key::RotStepWrite), (4, Key::RotStepChain)];
                     if at > 0 {
-                        for (i, k) in steps.iter().enumerate() {
-                            let n = i + 1;
+                        for (n, k) in steps.iter().filter(|(n, _)| given.is_none() || *n != 2) {
+                            let n = *n;
                             let (mark, said) = if n < at || stage == Stage::Done {
                                 (Mark::Ok, String::new())
                             } else if n == at {
@@ -504,33 +582,59 @@ impl Win {
                     return;
                 }
                 match &stage {
-                    Stage::Owed { .. } | Stage::Bookless { .. } | Stage::Done => close = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked(),
+                    Stage::Done => close = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked(),
+                    Stage::Owed { .. } => {
+                        to_chain = page::Page::new().primary(ui, t(Key::GoAnchor)).1.clicked();
+                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                    }
+                    Stage::Bookless { .. } => {
+                        look = page::Page::new().primary_with(ui, t(Key::RotCheck), !busy).1.clicked();
+                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                    }
                     Stage::Behind => {
                         if page::Page::new().primary_with(ui, t(Key::DoReconcile), !busy && !me.shell.tasks.in_flight(crate::task::Kind::Audit)).1.clicked() {
                             go = Some(Action::Audit);
                         }
                     }
                     Stage::Unread { .. } => look = key::key(ui, t(Key::RotCheck), Role::Secondary, !busy).clicked(),
-                    Stage::Ready if words => {
-                        if page::Page::new().primary_with(ui, t(Key::RotSourceSame), !busy).1.clicked() {
-                            go = Some(Action::Rotate { step: RotateStep::Begin { source: Source::SameWords, answers: Vec::new() } });
+                    Stage::Ready if confirming => {
+                        if key::key(ui, t(Key::RotConfirmTitle), Role::Commit, !busy).clicked() {
+                            go = Some(Action::Rotate { step: RotateStep::Hand { to: me.ux.rot_addr.trim().to_string() } });
                         }
-                        // New words another seat already moved to are taken up as they are, not made again.
-                        if key::key(ui, t(Key::RotSourceNew), Role::Secondary, !busy).clicked() {
-                            if pending {
-                                go = Some(Action::Rotate { step: RotateStep::Begin { source: Source::NewWords, answers: Vec::new() } });
-                            } else {
-                                go = Some(Action::NewIdentity);
-                                me.ux.rot_words = 1;
-                                me.ux.rot_words_open = false;
-                                me.ux.rot_confirm = Default::default();
-                            }
+                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        back = foot_left(ui, t(Key::WizPrev));
+                    }
+                    Stage::Ready if me.ux.rot_to_given => {
+                        if page::Page::new().primary_with(ui, t(Key::WizardNext), addr.is_some() && !busy).1.clicked() {
+                            me.ux.rot_asked = me.ux.rot_addr.trim().to_string();
+                            go = Some(Action::Rotate { step: RotateStep::Vet { to: me.ux.rot_asked.clone() } });
                         }
+                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
                     }
                     Stage::Ready => {
-                        if page::Page::new().primary_with(ui, t(Key::RotStart), !busy).1.clicked() {
-                            go = Some(Action::Rotate { step: RotateStep::Begin { source: Source::Drawn, answers: Vec::new() } });
+                        let new_words = words && me.ux.rot_new_words;
+                        if page::Page::new().primary_with(ui, t(if new_words { Key::WizardNext } else { Key::RotStart }), !busy).1.clicked() {
+                            // New words another seat already moved to are taken up as they are, not made again.
+                            let source = if !words {
+                                Some(Source::Drawn)
+                            } else if !new_words {
+                                Some(Source::SameWords)
+                            } else if pending {
+                                Some(Source::NewWords)
+                            } else {
+                                None
+                            };
+                            match source {
+                                Some(source) => go = Some(Action::Rotate { step: RotateStep::Begin { source, answers: Vec::new() } }),
+                                None => {
+                                    go = Some(Action::NewIdentity);
+                                    me.ux.rot_words = 1;
+                                    me.ux.rot_words_open = false;
+                                    me.ux.rot_confirm = Default::default();
+                                }
+                            }
                         }
+                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
                     }
                     Stage::Declare { chain } => {
                         if page::Page::new().primary_with(ui, t(Key::RotGo), !busy).1.clicked() {
@@ -556,16 +660,17 @@ impl Win {
                         look = key::key(ui, t(Key::RotCheck), Role::Secondary, !busy).clicked();
                     }
                     Stage::Accede { chain } => {
-                        if page::Page::new().primary_with(ui, t(Key::RotGo), !busy).1.clicked() {
+                        if page::Page::new().primary_with(ui, t(Key::RotAccede), !busy).1.clicked() {
                             go = Some(Action::Rotate { step: RotateStep::Accede { chain: *chain } });
                         }
                     }
                 }
-                if next.is_some() && foot_left(ui, t(Key::RotCancel)) {
-                    go = Some(Action::Rotate { step: RotateStep::Cancel });
-                }
-                if !matches!(stage, Stage::Owed { .. } | Stage::Bookless { .. } | Stage::Done) {
+                // Beside the main key, before the row turns to its left edge: laid after it, this key ran off the sheet.
+                if !matches!(stage, Stage::Owed { .. } | Stage::Bookless { .. } | Stage::Ready | Stage::Done) {
                     close |= key::key(ui, t(Key::WizLater), Role::Secondary, true).clicked();
+                }
+                if !matches!(stage, Stage::Ready) && handed.is_none() && next.is_some() && foot_left(ui, t(Key::RotCancel)) {
+                    go = Some(Action::Rotate { step: RotateStep::Cancel });
                 }
             },
         );
@@ -578,12 +683,22 @@ impl Win {
             }
             return;
         }
+        if to_chain {
+            self.ux.rotate_open = false;
+            self.ux.rotate_put_away = true;
+            self.go(Place::View(crate::nav::View::Works, crate::nav::tab::WORKS_PENDING), now);
+            return;
+        }
+        if back {
+            self.shell.rot_vetted = None;
+        }
         if look {
             self.act(Action::Rotate { step: RotateStep::Look }, now);
         }
         if let Some(a) = go {
-            let begin = matches!(a, Action::Rotate { step: RotateStep::Begin { .. } | RotateStep::Cancel });
+            let begin = matches!(a, Action::Rotate { step: RotateStep::Begin { .. } | RotateStep::Hand { .. } | RotateStep::Cancel });
             let wrote = matches!(a, Action::Rotate { step: RotateStep::Write });
+            self.ux.rot_walked |= matches!(a, Action::Rotate { step: RotateStep::Begin { .. } | RotateStep::Hand { .. } | RotateStep::Declare { .. } | RotateStep::Fund { .. } | RotateStep::Write | RotateStep::Accede { .. } });
             self.act(a, now);
             if begin {
                 self.ux.rot_words = 0;
@@ -1350,102 +1465,6 @@ impl Win {
         );
         if close || out.esc {
             self.clash_modal = false;
-        }
-    }
-
-    /// Change key or hand over. Step one: the new key's address (scanned once well formed; a key that has sent
-    /// anchors cannot be chosen), the kind and a statement. Step two: what will be written, the address under
-    /// details, "back", and the commit.
-    fn succeed_sheet(&mut self, ctx: &egui::Context, now: f64) {
-        let to = self.typed.sc_to.trim().to_string();
-        let formed = crate::key::Address::parse(&to).is_some();
-        let busy = self.shell.tasks.in_flight(crate::task::Kind::Sighting);
-        if formed && self.sighting_now().is_none() && !busy && self.ux.u3.sighting_asked.as_deref() != Some(to.as_str()) {
-            self.ux.u3.sighting_asked = Some(to.clone());
-            self.auto(Action::LookAtKey { to: to.clone() }, now);
-        }
-        let sighting = self.sighting_now();
-        let failed = self.shell.failed.get(&crate::task::Kind::Sighting).filter(|_| self.ux.u3.sighting_asked.as_deref() == Some(to.as_str()) && sighting.is_none() && !busy).cloned();
-        let clean = matches!(sighting, Some((_, 0, _)));
-        let words: Vec<&str> = crate::succeedx::KINDS.iter().map(|k| crate::succeedx::kind_words(k).unwrap_or(k)).collect();
-        let kind_now = crate::succeedx::KINDS.iter().position(|k| *k == self.typed.sc_kind.trim());
-        let step = self.ux.u3.succeed_confirm;
-        let kind_words = kind_now.map(|i| words[i].to_string()).unwrap_or_default();
-        let say = if self.typed.sc_statement.trim().is_empty() { kind_words.clone() } else { self.typed.sc_statement.trim().to_string() };
-        let (mut next, mut back, mut close, mut commit) = (false, false, false, false);
-        let mut picked: Option<usize> = None;
-        let slide = if step { sheet::Slide::Forward } else { sheet::Slide::Back };
-        let out = sheet::show(
-            ctx,
-            sheet::Spec::new("succeed", tk::SHEET_W).step(u64::from(step), slide),
-            self,
-            |ui, me| {
-                sheet::title(ui, t(Key::TagHandover), "");
-                fields::stack(ui, |ui, st| {
-                    if !step {
-                        // What the scan of the new key found stands under its field.
-                        let found = if busy && formed {
-                            Some((t(Key::VaultBusy).to_string(), false))
-                        } else if let Some((_, anchors, _)) = &sighting {
-                            Some((fill1(Key::SaidSighting, &anchors.to_string()), *anchors != 0))
-                        } else {
-                            failed.as_ref().map(|f| (f.human().to_string(), true))
-                        };
-                        let bad = found.as_ref().is_some_and(|(_, b)| *b);
-                        st.field(ui, t(Key::U3HandTo), None, found.as_ref().map(|(s, bad)| (s.as_str(), *bad)), |ui, w| fields::line(ui, &mut me.typed.sc_to, "0x\u{2026}", w, fields::Look { mono: true, bad, ..Default::default() }));
-                        st.field(ui, t(Key::U3HandKind), None, None, |ui, _| {
-                            let items: Vec<menu::Item> = words.iter().enumerate().map(|(i, w)| menu::Item::Row(menu::Row { label: w, check: Some(kind_now == Some(i)), ..Default::default() })).collect();
-                            let shown = if kind_now.is_some() { kind_words.as_str() } else { t(Key::U3HandKindPick) };
-                            picked = menu::menu_key(ui, "succeed-kind", shown, true, 160.0, &items);
-                        });
-                        st.field(ui, t(Key::U3HandSay), Some(t(Key::U3Optional)), None, |ui, w| fields::line(ui, &mut me.typed.sc_statement, "", w, fields::Look::default()));
-                    } else {
-                        // What will be written, the new key's address among it (copied from its row).
-                        let mut copied = None;
-                        zikaron_ui::fields::rows(ui, |ui, f| {
-                            copied = f.info(ui, t(Key::U3HandTo), card::Show::Short(&to));
-                            let _ = f.info(ui, t(Key::U3HandKind), if kind_words.is_empty() { card::Show::Empty(t(Key::Nothing)) } else { card::Show::Text(&kind_words) });
-                            // An empty statement is written as the kind's plain words: shown so, in the quiet ink.
-                            let _ = f.info(ui, t(Key::U3HandSay), match (say.is_empty(), me.typed.sc_statement.trim().is_empty()) {
-                                (true, _) => card::Show::Empty(t(Key::Nothing)),
-                                (false, true) => card::Show::Empty(&say),
-                                (false, false) => card::Show::Text(&say),
-                            });
-                        });
-                        tell_copied(ui.ctx(), copied);
-                    }
-                });
-            },
-            |ui, _me| {
-                if !step {
-                    next = page::Page::new().primary_with(ui, t(Key::WizardNext), clean && kind_now.is_some()).1.clicked();
-                    close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
-                } else {
-                    commit = page::Pen::new().press(ui, t(Key::U3SucceedGo), true).clicked();
-                    close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
-                    back = foot_left(ui, t(Key::WizPrev));
-                }
-            },
-        );
-        if let Some(i) = picked {
-            self.typed.sc_kind = crate::succeedx::KINDS[i].to_string();
-        }
-        if next {
-            self.ux.u3.succeed_confirm = true;
-        }
-        if back {
-            self.ux.u3.succeed_confirm = false;
-        }
-        if close || out.esc {
-            self.ux.u3.form = None;
-            self.ux.u3.succeed_confirm = false;
-        } else if commit {
-            self.ux.u3.form = None;
-            self.ux.u3.succeed_confirm = false;
-            // The effective time is left empty for the action layer to fill with now; an empty statement gets the
-            // kind's plain words.
-            let a = Action::Succeed { to, kind: self.typed.sc_kind.trim().to_string(), effective: String::new(), statement_md: self.typed.sc_statement.clone() };
-            self.act(a, now);
         }
     }
 

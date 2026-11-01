@@ -255,27 +255,42 @@ fn succession_to(e: &Entry) -> Option<&str> {
 
 // ───────────────────────── §7.4 ─────────────────────────
 
-/// A key's retirement (§7.4): the smallest `blockTimestamp` of the records, any sender and any verdict, whose
-/// `hash` is the `entry_id` of a byte string of the segment's pile passing §4.3 that is a `succession` or a
-/// `migration` signed by that key.
-pub fn retirements(entries: &[Entry], anchors: &[AnchorRec]) -> HashMap<String, u64> {
+/// A key's handing off as §7.4 reads it: its retirement and, at that second, its retiring seq.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retirement {
+    /// The smallest `blockTimestamp` of the records, any sender and any verdict, whose `hash` is the `entry_id` of
+    /// a byte string of the segment's pile passing §4.3 that is a `succession` or a `migration` signed by the key.
+    pub at: u64,
+    /// The smallest `seq` among those byte strings that a record of the second `at` anchors.
+    pub seq: u64,
+}
+
+/// The retirement of every key the anchor set retires (§7.4), on any chain.
+pub fn retirements(entries: &[Entry], anchors: &[AnchorRec]) -> HashMap<String, Retirement> {
     let by_id: HashMap<&str, &Entry> = entries.iter().map(|e| (e.id_hex.as_str(), e)).collect();
-    let mut ret: HashMap<String, u64> = HashMap::new();
+    let mut ret: HashMap<String, Retirement> = HashMap::new();
     for a in anchors {
         let Some(e) = by_id.get(a.hash.as_str()) else { continue };
         if !matches!(e.kind, EntryType::Succession | EntryType::Migration) {
             continue;
         }
-        let t = ret.entry(e.author.clone()).or_insert(a.block_timestamp);
-        *t = (*t).min(a.block_timestamp);
+        let now = Retirement { at: a.block_timestamp, seq: e.seq };
+        ret.entry(e.author.clone()).and_modify(|r| *r = (*r).min_by_key_pair(now)).or_insert(now);
     }
     ret
 }
 
+impl Retirement {
+    /// The earlier second and, within one second, the lower seq.
+    fn min_by_key_pair(self, o: Retirement) -> Retirement {
+        if (o.at, o.seq) < (self.at, self.seq) { o } else { self }
+    }
+}
+
 /// The timely entries (§7.4): an entry whose author has no retirement, or one reachable along `prev` (through
-/// the pile's entries, whatever their author) from an entry some record, any sender and verdict, anchors at a
-/// time not later than that retirement.
-pub fn timely_set(entries: &[Entry], anchors: &[AnchorRec], ret: &HashMap<String, u64>) -> HashSet<String> {
+/// the pile's entries, whatever their author) from an entry some record, any sender and verdict, anchors earlier
+/// than that retirement, or in its own second while the entry sits at or below the retiring seq.
+pub fn timely_set(entries: &[Entry], anchors: &[AnchorRec], ret: &HashMap<String, Retirement>) -> HashSet<String> {
     let by_id: HashMap<&str, &Entry> = entries.iter().map(|e| (e.id_hex.as_str(), e)).collect();
     // The earliest record of each anchored entry, then that bound carried down its line.
     let mut first: HashMap<&str, u64> = HashMap::new();
@@ -296,7 +311,7 @@ pub fn timely_set(entries: &[Entry], anchors: &[AnchorRec], ret: &HashMap<String
         .iter()
         .filter(|e| match ret.get(&e.author) {
             None => true,
-            Some(r) => bound.get(e.id_hex.as_str()).is_some_and(|b| b <= r),
+            Some(r) => bound.get(e.id_hex.as_str()).is_some_and(|b| *b < r.at || (*b == r.at && e.seq <= r.seq)),
         })
         .map(|e| e.id_hex.clone())
         .collect()
@@ -322,9 +337,12 @@ pub fn lineage(seed: &str, entries: &[Entry], timely: &HashSet<String>) -> BTree
     }
 }
 
-/// §7.4: a key has retired at a record later than its retirement.
-fn has_retired(a: &AnchorRec, ret: &HashMap<String, u64>) -> bool {
-    ret.get(&a.sender).is_some_and(|r| a.block_timestamp > *r)
+/// §7.4, asked of a record's `sender` (§8.1): the sender has retired at a record later than its retirement, and at
+/// a record of that second anchoring a byte string passing §4.3 that it signed above its retiring seq.
+fn has_retired(a: &AnchorRec, ret: &HashMap<String, Retirement>, by_id: &HashMap<&str, &Entry>) -> bool {
+    let Some(r) = ret.get(&a.sender) else { return false };
+    a.block_timestamp > r.at
+        || (a.block_timestamp == r.at && by_id.get(a.hash.as_str()).is_some_and(|e| e.author == a.sender && e.seq > r.seq))
 }
 
 // ───────────────────────── §8.2, §8.4 ─────────────────────────
@@ -526,8 +544,9 @@ fn audit_segment(
         entries.iter().filter(|e| lin.contains(&e.author) && !timely.contains(&e.id_hex)).collect();
     retired.sort_by(seq_order);
 
+    let by_id: HashMap<&str, &Entry> = entries.iter().map(|e| (e.id_hex.as_str(), e)).collect();
     let (mut discarded, kept): (Vec<&AnchorRec>, Vec<&AnchorRec>) =
-        anchors.iter().partition(|a| !lin.contains(&a.sender) || has_retired(a, &ret));
+        anchors.iter().partition(|a| !lin.contains(&a.sender) || has_retired(a, &ret, &by_id));
     let counted: Vec<&AnchorRec> = kept.iter().copied().filter(|a| a.verdict == Verdict::Counted).collect();
     let counted_hashes: BTreeSet<&str> = counted.iter().map(|a| a.hash.as_str()).collect();
 

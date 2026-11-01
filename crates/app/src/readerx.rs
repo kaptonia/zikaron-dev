@@ -110,6 +110,14 @@ pub fn basis_for(
     g
 }
 
+/// [`basis_for`] on the main network alone, the key in office the book names there among the senders
+/// ([`senders_with_book`]): the one reading of whose anchors to read, with read-only networks or without.
+pub fn basis_with_book(ground: &crate::auditx::Ground, eps: &[crate::chainx::Endpoint], who: &crate::key::Address, bytes: &[Vec<u8>]) -> crate::auditx::Ground {
+    let mut g = basis_for(ground, who, bytes);
+    g.senders = senders_with_book(&who.hex(), g.senders, &book_offer(Some((eps, ground)), &[]));
+    g
+}
+
 /// The networks the succession book is read on for someone else's root: the main network (its chain and nodes)
 /// and every read-only network, as a package's recipient key is looked for (`chainx::key_for_root`).
 pub fn book_offer(main: Option<(&[crate::chainx::Endpoint], &crate::auditx::Ground)>, nets: &[crate::readnets::Net]) -> Vec<crate::chainx::RecipientNet> {
@@ -156,6 +164,18 @@ pub fn behind_book(copy: &[Vec<u8>], key: Option<&str>) -> bool {
     zikaron_glue::book::behind_book(copy, key)
 }
 
+/// A copy of someone's ledger behind the succession book (`zikaron_glue::book::behind_book`: the book names a key in
+/// office no entry of the copy names) is no ledger to judge from, as for the grant check: the reader and the due
+/// diligence read it as bytes not obtained, its level named among the misses.
+pub fn copy_under_book(found: &mut crate::supplyx::Found, who: &crate::key::Address, offer: &[crate::chainx::RecipientNet]) {
+    let behind = found.supply.as_ref().is_some_and(|s| behind_book(&s.items, book_key(&who.hex(), offer).as_deref()));
+    if behind {
+        if let Some(s) = found.supply.take() {
+            found.misses.push((s.level, Fault::known(Known::NotThisLedger, s.place)));
+        }
+    }
+}
+
 /// Scan and read one ledger on the main network.
 pub fn read(
     eps: &[crate::chainx::Endpoint],
@@ -163,7 +183,7 @@ pub fn read(
     who: &crate::key::Address,
     bytes: &[Vec<u8>],
 ) -> Result<Book, Fault> {
-    let g = basis_for(ground, who, bytes);
+    let g = basis_with_book(ground, eps, who, bytes);
     let scanned = crate::auditx::scan_once(eps, &g)?;
     read_scanned(&scanned, who, bytes)
 }
@@ -213,8 +233,8 @@ pub fn scan_wide(
 
 /// The post-scan half: read a scan result plus entry bytes as a ledger.
 ///
-/// Separate from [`read`] so the diligence view can compute depth from the same scan's chain data: its
-/// figures and the anchor count at the top of the page must come from the same scan.
+/// Separate from [`read`] so the diligence view reads the same scan's chain data: its figures and the anchor count
+/// at the top of the page must come from the same scan.
 pub fn read_scanned(
     scanned: &crate::auditx::Scanned1,
     who: &crate::key::Address,
@@ -253,12 +273,17 @@ pub fn read_scanned(
         ));
     }
     let anchored = crate::ledgerx::anchored_of(&v.report);
+    // What the ledger holds under this reading (law §8.1): the timeline shows every byte string the copy holds, and
+    // only a ledger entry grants or revokes (`zikaron.kit/2` §7.2 check 6): a retired key's late signing, or a stranger's,
+    // does neither.
+    let of_ledger: Option<std::collections::BTreeSet<String>> = zikaron_glue::book::read(bytes, &scanned.fragment).ok().map(|l| l.entries.iter().map(|e| e.id_hex().to_ascii_lowercase()).collect());
+    let in_ledger = |e: &zikaron_glue::book::Entry| of_ledger.as_ref().is_none_or(|s| s.contains(&e.id_hex().to_ascii_lowercase()));
     let mut timeline: Vec<crate::ledgerx::Row> = Vec::new();
     let mut grants: Vec<crate::grantx::Row> = Vec::new();
     let revoked: Vec<String> = bytes
         .iter()
         .filter_map(|b| zikaron_glue::book::check(b).ok())
-        .filter(|e| e.kind == zikaron_glue::book::Kind::Revocation)
+        .filter(|e| e.kind == zikaron_glue::book::Kind::Revocation && in_ledger(e))
         .filter_map(|e| match &e.body {
             Value::Obj(m) => m.iter().find(|(k, _)| k == "grant").and_then(|(_, x)| match x {
                 Value::Str(s) => Some(s.clone()),
@@ -290,7 +315,7 @@ pub fn read_scanned(
             id: id.clone(),
             anchored_at: None,
         });
-        if e.kind == zikaron_glue::book::Kind::Grant {
+        if e.kind == zikaron_glue::book::Kind::Grant && in_ledger(&e) {
             let g = |k: &str| -> String {
                 match &e.body {
                     Value::Obj(m) => m

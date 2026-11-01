@@ -176,8 +176,9 @@ No crate depends on `base/` by path.
 ## The law
 
 The rules the product follows are in `base/docs/zikaron-v2.md` (the ledger law) and
-`base/docs/zikaron-kit-v2.md` (the kit law); the old laws, `base/zikaron-v1.md` and `base/zikaron-kit-v1.md`,
-stay for reading 0.1.x ledgers and documents. Comments in the code cite them as `law §N` and `kit law §N`.
+`base/docs/zikaron-kit-v2.md` (the kit law). The old laws are retired and archived (sha256 `6fd0cff2…`, `7a44c4b3…`);
+the v1 core that reads 0.1.x ledger segments is pinned by the digest `0xbecf…` that `zikaron/2` §12.6 embeds, and the
+kit/1 core that reads 0.1.x documents stays in the product by `zikaron.kit/2` §10.3. Comments in the code cite the laws as `law §N` and `kit law §N`.
 
 ## License
 

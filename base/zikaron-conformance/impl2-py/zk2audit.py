@@ -194,9 +194,12 @@ def _parse_pile(pile, validator):
 
 def retirements(entries, anchors):
     """key -> smallest blockTimestamp of any record (any sender, any verdict)
-    anchoring a succession or migration the key signed."""
+    anchoring a succession or migration the key signed, and key -> its
+    retiring seq: the smallest seq among the successions and migrations it
+    signed that a record of that second anchors."""
     by_eid = dict((e.eid, e) for e in entries)
     ret = {}
+    rseq = {}
     for a in anchors:
         e = by_eid.get(a.hash)
         if e is None or e.etype not in ("succession", "migration"):
@@ -204,15 +207,35 @@ def retirements(entries, anchors):
         prior = ret.get(e.author)
         if prior is None or a.blockTimestamp < prior:
             ret[e.author] = a.blockTimestamp
-    return ret
+            rseq[e.author] = e.seq
+        elif a.blockTimestamp == prior and e.seq < rseq[e.author]:
+            rseq[e.author] = e.seq
+    return ret, rseq
 
 
-def timely_set(entries, anchors, ret):
-    """The entry_ids of the entries that are timely (s7.4)."""
+def retired_at(key, rec, ret, rseq, by_eid):
+    """s7.4: `key` has retired at `rec` iff the record is later than the key's
+    retirement, or is of the retirement's own second and anchors a byte
+    string passing s4.3 whose author is the key at a seq above its retiring
+    seq. The predicate serves the trim of s8.1 (asked of the record's sender);
+    timeliness reads the retirement and the retiring seq directly."""
+    r = ret.get(key)
+    if r is None or rec.blockTimestamp < r:
+        return False
+    if rec.blockTimestamp > r:
+        return True
+    e = by_eid.get(rec.hash)
+    return e is not None and e.author == key and e.seq > rseq[key]
+
+
+def timely_set(entries, anchors, ret, rseq):
+    """The entry_ids of the entries that are timely (s7.4): the author has no
+    retirement, or some record earlier than the author's retirement, or of
+    the retirement's own second while the entry sits at or below the author's
+    retiring seq, anchors a byte string from whose line the entry is
+    reachable."""
     by_eid = dict((e.eid, e) for e in entries)
-    # the earliest record bounding each entry, through the lines of the
-    # anchored byte strings, whatever their author or verdict
-    bound = {}
+    out = set(e.eid for e in entries if e.author not in ret)
     cache = {}
     for a in anchors:
         f = by_eid.get(a.hash)
@@ -223,16 +246,11 @@ def timely_set(entries, anchors, ret):
             line = _line(f, by_eid)
             cache[f.eid] = line
         for e in line:
-            prior = bound.get(e.eid)
-            if prior is None or a.blockTimestamp < prior:
-                bound[e.eid] = a.blockTimestamp
-    out = set()
-    for e in entries:
-        r = ret.get(e.author)
-        if r is None:
-            out.add(e.eid)
-        elif e.eid in bound and bound[e.eid] <= r:
-            out.add(e.eid)
+            if e.eid in out:
+                continue
+            r = ret[e.author]
+            if a.blockTimestamp < r or (a.blockTimestamp == r and e.seq <= rseq[e.author]):
+                out.add(e.eid)
     return out
 
 
@@ -250,9 +268,8 @@ def lineage(seed, entries, timely):
     return lin
 
 
-def has_retired(rec, ret):
-    r = ret.get(rec.sender)
-    return r is not None and rec.blockTimestamp > r
+def has_retired(rec, ret, rseq, by_eid):
+    return retired_at(rec.sender, rec, ret, rseq, by_eid)
 
 
 # --------------------------------------------------------------------------
@@ -455,14 +472,15 @@ class Segment:
 def _audit_segment(root, seed, pile, anchors, basis, continues_value, whole_pile):
     pile_ids = set("0x" + sha256(b).hex() for b in whole_pile)  # s8.6 item 15 rule 2: the whole pile
     entries, malformed, _by_raw = _parse_pile(pile, validate)
-    ret = retirements(entries, anchors)
-    timely = timely_set(entries, anchors, ret)
+    ret, rseq = retirements(entries, anchors)
+    by_eid = dict((e.eid, e) for e in entries)
+    timely = timely_set(entries, anchors, ret, rseq)
     lin = lineage(seed, entries, timely)
     ledger = [e for e in entries if e.author in lin and e.eid in timely]
     excluded = [e for e in entries if e.author not in lin]
     retired = [e for e in entries if e.author in lin and e.eid not in timely]
-    discarded = [a for a in anchors if a.sender not in lin or has_retired(a, ret)]
-    kept = [a for a in anchors if a.sender in lin and not has_retired(a, ret)]
+    discarded = [a for a in anchors if a.sender not in lin or has_retired(a, ret, rseq, by_eid)]
+    kept = [a for a in anchors if a.sender in lin and not has_retired(a, ret, rseq, by_eid)]
     counted = [a for a in kept if a.verdict == "counted"]
     counted_hashes = set(a.hash for a in counted)
 

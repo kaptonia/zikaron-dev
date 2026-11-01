@@ -18,14 +18,29 @@ reading, with the reading taken.
   under this law**: a `zikaron/1` succession the same key signed (in the old
   segment of a continued ledger) retires nobody here; that segment's law reads
   it.
-- **Timeliness walks `prev` through byte strings of any author**, as the text
-  says ("whatever their `author`"), with a visited set, stopping where no held
-  byte string matches. The bound it computes for each byte string is the
-  smallest `blockTimestamp` of any record anchoring a byte string on whose line
-  it lies, and a byte string is timely iff its author has no retirement or that
-  bound is not later than it.
-- **"At a record at which it has not retired"** is `blockTimestamp` not later
-  than the retirement; equality counts.
+- **Timeliness walks `prev` through byte strings of any author**, as the
+  text says ("whatever their `author`"), with a visited set, stopping where
+  no held byte string matches. A byte string is timely iff its author has no
+  retirement, or some record earlier than that author's retirement, or of
+  the retirement's own second while the byte string sits at or below that
+  author's retiring seq, anchors a byte string on whose line it lies.
+- **The retiring seq** is the smallest `seq` among the §4.3-passing
+  successions and migrations of the key that a record of the retirement's
+  own second anchors, any sender and any verdict; it is defined wherever the
+  retirement is.
+- **"Has retired at a record"** is `blockTimestamp` later than the
+  retirement, or equal to it where the record's `hash` is the `entry_id` of
+  a §4.3-passing byte string whose `author` is the key at a `seq` above its
+  retiring seq. The predicate is of the key and the record alone and serves
+  the trim, which asks it of the record's sender; timeliness reads the
+  retirement and the retiring seq against the bounded byte string's own
+  position, so a record of that second bounds, of the key's byte strings on
+  the anchored line, those at or before its retiring seq and none above it,
+  whoever sends the record and whatever it anchors. A hash-only record,
+  junk, another key's byte string and the key's own byte strings at or
+  before its retiring seq, anchored in that second, are records at which the
+  key has not retired, and a successor's record of that second anchoring the
+  ceding key's late byte string is kept by the trim.
 
 ## §8.1, §8.2
 

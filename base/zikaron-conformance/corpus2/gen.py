@@ -1196,22 +1196,39 @@ def predict_audit(inp):
 
     # sec 7.4: retirement over every record of the anchor set as received
     ret = {}
+    rseq = {}
     for a in seg_anchors:
         e = by_id.get(a["hash"])
         if e is not None and e.etype in ("succession", "migration"):
             if e.author not in ret or a["blockTimestamp"] < ret[e.author]:
                 ret[e.author] = a["blockTimestamp"]
-    # sec 7.4: timeliness through the lines of the anchored byte strings
-    bound = {}
+                rseq[e.author] = e.seq
+            elif a["blockTimestamp"] == ret[e.author] and e.seq < rseq[e.author]:
+                rseq[e.author] = e.seq
+
+    def retired_at_key(key, a):
+        # sec 7.4: later than the retirement, or of its second and anchoring a
+        # byte string of the key at a seq above its retiring seq
+        if key not in ret or a["blockTimestamp"] < ret[key]:
+            return False
+        if a["blockTimestamp"] > ret[key]:
+            return True
+        e = by_id.get(a["hash"])
+        return e is not None and e.author == key and e.seq > rseq[key]
+    # sec 7.4: timeliness through the lines of the anchored byte strings, by
+    # records earlier than the entry's author's retirement, or of its second
+    # while the entry sits at or below the author's retiring seq
+    timely = set(e.id for e in entries if e.author not in ret)
     for a in seg_anchors:
         f = by_id.get(a["hash"])
         if f is None:
             continue
         for e in _line(f, by_id):
-            if e.id not in bound or a["blockTimestamp"] < bound[e.id]:
-                bound[e.id] = a["blockTimestamp"]
-    timely = set(e.id for e in entries
-                 if e.author not in ret or (e.id in bound and bound[e.id] <= ret[e.author]))
+            if e.id in timely:
+                continue
+            r = ret[e.author]
+            if a["blockTimestamp"] < r or (a["blockTimestamp"] == r and e.seq <= rseq[e.author]):
+                timely.add(e.id)
 
     lineage = {seed}
     changed = True
@@ -1231,7 +1248,7 @@ def predict_audit(inp):
     out["unknown_type"] = sum(1 for e in ledger if e.etype not in KNOWN_TYPES)
 
     def retired_at(a):
-        return a["sender"] in ret and a["blockTimestamp"] > ret[a["sender"]]
+        return retired_at_key(a["sender"], a)
     out["discarded"] = sum(1 for a in seg_anchors if a["sender"] not in lineage or retired_at(a))
     kept = [a for a in seg_anchors if a["sender"] in lineage and not retired_at(a)]
     counted = [a for a in kept if a["verdict"] == "counted"]
@@ -3909,9 +3926,10 @@ def build_audit(rng, t):
       "anchored at T+2, the successor's entry after; the root retires at T+2 and nothing it "
       "sent is later; COMPLETE.", "COMPLETE")
     A("retire_same_second_counts", inp(R, RT, BA + [anchor(H_UNSEEN, R, bn=14, ts=T + 2, tx=HX32(0x901))], bas=TWO),
-      "sec 7.4: a key has retired at a record whose blockTimestamp is later than its "
-      "retirement, and at no other; the root's record in the retirement's own second counts, "
-      "and its hash is MISSING.", "GAPS")
+      "sec 7.4: a key has retired at a record later than its retirement and, in the "
+      "retirement's own second, at a record anchoring what it signed above its retiring seq; "
+      "the root's record in that second anchors a hash whose bytes are not held, so the root "
+      "has not retired at it, it counts, and its hash is MISSING.", "GAPS")
     A("retire_later_second_discarded", inp(R, RT, BA + [anchor(H_UNSEEN, R, bn=14, ts=T + 3, tx=HX32(0x901))], bas=TWO),
       "sec 7.4/8.1: one second after the retirement the root's record is discarded; a stolen "
       "old key puts no hash into the reconciliation and the row is DISCARDED.", "COMPLETE")
@@ -3943,8 +3961,8 @@ def build_audit(rng, t):
       "chain one second after its retirement on chain 1 is discarded.", "COMPLETE")
     A("retire_cross_chain_same_second",
       inp(R, RT, BA + [anchor(H_UNSEEN, R, cid=8453, bn=5, ts=T + 2, tx=HX32(0x903))], bas=TWO),
-      "sec 7.4: the same record in the retirement's own second on another chain counts; MISSING.",
-      "GAPS")
+      "sec 7.4: the same hash-only record in the retirement's own second on another chain: the "
+      "root has not retired at it, it counts; MISSING.", "GAPS")
     A("retire_smallest_time_across_chains",
       inp(R, RT, BA[:2] + [anchor(RTI[2], R, bn=12, ts=T + 10), anchor(RTI[2], R, cid=8453, bn=3, ts=T + 2, tx=HX32(0x904)),
                            anchor(RTI[3], K2, bn=13, ts=T + 11),
@@ -3976,6 +3994,119 @@ def build_audit(rng, t):
     A("timely_offline_successor_entries", inp(R, RT, [], bas=TWO),
       "sec 7.4/8.1: an empty anchor set retires nobody; every entry is timely, the successor's "
       "entries are ledger entries, and the record reads as zikaron/1 would.", "COMPLETE")
+    # the retirement's own second (revision of 2026-10-30): the key has retired at a record
+    # of that second iff it anchors what the key signed above its retiring seq, and what the
+    # key signed above its retiring seq is made timely by no record of that second
+    A("retire_same_second_late_twin_by_old_key",
+      inp(R, RT + [late], BA + [anchor(eid(late), R, bn=12, ts=T + 2, tx=HX32(0x911))], bas=TWO),
+      "sec 7.4/8.1: in the second of its handing off the root anchors its own twin at seq 3, "
+      "above its retiring seq 2; the record is one at which the root has retired, DISCARDED, "
+      "the twin RETIRED, no fork.", "COMPLETE")
+    A("retire_same_second_late_twin_by_successor",
+      inp(R, RT + [late], BA + [anchor(eid(late), K2, bn=12, ts=T + 2, tx=HX32(0x912))], bas=TWO),
+      "sec 7.4/8.5: the successor anchors the root's seq-3 twin in the retirement's own second; "
+      "the twin sits above the root's retiring seq, which no record of that second makes timely, "
+      "RETIRED; the record is the successor's, which has not retired at it, so it counts and its "
+      "hash is MISSING.", "GAPS")
+    A("retire_same_second_late_twin_by_stranger",
+      inp(R, RT + [late], BA + [anchor(eid(late), K9, bn=12, ts=T + 2, tx=HX32(0x913))], bas=TWO),
+      "sec 7.4/8.1: a stranger's record of that second anchoring the root's seq-3 twin: the twin "
+      "sits above the retiring seq, which no record of that second makes timely, RETIRED; the "
+      "record is DISCARDED, its sender outside the lineage.", "COMPLETE")
+    A("retire_same_second_reanchor_before_handoff",
+      inp(R, RT, BA + [anchor(RTI[1], R, bn=12, ts=T + 2, tx=HX32(0x914))], bas=TWO),
+      "sec 7.4: the root re-anchors its history at seq 1, at or before its retiring seq, in the "
+      "second of its handing off; the record counts and the entry is anchored twice.", "COMPLETE")
+    A("retire_same_second_late_succession_by_old_key",
+      inp(R, RT + [lsucc, stranger], BA + [anchor(eid(lsucc), R, bn=12, ts=T + 2, tx=HX32(0x915)),
+                                            anchor(eid(stranger), K9, bn=16, ts=T + 6)], bas=TWO),
+      "sec 7.4: the root's succession at seq 3, anchored by the root in the second of its handing "
+      "off, sits above the retiring seq, which no record of that second makes timely: it extends "
+      "nothing and is RETIRED; the stranger is outside the lineage, its entry EXCLUDED, both "
+      "records DISCARDED.", "COMPLETE")
+    A("retire_same_second_late_succession_by_stranger_record",
+      inp(R, RT + [lsucc, stranger], BA + [anchor(eid(lsucc), K9, bn=12, ts=T + 2, tx=HX32(0x916))], bas=TWO),
+      "sec 7.4: the same late succession anchored in that second by the stranger it names: the "
+      "succession, above the retiring seq, is made timely by no record of that second, so it "
+      "admits nobody; the record is DISCARDED, its sender outside the lineage, and the stranger's "
+      "entry EXCLUDED.", "COMPLETE")
+    A("retire_same_second_hash_only_beside_late_twin",
+      inp(R, RT + [late], BA + [anchor(H_UNSEEN, R, bn=12, ts=T + 2, tx=HX32(0x917)),
+                                anchor(eid(late), R, bn=12, ts=T + 2, tx=HX32(0x918))], bas=TWO),
+      "sec 7.4/8.5: two records of the root in the retirement's own second: the one anchoring a "
+      "hash whose bytes are not held anchors nothing the root signed above its retiring seq and "
+      "counts, MISSING; the one anchoring the seq-3 twin is DISCARDED.", "GAPS")
+    A("retire_cross_chain_same_second_late_twin",
+      inp(R, RT + [late], BA + [anchor(eid(late), R, cid=8453, bn=5, ts=T + 2, tx=HX32(0x919))], bas=TWO),
+      "sec 7.4: the root's record on another chain, block time equal to its retirement, anchoring "
+      "its seq-3 twin: retired at it on whichever chain, DISCARDED, the twin RETIRED.", "COMPLETE")
+    hi_s = mk("root", "succession", 3, RTI[2], SUCB(K3))
+    k3e = mk("k3", "annotation", 4, eid(hi_s), ANNB("k3 after the higher succession"))
+    A("retire_two_handoffs_same_second_lower_sets_retiring_seq",
+      inp(R, RT + [hi_s, k3e], BA + [anchor(eid(hi_s), R, bn=12, ts=T + 2, tx=HX32(0x91A)),
+                                     anchor(eid(k3e), K3, bn=14, ts=T + 4)], bas=TWO),
+      "sec 7.4: successions of the root at seq 2 and 3, both anchored in one second; the "
+      "retiring seq is 2, and the seq-3 one sits above it, which no record of that second makes "
+      "timely, so "
+      "that succession is not timely and admits nobody: k3 is outside the lineage, its entry "
+      "EXCLUDED, its record and the root's DISCARDED.", "COMPLETE")
+    tw2 = mk("root", "succession", 2, RTI[1], SUCB(K3, kind="handover-twin"))
+    A("retire_two_successions_same_position_same_second",
+      inp(R, RT + [tw2], BA + [anchor(eid(tw2), R, bn=12, ts=T + 2, tx=HX32(0x91B))], bas=TWO),
+      "sec 7.4/8.4: two successions of the root at seq 2, both anchored in the retirement's own "
+      "second at the retiring seq itself; both timely, both ledger entries, a hard fork.",
+      "BROKEN_CHAIN")
+    # the conditions of the same-second clause and of the retiring seq that no case above reaches
+    badl = sub(late, b"the old key", b"the OLD key")
+    A("retire_same_second_malformed_late_bytes_by_old_key",
+      inp(R, RT + [badl], BA + [anchor(eid(badl), R, bn=12, ts=T + 2, tx=HX32(0x9A1))], bas=TWO),
+      "sec 7.4: in the second of its handing off the root anchors bytes that fail sec 4.3 though "
+      "they spell its author and seq 3; a record over bytes that fail sec 4.3 is one at which the "
+      "root has not retired: it counts, its hash is MISSING and the bytes MALFORMED.", "GAPS")
+    A("retire_same_second_late_twin_void_record_by_old_key",
+      inp(R, RT + [late], BA + [anchor(eid(late), R, bn=12, ts=T + 2, tx=HX32(0x9A2), verdict="VOID")], bas=TWO),
+      "sec 7.4/8.1: the root's VOID record of that second anchoring its seq-3 twin is one at which "
+      "it has retired, whatever the verdict: DISCARDED, no VOID row, the twin RETIRED.", "COMPLETE")
+    A("retire_same_second_late_twin_unproven_record_by_old_key",
+      inp(R, RT + [late], BA + [anchor(eid(late), R, bn=12, ts=T + 2, tx=HX32(0x9A3), verdict="UNPROVEN")], bas=TWO),
+      "sec 7.4/8.1: the same record UNPROVEN: DISCARDED, no UNPROVEN row, the twin RETIRED.", "COMPLETE")
+    BA_ns = [BA[0], BA[1], BA[3]]
+    A("retire_two_handoffs_lower_anchored_by_void_record",
+      inp(R, RT + [hi_s, k3e], BA_ns + [anchor(RTI[2], R, bn=12, ts=T + 2, verdict="VOID"),
+                                        anchor(eid(hi_s), R, bn=12, ts=T + 2, tx=HX32(0x9A4)),
+                                        anchor(eid(k3e), K3, bn=14, ts=T + 4)], bas=TWO),
+      "sec 7.4: the retiring seq is taken over records of any verdict; the seq-2 succession's only "
+      "record of that second is VOID, the seq-3 one's counted; the retiring seq is 2, the seq-3 "
+      "succession admits nobody; one VOID row.", "COMPLETE")
+    A("retire_two_handoffs_lower_anchored_by_stranger",
+      inp(R, RT + [hi_s, k3e], BA_ns + [anchor(RTI[2], K9, bn=12, ts=T + 2),
+                                        anchor(eid(hi_s), R, bn=12, ts=T + 2, tx=HX32(0x9A5)),
+                                        anchor(eid(k3e), K3, bn=14, ts=T + 4)], bas=TWO),
+      "sec 7.4: the retiring seq is taken over records of any sender; the seq-2 succession is "
+      "anchored in that second by a stranger alone; the retiring seq is 2.", "COMPLETE")
+    A("retire_two_handoffs_lower_anchored_on_other_chain",
+      inp(R, RT + [hi_s, k3e], BA_ns + [anchor(RTI[2], R, cid=8453, bn=5, ts=T + 2),
+                                        anchor(eid(hi_s), R, bn=12, ts=T + 2, tx=HX32(0x9A6)),
+                                        anchor(eid(k3e), K3, bn=14, ts=T + 4)], bas=TWO),
+      "sec 7.4: the retiring seq is taken over every chain; the seq-2 succession is anchored in "
+      "that second on chain 8453 alone, the seq-3 one on chain 1; the retiring seq is 2.", "COMPLETE")
+    y2 = mk("root", "annotation", 2, RTI[1], ANNB("the old key's own seq-2 twin"))
+    l3 = mk("root", "annotation", 3, eid(y2), ANNB("the old key above its retiring seq"))
+    A("retire_same_second_low_twin_reached_only_through_late_twin",
+      inp(R, RT + [y2, l3], BA + [anchor(eid(l3), R, bn=12, ts=T + 2, tx=HX32(0x9A7))], bas=TWO),
+      "sec 7.4: the root's seq-2 twin of its succession is reachable only from its seq-3 entry, "
+      "which the root anchors in the second of its handing off; the record is one at which the "
+      "root has retired, DISCARDED, yet timeliness reads that second by position: the seq-2 twin "
+      "sits at the retiring seq and is timely, a fork with the succession, while the seq-3 entry "
+      "above it stays RETIRED.", "BROKEN_CHAIN")
+    wrap = mk("k4", "annotation", 4, eid(late), ANNB("a fresh key wraps the late twin"))
+    A("retire_same_second_wrapper_sent_by_old_key",
+      inp(R, RT + [late, wrap], BA + [anchor(eid(wrap), R, bn=12, ts=T + 2, tx=HX32(0x9A9))], bas=TWO),
+      "sec 7.4/8.5: in the second of its handing off the root's record anchors a fresh key's entry "
+      "whose prev is the root's seq-3 twin; the record anchors what another key signed, so the "
+      "root has not retired at it and it counts, while the twin, above the retiring seq, is made "
+      "timely by no record of that second: RETIRED, no fork; the fresh key's entry EXCLUDED and "
+      "the record's hash MISSING.", "GAPS")
     # a succession with no direct anchor, covered by a later entry's record, while its signer has a retirement
     CV, CVI = build_chain([("root", "genesis", GENB), ("root", "succession", SUCB(K2)),
                            ("k2", "annotation", ANNB("k2")), ("k2", "succession", SUCB(K3)),
@@ -4045,6 +4176,13 @@ def build_audit(rng, t):
                   anchor(H_UNSEEN, R, bn=13, ts=T + 2, tx=HX32(0x910))], bas=TWO),
       "sec 12.3/5.7: a new-law hash anchored in the migration's own second counts and is "
       "MISSING; the seat anchors under the new law only at a later block time.", "GAPS")
+    aft = mk("root", "annotation", 3, MGI[2], ANNB("after the close, in its second"))
+    A("migration_same_second_entry_after_close_by_old_key",
+      inp(R, MG + [aft], [anchor(MGI[0], R, bn=10, ts=T), anchor(MGI[1], R, bn=11, ts=T + 1), anchor(MGI[2], R, bn=12, ts=T + 2),
+                          anchor(eid(aft), R, bn=12, ts=T + 2, tx=HX32(0x91C))], bas=TWO),
+      "sec 7.4/6.6: the migration retires its signer at T+2; the root's entry at seq 3, above its "
+      "retiring seq, anchored by the root in that second, is RETIRED and its record DISCARDED; "
+      "the closed ledger reads as it closed.", "COMPLETE")
     mg5 = mk("root", "migration", 5, HX32(0x55), MIGB())
     A("migration_across_gap",
       inp(R, [MG[0], mg5, mk("root", "annotation", 6, eid(mg5), ANNB("after"))]),
@@ -4800,18 +4938,135 @@ def build_audit(rng, t):
       inp(R, CL, [dict(anchor(CID[0], R), blockTimestamp="1700000000")], bas=ROOTB),
       "sec 9.2: blockTimestamp is an int; a string is no anchor record and the input has no "
       "label.", "NO_LABEL")
+    over = mk("k9", "annotation", 4, eid(late), ANNB("a stranger builds on the twin"))
     A("retired_twin_timely_through_stranger_anchored_in_time",
-      inp(R, RT + [late, mk("k9", "annotation", 4, eid(late), ANNB("a stranger builds on the twin"))],
-          BA + [anchor(eid(mk("k9", "annotation", 4, eid(late), ANNB("a stranger builds on the twin"))), K9, bn=12, ts=T + 2, tx=HX32(0x976))], bas=TWO),
+      inp(R, RT + [late, over], BA + [anchor(eid(over), K9, bn=11, ts=T + 1, tx=HX32(0x976))], bas=TWO),
       "sec 7.4: timeliness runs through byte strings of any author; the stranger's entry, "
-      "anchored at the root's retirement, bounds the twin, which is a ledger entry and a "
-      "fork; the stranger's entry is EXCLUDED and its record DISCARDED.", "BROKEN_CHAIN")
+      "anchored a second before the root's retirement, bounds the twin, which is a ledger entry "
+      "and a fork; the stranger's entry is EXCLUDED and its record DISCARDED.", "BROKEN_CHAIN")
+    A("retired_twin_not_timely_through_stranger_in_retirement_second",
+      inp(R, RT + [late, over], BA + [anchor(eid(over), K9, bn=12, ts=T + 2, tx=HX32(0x978))], bas=TWO),
+      "sec 7.4: the same entry anchored in the retirement's own second; the twin sits above the "
+      "root's retiring seq, so no record of that second makes it timely, whatever that record "
+      "anchors: RETIRED, no fork; the stranger's entry EXCLUDED, its record DISCARDED.", "COMPLETE")
+    k2over = mk("k2", "annotation", 4, eid(late), ANNB("the successor builds on the twin"))
+    A("retired_twin_through_successor_entry_in_retirement_second",
+      inp(R, RT + [late, k2over], BA + [anchor(eid(k2over), K2, bn=12, ts=T + 2, tx=HX32(0x979))], bas=TWO),
+      "sec 7.4: the successor's seq-4 entry names the root's seq-3 twin as prev and is anchored "
+      "in the retirement's second; the successor has no retirement, so its entry is timely and a "
+      "ledger entry, while the twin stays RETIRED: the entry's prev names no ledger entry, a "
+      "hard finding at 4.", "BROKEN_CHAIN")
+    A("retired_late_succession_through_named_key_entry_by_old_key_in_retirement_second",
+      inp(R, RT + [lsucc, stranger], BA + [anchor(eid(stranger), R, bn=12, ts=T + 2, tx=HX32(0x97A))], bas=TWO),
+      "sec 7.4/8.5: in the second of its handing off the root anchors the entry of the key its "
+      "late succession names, whose prev is that succession; the record anchors what another key "
+      "signed and counts, the succession above the retiring seq is made timely by no record of "
+      "that second and admits nobody, the named key's entry is EXCLUDED and the record's hash "
+      "MISSING.", "GAPS")
+    low1 = mk("root", "annotation", 1, eid(late), ANNB("the old key, low, naming its late twin"))
+    A("retire_same_second_own_low_entry_naming_late_twin",
+      inp(R, RT + [late, low1], BA + [anchor(eid(low1), R, bn=12, ts=T + 2, tx=HX32(0x97B))], bas=TWO),
+      "sec 7.4: in the second of its handing off the root anchors its own seq-1 entry whose prev "
+      "is its seq-3 twin; the entry sits at or before the retiring seq and is timely, a twin of "
+      "the history at 1 and a fork there, while the seq-3 twin on its line stays RETIRED.",
+      "BROKEN_CHAIN")
+    A("retired_twin_through_stranger_cross_chain_in_retirement_second",
+      inp(R, RT + [late, over], BA + [anchor(eid(over), K9, cid=8453, bn=5, ts=T + 2, tx=HX32(0x97C))], bas=TWO),
+      "sec 7.4: the stranger's entry over the twin anchored on another chain at the retirement's "
+      "block time; the twin above the retiring seq is RETIRED on whichever chain the record "
+      "sits.", "COMPLETE")
+    A("retired_twin_through_stranger_one_second_after",
+      inp(R, RT + [late, over], BA + [anchor(eid(over), K9, bn=13, ts=T + 3, tx=HX32(0x97D))], bas=TWO),
+      "sec 7.4: the stranger's entry over the twin anchored a second after the retirement bounds "
+      "nothing of the root's; the twin RETIRED, the record DISCARDED.", "COMPLETE")
+    A("retire_record_before_retirement_anchors_successor_entry",
+      inp(R, RT, BA + [anchor(RTI[3], R, bn=11, ts=T + 1, tx=HX32(0x97E))], bas=TWO),
+      "sec 7.4/8.1: a second before its retirement the root anchors the successor's seq-3 entry; "
+      "the root has not retired at the record, it counts, and the entry is anchored twice.",
+      "COMPLETE")
+    s3 = mk("k9", "annotation", 3, RTI[2], ANNB("a stranger at seq 3"))
+    A("retire_record_before_retirement_anchors_stranger_entry",
+      inp(R, RT + [s3], BA + [anchor(eid(s3), R, bn=11, ts=T + 1, tx=HX32(0x97F))], bas=TWO),
+      "sec 7.4/8.5: a second before its retirement the root anchors a stranger's seq-3 entry; the "
+      "record counts and its hash is MISSING, the stranger's entry EXCLUDED.", "GAPS")
+    # each byte string on a line is read against its own author's retirement and retiring seq
+    N0, N0I = build_chain([("root", "genesis", GENB), ("root", "succession", SUCB(K2))])
+    n2 = mk("root", "annotation", 2, N0I[1], ANNB("the old key after handing off at 1"))
+    e3 = mk("k2", "annotation", 3, eid(n2), ANNB("the successor builds on the old key's late entry"))
+    s4 = mk("k2", "succession", 4, eid(e3), SUCB(K3))
+    A("retired_late_entry_of_earlier_key_on_successor_handoff_line",
+      inp(R, N0 + [n2, e3, s4], [anchor(N0I[0], R, bn=10, ts=T), anchor(N0I[1], R, bn=11, ts=T + 1),
+                                  anchor(eid(s4), K2, bn=15, ts=T + 5)], bas=TWO),
+      "sec 7.4: timeliness reads each byte string on a line against its own author's retirement "
+      "and retiring seq; the successor's handing off at seq 4, anchored at T+5, makes its own "
+      "seq-3 entry timely, while the root's seq-2 entry on that line, above the root's retiring "
+      "seq 1 and reached by no record earlier than the root's retirement at T+1, stays RETIRED: "
+      "a gap at 2.", "GAPS")
+    rogue1 = mk("root", "succession", 1, RTI[0], SUCB(K9, kind="handover-rogue"))
+    A("retire_same_second_lower_rogue_handoff_genuine_entry_reached_through_genuine_handoff",
+      inp(R, RT + [rogue1], [BA[0], BA[2], BA[3], anchor(eid(rogue1), K9, bn=12, ts=T + 2, tx=HX32(0x9D1))], bas=TWO),
+      "sec 7.4: a rogue succession of the root at seq 1, anchored by the key it names in the "
+      "second of the genuine handing off at seq 2, lowers the retiring seq to 1; the genuine "
+      "history at seq 1, reached only through the genuine succession's record of that second, "
+      "sits at the retiring seq and is timely, a fork at 1 with the rogue; the genuine succession "
+      "above the retiring seq admits nobody and the successor is EXCLUDED.", "BROKEN_CHAIN")
     bridge = mk("k9", "history", 4, eid(late), {})
     A("retired_twin_not_reached_through_malformed_bridge",
-      inp(R, RT + [late, bridge], BA + [anchor(eid(bridge), K9, bn=12, ts=T + 2, tx=HX32(0x977))], bas=TWO),
-      "sec 7.4: the path from an anchored byte string runs through byte strings that pass sec "
-      "4.3; a near-entry failing its body row, anchored in time, bridges nothing, so the "
-      "twin stays RETIRED and the bridge is MALFORMED.", "COMPLETE")
+      inp(R, RT + [late, bridge], BA + [anchor(eid(bridge), K9, bn=11, ts=T + 1, tx=HX32(0x977))], bas=TWO),
+      "sec 7.4: timeliness reads records whose hash is the entry_id of a byte string that passes "
+      "sec 4.3; a near-entry over the twin failing its body row, anchored by a stranger a second "
+      "before the root's retirement, is no such byte string and bounds nothing, so the twin "
+      "stays RETIRED, the bridge is MALFORMED and the record DISCARDED, its sender outside the "
+      "lineage.", "COMPLETE")
+    over2 = mk("k9", "annotation", 5, eid(bridge), ANNB("a stranger builds on the malformed bridge"))
+    A("retired_twin_not_reached_through_malformed_middle",
+      inp(R, RT + [late, bridge, over2], BA + [anchor(eid(over2), K9, bn=11, ts=T + 1, tx=HX32(0x9B1))], bas=TWO),
+      "sec 7.4: the path runs along prev through byte strings that pass sec 4.3; the stranger's "
+      "entry anchored a second before the root's retirement names the malformed bridge as prev, "
+      "and the line stops there, so the twin behind it is reached by nothing and stays RETIRED; "
+      "the stranger's entry EXCLUDED, the bridge MALFORMED, the record DISCARDED.", "COMPLETE")
+    A("retire_record_before_retirement_anchors_own_late_twin",
+      inp(R, RT + [late], BA + [anchor(eid(late), R, bn=11, ts=T + 1, tx=HX32(0x9B4))], bas=TWO),
+      "sec 7.4/8.4: a second before its retirement the root anchors its own seq-3 twin of the "
+      "successor's entry, above the retiring seq it is yet to have; a key has retired at no record "
+      "earlier than its retirement, so the record counts, and it bounds the twin, which is a "
+      "ledger entry: a fork at 3 and an authority fault, both hard.", "BROKEN_CHAIN")
+    tw1 = mk("root", "succession", 1, RTI[0], SUCB(K3, kind="handover-twin"))
+    A("retire_lower_handoff_anchored_after_the_second_sets_no_retiring_seq",
+      inp(R, RT + [tw1], BA + [anchor(eid(tw1), R, bn=15, ts=T + 5, tx=HX32(0x9B5))], bas=TWO),
+      "sec 7.4: the retiring seq is taken over the records of the retirement's own second alone; "
+      "the root's succession at seq 1, a twin of its history, is anchored three seconds after its "
+      "retirement and leaves the retiring seq at 2, so the succession at 2, bounded only by its "
+      "own record of that second, is timely and k2 is in the lineage; the seq-1 twin, bounded by "
+      "nothing in time, RETIRED, and the root's later record DISCARDED.", "COMPLETE")
+    bads1 = sub(mk("root", "succession", 1, RTI[0], SUCB(K3, kind="handover-twin")), b"handover-twin", b"handover-TWIN")
+    A("retire_same_second_malformed_lower_handoff_sets_no_retiring_seq",
+      inp(R, RT + [bads1], BA + [anchor(eid(bads1), R, bn=12, ts=T + 2, tx=HX32(0x9B6))], bas=TWO),
+      "sec 7.4: the retiring seq is taken over byte strings that pass sec 4.3; bytes that spell a "
+      "succession of the root at seq 1 and fail sec 4.3, anchored by the root in the second of "
+      "its handing off, leave the retiring seq at 2: the succession at 2 is timely, the record "
+      "over the failing bytes is one at which the root has not retired, it counts, its hash is "
+      "MISSING and the bytes MALFORMED.", "GAPS")
+    RT2, RT2I = build_chain([("root", "genesis", GENB), ("root", "history", HISB(1)),
+                             ("root", "succession", SUCB(K2)), ("k2", "annotation", ANNB("k2 writes")),
+                             ("k2", "succession", SUCB(K3)), ("k3", "annotation", ANNB("k3 writes"))])
+    BA2 = [anchor(h, (R, R, R, K2, K2, K3)[i], bn=10 + i, ts=T + i) for i, h in enumerate(RT2I)]
+    l5 = mk("k2", "annotation", 5, RT2I[4], ANNB("the successor's key after its own handing off"))
+    A("retire_successor_same_second_late_twin_by_its_key",
+      inp(R, RT2 + [l5], BA2 + [anchor(eid(l5), K2, bn=14, ts=T + 4, tx=HX32(0x9B2))], bas=TWO),
+      "sec 7.4/8.1: the successor hands off at seq 4, anchored at T+4, and in that second anchors "
+      "its own twin of k3's entry at seq 5, above its retiring seq 4: the record is one at which "
+      "the successor has retired, DISCARDED, and the twin, made timely by no record of that "
+      "second, RETIRED; no fork.", "COMPLETE")
+    y4 = mk("k2", "annotation", 4, RT2I[3], ANNB("the successor's own seq-4 twin"))
+    l5b = mk("k2", "annotation", 5, eid(y4), ANNB("the successor above its retiring seq"))
+    A("retire_successor_same_second_low_twin_reached_only_through_late_twin",
+      inp(R, RT2 + [y4, l5b], BA2 + [anchor(eid(l5b), K2, bn=14, ts=T + 4, tx=HX32(0x9B3))], bas=TWO),
+      "sec 7.4: the successor's seq-4 twin of its succession is reachable only from its seq-5 "
+      "entry, which it anchors in the second of its own handing off; the record is one at which "
+      "it has retired, DISCARDED, and timeliness reads that second by position against the "
+      "successor's retiring seq: the seq-4 twin is timely, a fork with the succession, the "
+      "seq-5 entry RETIRED.", "BROKEN_CHAIN")
 
     # ---------------- randomized ledgers with injected faults -----------------
     for i in range(24):
@@ -5166,7 +5421,7 @@ Each case carries the author's prediction as a third opinion:
   `domain` member only where the case passes one.
 
 None of these is authoritative: the predictor is the corpus author's reading
-of the law, written to the same clauses as the candidate core, so agreement
+of the law, written to the same clauses as the criterion, so agreement
 between the two is one reading measured twice; the independent evidence is
 the three implementations of the review rounds. Where the two
 implementations agree with each

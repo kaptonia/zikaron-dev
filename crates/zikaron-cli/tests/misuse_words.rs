@@ -165,12 +165,12 @@ fn a_number_past_the_ceiling_and_a_bad_port_are_said_as_that() {
     assert_eq!(run(&["init", "--ledger", l, "--key", KEY, "--statement", "s"], &[]).code, 0);
     let en = [("LANG", "en_US.UTF-8")];
     for value in ["9007199254740992", "18446744073709551615", "18446744073709551616"] {
-        let r = run(&["succeed", "--ledger", l, "--key", KEY, "--to", "0x8888888888888888888888888888888888888888", "--kind", "rotation", "--effective", value, "--statement", "x"], &en);
+        let r = run(&["migrate", "--ledger", l, "--key", KEY, "--effective", value], &en);
         assert_eq!((r.code, first_line(&r), r.err.lines().nth(1).unwrap_or("")), (2, "E_ARGS --effective", "past the whole-number ceiling 9007199254740991"), "{value}");
         let r = run(&["grant", "--ledger", l, "--key", KEY, "--grantee", "0x3333333333333333333333333333333333333333", "--work", &format!("0x{}", "11".repeat(32)), "--terms", &format!("0x{}", "22".repeat(32)), "--window-from", "0", "--window-to", value], &en);
         assert_eq!((r.code, first_line(&r)), (2, "E_ARGS --window-to"), "{value}");
     }
-    let r = run(&["succeed", "--ledger", l, "--key", KEY, "--to", "0x8888888888888888888888888888888888888888", "--kind", "rotation", "--effective", "-1", "--statement", "x"], &en);
+    let r = run(&["migrate", "--ledger", l, "--key", KEY, "--effective", "-1"], &en);
     assert_eq!((r.code, r.err.lines().nth(1).unwrap_or("")), (2, "not an integer"), "not a number: its own words");
     for (url, said) in [("https://h:65536", "an endpoint's port must be a whole number from 0 to 65535"), ("https://h:", "an endpoint's port must be a whole number from 0 to 65535"), ("wss://h", "an endpoint is an http:// or https:// address")] {
         let r = run(&["anchor", "--endpoint", &format!("31337={url}"), "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &format!("0x{}", "11".repeat(32))], &en);

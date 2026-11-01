@@ -61,13 +61,12 @@ impl Need {
 /// reads its tools' `required` off the last column. `--key-file` is taken wherever `key` is (`args::STANDS_FOR`,
 /// read by `close`). A flag needed only on some roads (`--key` beside a home the desktop keeps sealed) is no cell:
 /// the verb asks for it on that road.
-const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 24] = [
+const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 23] = [
     ("keygen", &[], &[], &[]),
     ("init", &[], &["ledger", "key", "statement", "home"], &[Need::Flag("key"), Need::Flag("ledger")]),
     ("history", &WRITE, &["content", "mark", "toolchain", "note", "file", "home"], &[Need::Flag("ledger")]),
     ("grant", &WRITE, &["grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream", "home"], &[Need::Flag("ledger")]),
     ("revoke", &WRITE, &["grant", "case", "home"], &[Need::Flag("ledger")]),
-    ("succeed", &WRITE, &["to", "kind", "effective", "statement", "home"], &[Need::Flag("ledger")]),
     ("annotate", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
     ("retract", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
     ("migrate", &[], &["ledger", "key", "statement", "effective", "home"], &[Need::Flag("ledger")]),
@@ -135,11 +134,10 @@ pub const HOME: [(&str, &[&str]); 11] = [
     ("clean", &["yes"]),
 ];
 
-/// The verbs that take `--home` but are done on the desktop by hand only: a final, rare change of who holds the
-/// ledger, and moving it to `zikaron/2` (the desktop's own upgrade). With `--home` they answer `E_ON_DESKTOP`
-/// here (exit 1) and nothing is asked of the desktop ([`run`]). Closed; a verb takes `--home` exactly when it is
-/// in [`HOME`] or here.
-pub const BY_HAND: [&str; 2] = ["succeed", "migrate"];
+/// The verbs that take `--home` but are done on the desktop by hand only: moving a ledger to `zikaron/2` (the
+/// desktop's own upgrade). With `--home` they answer `E_ON_DESKTOP` here (exit 1) and nothing is asked of the desktop
+/// ([`run`]). Closed; a verb takes `--home` exactly when it is in [`HOME`] or here.
+pub const BY_HAND: [&str; 1] = ["migrate"];
 
 /// The flag that hands a verb to the desktop.
 pub const HOME_FLAG: &str = "home";
@@ -154,10 +152,10 @@ pub fn accepts(verb: &str, homed: bool) -> Option<Vec<&'static str>> {
 }
 
 /// The closed set of all flag names (each spelled once; verbs pick from here).
-const ALL_FLAGS: [&str; 30] = [
+const ALL_FLAGS: [&str; 29] = [
     "ledger", "key", "root", "seq", "prev", "statement", "content", "mark", "toolchain", "note",
     "grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream",
-    "grant", "case", "to", "kind", "effective",
+    "grant", "case", "to", "effective",
     "subject", "endpoint", "form", "registry", "hash", "calldata", "wait-secs",
 ];
 
@@ -201,7 +199,7 @@ pub fn run(a: &Args) -> Answer {
     }
     // `--home`: the desktop does the verb (`desk`); a verb done on the desktop by hand only ([`BY_HAND`]) is
     // refused here and nothing is asked of it.
-    if a.homed() {
+    if a.homed() && accepts(a.verb(), true).is_some() {
         if BY_HAND.contains(&a.verb()) {
             return crate::desk::on_desktop();
         }
@@ -213,7 +211,6 @@ pub fn run(a: &Args) -> Answer {
         "history" => history(a),
         "grant" => grant(a),
         "revoke" => revoke(a),
-        "succeed" => succeed(a),
         "annotate" => annotate(a),
         "retract" => retract(a),
         "migrate" => migrate(a),
@@ -407,10 +404,6 @@ fn body_flags(kind: EntryType, member: &str) -> Option<(&'static str, &'static s
         (EntryType::Grant, "scope_md") => one("--scope"),
         (EntryType::Revocation, "grant") => one("--grant"),
         (EntryType::Revocation, "case") => one("--case"),
-        (EntryType::Succession, "to") => one("--to"),
-        (EntryType::Succession, "kind") => one("--kind"),
-        (EntryType::Succession, "effective") => one("--effective"),
-        (EntryType::Succession, "statement_md") => one("--statement"),
         (EntryType::Annotation, "subject") => one("--subject"),
         (EntryType::Annotation, "note_md") => one("--note"),
         (EntryType::Retraction, "subject") => one("--subject"),
@@ -462,24 +455,6 @@ fn revoke(a: &Args) -> Answer {
         body.push((Field::Case, s(&x)));
     }
     write_entry(a, EntryType::Revocation, body)
-}
-
-fn succeed(a: &Args) -> Answer {
-    let mut body: Vec<(Field, Value)> = Vec::new();
-    if let Some(x) = a.one("to") {
-        body.push((Field::To, s(&x)));
-    }
-    // `kind` is free: any token is accepted; a whitelist here would be a closed table the spec does not have.
-    if let Some(x) = a.one("kind") {
-        body.push((Field::Kind, s(&x)));
-    }
-    if let Some(x) = a.within_ceiling("effective") {
-        body.push((Field::Effective, Value::Int(x)));
-    }
-    if let Some(x) = a.one("statement") {
-        body.push((Field::StatementMd, s(&x)));
-    }
-    write_entry(a, EntryType::Succession, body)
 }
 
 fn annotate(a: &Args) -> Answer {
@@ -1254,7 +1229,10 @@ fn audit_read(a: &Args) -> Result<AuditRead, Answer> {
         // rewrites nor recanonicalizes them.
         let bytes = args::slurp(&p);
         return match json::parse_tests_1_3(&bytes) {
-            Ok(v) => Ok(AuditRead { input: v, pile: None }),
+            Ok(v) => {
+                let pile = pile_of_input(&v);
+                Ok(AuditRead { input: v, pile })
+            }
             Err(_) => Err(out::verbatim(Exit::Denied, zikaron::v2::audit::no_label())),
         };
     }
@@ -1283,6 +1261,15 @@ fn audit_read(a: &Args) -> Result<AuditRead, Answer> {
     }
 }
 
+/// The root, byte strings and fragment an audit input carries (contract 11), when it carries them: a ledger read from
+/// an input file is read by the law it was written in, as one read from its place.
+fn pile_of_input(v: &Value) -> Option<(String, Vec<Vec<u8>>, Value)> {
+    let root = v.member("root")?.as_str()?.to_string();
+    let items: Vec<Vec<u8>> = v.member("pile")?.as_arr()?.iter().map(|x| x.as_str().and_then(zikaron::hexfmt::decode)).collect::<Option<_>>()?;
+    let fragment = Value::Obj(vec![("anchors".to_string(), v.member("anchors")?.clone()), ("basis".to_string(), v.member("basis")?.clone())]);
+    Some((root, items, fragment))
+}
+
 fn audit_verb(a: &Args) -> Answer {
     let AuditRead { input, pile } = match audit_read(a) {
         Ok(v) => v,
@@ -1301,10 +1288,15 @@ fn audit_verb(a: &Args) -> Answer {
     // read under the law it was written in, by the frozen `zikaron/1` core, as the one ledger reading reads it
     // (`book::read_under`, form `Old`): that core's report, its label read in this law's order for the exit code.
     if let Some((root, items, fragment)) = &pile {
-        if let Ok(l) = book::read_under(root, items, fragment) {
-            if let (book::Form::Old, Some(report)) = (l.form, l.old_report) {
-                return out::verbatim(label_exit(l.label), report);
+        match book::read_under(root, items, fragment) {
+            Ok(l) => {
+                if let (book::Form::Old, Some(report)) = (l.form, l.old_report) {
+                    return out::verbatim(label_exit(l.label), report);
+                }
             }
+            // The law the ledger was written in gives no label: never this law's report of a pile it reads as no entries.
+            Err(book::Unread::NoLabel) => return out::verbatim(Exit::Denied, zikaron::v2::audit::no_label()),
+            Err(_) => {}
         }
     }
     // Every other ledger: the `zikaron/2` audit (law §8.6), which reads a ledger continued from `zikaron/1` as two
@@ -2292,11 +2284,6 @@ fn write_entry(a: &Args, kind: EntryType, body: Vec<(Field, Value)>) -> Answer {
         if a.one("key").is_some() || a.one(args::KEY_FILE).is_some() {
             out::misuse(Reason::Args, out::Subject::Flags(vec!["key", args::KEY_FILE]), out::Said::SealedNoKey);
         }
-        // Handing the ledger to another key is final and rare, and is done on the desktop by hand alone, as through its
-        // door (`--home`).
-        if kind == EntryType::Succession {
-            return crate::desk::on_desktop();
-        }
         let now = now_secs();
         let home = match crate::sealed::open(&at, now) {
             Ok(h) => h,
@@ -2377,8 +2364,7 @@ fn write_entry(a: &Args, kind: EntryType, body: Vec<(Field, Value)>) -> Answer {
 /// The writing rules an entry that names something asks before it is signed, each the one rule every road asks: a
 /// grant's work not deleted and no clash with an exclusive grant (`zikaron_seal::terms::may_grant`, over `records`); a
 /// revocation's grant a grant of this ledger (`zikaron_glue::retraction::revocation`); an annotation's subject an entry of this
-/// ledger that may be named (`zikaron_glue::retraction::annotation`); a succession's `to` not this ledger's root nor a key of its
-/// lineage (`zikaron_glue::book::Ledger::may_succeed`). A pile naming no single root is not asked here (refused at its
+/// ledger that may be named (`zikaron_glue::retraction::annotation`). A pile naming no single root is not asked here (refused at its
 /// tip). `None`: written on.
 fn object_gate(kind: EntryType, body: &[(Field, Value)], items: &[Vec<u8>], records: &[zikaron_seal::terms::Record]) -> Option<Answer> {
     let text = |f: Field| body.iter().find(|(x, _)| *x == f).and_then(|(_, v)| v.as_str()).map(str::to_string);
@@ -2416,16 +2402,9 @@ fn object_gate(kind: EntryType, body: &[(Field, Value)], items: &[Vec<u8>], reco
             let x = text(Field::Subject)?;
             zikaron_glue::retraction::annotation::may_name(&lines, &x).err().and_then(|w| refused(Reason::Annotation, w.token(), Some(x)))
         }
-        EntryType::Succession => {
-            let to = text(Field::To)?;
-            (!read.may_succeed(&to)).then(|| out::denied(Reason::Succession, vec![(Key::Token, s(SUCCEED_TO_IN_LINEAGE)), (Key::Detail, s(&to))]))
-        }
         _ => None,
     }
 }
-
-/// `succeed` whose `to` is this ledger's root or a key of its lineage.
-const SUCCEED_TO_IN_LINEAGE: &str = "E_SUCCEED_TO_IN_LINEAGE";
 
 /// A grant names the root of the ledger it is published in (law §6.3 `ledger`): `--root` when given, else the one
 /// root the ledger names. Once the ledger changed hands its signing key is not its root, and a reader audits the

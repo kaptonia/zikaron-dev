@@ -80,7 +80,8 @@ segments, the old one by the frozen `zikaron/1` core, its report carried in `con
 the two reports' in this order, the old report's `UNAVAILABLE` reading as `UNPROVEN`. A ledger of `zikaron/1` entries
 that has not moved (no `zikaron/2` genesis continues it: someone's old archive, a 0.1.x ledger folder or record
 package) is audited under the law it was written in, by that frozen core, as the desktop reads it: the answer is that
-core's report, and its label reads in this order for the exit code (`UNAVAILABLE` as `UNPROVEN`, 3).
+core's report, and its label reads in this order for the exit code (`UNAVAILABLE` as `UNPROVEN`, 3). The same pile given
+as an audit input (`--input`) is read the same way; a reading that core gives no label is `NO_LABEL`.
 
 ### Kit verdicts to codes
 
@@ -183,12 +184,11 @@ happened on the shell's side".
 | `E_GRANT_WITHHELD` | `grant`: the gate every road asks before a grant is signed refused it, with its `token` (`E_GRANT_WORK_DELETED` every record of the work in this ledger is deleted; `E_GRANT_EXCLUSIVE_CLASH` a grant of the same work not revoked, recorded exclusive when it was signed on the desktop, has a window overlapping this one's, `names` those grants; a plain ledger folder keeps no such record); the ledger is left untouched | 1 |
 | `E_REVOCATION` | `revoke`: the writing rule of a revocation refused it, with its `token` (`E_REVOKE_NOT_IN_LEDGER` no entry of this ledger has that id, `E_REVOKE_NOT_A_GRANT` the entry is not a grant) and `entryId` the id named; the ledger is left untouched | 1 |
 | `E_ANNOTATION` | `annotate` naming an entry: the writing rule of its subject refused it, with its `token` (`E_NAME_SHAPE` not hex32, `E_NAME_NOT_IN_LEDGER` no entry of this ledger has that id, `E_NAME_NOT_A_TARGET` an entry that is shown and never named) and `entryId` the subject; the ledger is left untouched | 1 |
-| `E_SUCCESSION` | `succeed` on a plain ledger folder: `to` is this ledger's root or a key of either segment's lineage (law §7.4: one key, one ledger), `token` `E_SUCCEED_TO_IN_LINEAGE`, `detail` the `to`; the ledger is left untouched | 1 |
 | `E_WOULD_BREAK` | Every entry-writing verb (`init`, `retract` and `migrate` included): the offline reading of this ledger (both segments) with the entry about to be written finds a chain finding of law §8.3 the ledger did not already have (a key that no longer holds the seat, a sequence gap, a broken link, an equivocation), whether hard or not; `entryId` is the entry that would have been written and `names` the findings' names; not one byte is written | 1 |
 | `E_GRANT_FILE` | `check-grant` and `grant-package`: `--grant` (or `--package`) is a grant package, or a grant file of 0.1.x (the app's single-file bundle), that does not open by the reading the app uses, with the refusing layer's `token` (the bundle shape's code, the kit law verdict, a badge token; for a grant file of 0.1.x `E_GRANT_FILE_CODE` no grant code in it or `E_GRANT_FILE_CHAIN` with `entryId` for a hop the code names that the bundle does not carry; for a grant package its verdict by its legal name, `zikaron.kit/2` §5.2: `E_GP_NO_CODE`, `E_GP_ROOT`, `E_GP_UNCARRIED` with `entryId`, `E_GP_CONTENT` with `path`, `E_GP_TERMS` with `path`) and `detail?`; nothing is checked | 1 |
 | `E_GAS_REFUSED` | `anchor`: the endpoint refused the gas estimate for a reason about the call itself (by one table, `said::refuses_the_call`: a member about the call, or the node's JSON-RPC error with a numeric `code` the table does not name; taken as "the call would revert", the node's words in `detail`), or estimated it above the ceiling of 200,000 (it would run out of gas with the fee paid); a refusal for the endpoint's own reasons (a rate limit, a missing method, credentials, a wrong chain, an error without a numeric `code`, a page at an HTTP status) says nothing about the call and is `E_UNREACHABLE` (exit 4) instead; nothing is broadcast either way | 1 |
 | `E_DESKTOP` | `--home` (section 11): the desktop gave no answer for that home; `detail` says why, one of `NOT_OPEN` (no door for that home: the desktop is locked, does not have that home open as its writer, or is not running), `CLOSED` (it locked, closed the home or quit before it answered), `PATH_TOO_LONG` (the door's place is longer than this system's local channel takes), `NOT_YOU` (the door is kept by another user), `BROKEN` (it broke off, or answered in a form this version does not read), `NO_MACHINE` (this user's machine folder cannot be found), `ALONE` (no door because "With a credential" is on, section 12: the desktop keeps its door shut while that switch is on; write without `--home`) | 4 |
-| `E_ON_DESKTOP` | `--home`: the action is done on the desktop alone, never through its door (`succeed` and `migrate` are done there by hand, and the desktop is not asked); `succeed --ledger` and `migrate --ledger` naming a home the desktop keeps too; nothing was done | 1 |
+| `E_ON_DESKTOP` | `--home`: the action is done on the desktop alone, never through its door (`migrate` is done there by hand, and the desktop is not asked); `migrate --ledger` naming a home the desktop keeps too; nothing was done | 1 |
 | `E_QUEUED` | `anchor` sending a home's queue, through the desktop (`--home`) or with the credential (`--ledger`), while this machine's setting "putting on chain from the command line" leaves sending to the user: nothing was sent; `count` entries wait in the queue for the user to send them from the desktop | 3 |
 | `E_DESKTOP_REFUSED` | `--home`: the desktop's action layer refused; `token` is its code (the desktop's closed table of refusals) and `detail` its evidence; exit 4 when the refusal is no answer (a network refusal, or `ADDRESS_CHAIN_UNREAD`: an address's key looked for and some network not read through), 1 otherwise. `anchor` answers `E_SEND_REFUSED` instead | 1 / 4 |
 | `E_SEND_REFUSED` | `anchor` sending a home's queue, through the desktop (`--home`) or with the credential (`--ledger`): refused before anything went out, by the one sender both roads send through; `token` is its code as the desktop's closed table spells it (an empty queue `QUEUE_EMPTY`, a balance short `INSUFFICIENT_FUNDS`, the home's write gates `BROKEN`, `HANDED_OFF`, `LEDGER_NOT_FETCHED`, `NEWER_ELSEWHERE`, the nodes' own refusals and the network's), `detail` its evidence (through the desktop in its words, with the credential in the command line's: nodes, numbers in wei); exit 4 when the refusal is the network's absence of an answer, 1 otherwise | 1 / 4 |
@@ -199,7 +199,7 @@ happened on the shell's side".
 | `E_HOME_OTHER_MACHINE` | Opening a sealed home: the home's writer mark names another machine, or does not read; nothing was written | 1 |
 | `E_ADOPTED` | Writing, handing over or taking a handoff into a plain ledger folder that ZIKARON Desk on this machine has adopted (section 12): it is written through the desktop's sealed copy from then on; nothing was written | 1 |
 | `E_RECORDS` | `kit-verify`: not every record of the package holds; `records` says each one's `original` and `anchored`: an original that is not the one recorded is exit 1, otherwise (a record not anchored, the chain not read, an original missing) exit 3 | 1 / 3 |
-| `E_EXTRACT` | `kit-verify --originals-to`: the originals were not taken out, and nothing was written in the folder; `token` says why: `EXISTS` (the folder holds items with these names already, `names`), `LINK` (a link stands at a name in the folder, never followed; `detail`), `CLASH` (two originals would take one name, in any case, `names`), `NAME` (a `zikaron.kit/2` package names an original, or a file in it, by a name this system cannot create as one name: a path separator, empty, `.` or `..`, a NUL, or refused by the system as a name; `names` the names; never rewritten), `NOTHING` (no original in the package matches its record), `NOT_A_FOLDER` (the place given is not a folder that is there), `PATH` (a package path is not a kit path), `CHANGED` (an original laid out does not match its record: the package changed meanwhile), `LANDING` (a disk operation failed and what was placed was taken back; `detail` the system's words). A package that does not pass the kit law when read again is `E_KIT` as above | 1 |
+| `E_EXTRACT` | `kit-verify --originals-to`: the originals were not taken out, and nothing was written in the folder; `token` says why: `EXISTS` (the folder holds items with these names already, `names`), `LINK` (a link stands at a name in the folder, never followed; `detail`), `CLASH` (two originals would take one name, in any case, or two names inside one are one name on this system, `names`), `NAME` (a `zikaron.kit/2` package names an original, or a file in it, by a name this system cannot create as one name: a path separator, empty, `.` or `..`, a NUL, or refused by the system as a name; `names` the names; never rewritten), `NOTHING` (no original in the package matches its record), `NOT_A_FOLDER` (the place given is not a folder that is there), `PATH` (a package path is not a kit path), `CHANGED` (an original laid out does not match its record: the package changed meanwhile), `LANDING` (a disk operation failed and what was placed was taken back; `detail` the system's words). A package that does not pass the kit law when read again is `E_KIT` as above | 1 |
 | `E_ADDRESSED` | A record package sealed to one recipient (section 6), refused; `token` is the code of the sealed package's one table (`zikaron_seal::addressed::Why`), spelled as the desktop spells it, and `detail` its evidence (never a recipient): opening one, `ADDRESSED_NOT_RECIPIENT` (no key offered opens it), `ADDRESSED_BROKEN` (a segment after the first does not pass: changed, cut short, reordered, added to), `ADDRESSED_HEAD` (its head does not read); sealing one to an address, `ADDRESS_NOT_ANCHORED` (every node of every network read through, and no anchor the address signed) or `ADDRESS_CHAIN_UNREAD` (exit 4: no key found and some network not read through, each one's words in `detail`); read by a verb that reads packages but does not open them, `ADDRESSED_ELSEWHERE`. The line for people is the table's words (for `ADDRESSED_ELSEWHERE`, where the command line opens it). Opening one with the one key given (`--key`, `--key-file`) that is not its recipient, the line is said of that key: "The key given is not this record package's recipient"; opened with the credential (`--ledger`), it is the table's words. Nothing was written | 1 / 4 |
 | `E_HANDED_OFF` | Writing a ledger (a plain folder or a home) this machine handed off to another place and has not taken back (section 12); `handoff` names the handoff; nothing was written | 1 |
 | `E_READ_ONLY` | Writing a home the desktop keeps, handing it over (`hand-over`), or exporting from it (`kit-export`, `grant-package --out`), with the credential (section 12): the home is read-only, as the desktop holds it; `token` is the code as the desktop's closed table spells it: `LEDGER_NOT_FETCHED` (an imported identity's home, its ledger not fetched and checked against the chain yet), `NEWER_ELSEWHERE` (the chain holds anchors this ledger lacks; `detail` how many), `BROKEN` (the ledger's own entries break its chain; `detail` the hard findings' names); nothing was written | 1 |
@@ -241,7 +241,6 @@ the input does not show continued is read under `zikaron.kit/1`, the law it was 
 | | 1 | shell | `E_ENTRY` + `token`; or `E_LEDGER` + `detail`, `names?`, `count?`; or `E_WOULD_BREAK` + `entryId`, `names`; or `E_TIP_ABSENT`, `E_TIP_FORKED`, `E_NOT_MOVED`; or `E_HANDED_OFF` + `handoff`; on a plain folder, `E_ADOPTED`; on a home, the refusals of section 12 |
 | `grant` | same as `history` | | |
 | `revoke` | same as `history` | | |
-| `succeed` | same as `history` | | |
 | `annotate` | same as `history` | | |
 | `retract` | 0 | shell | `entryId`, `ledger`, `seq`, `written` |
 | | 1 | shell | `E_RETRACTION` + `token`; or `E_ENTRY` + `token`; or `E_LEDGER` + `detail`, `names?`, `count?`; or `E_WOULD_BREAK` + `entryId`, `names`; or `E_TIP_ABSENT`, `E_TIP_FORKED`, `E_NOT_MOVED`; or the refusals `history` gives for a handed-off ledger, an adopted folder and a home |
@@ -269,7 +268,7 @@ the input does not show continued is read under `zikaron.kit/1`, the law it was 
 | | 4 | shell | with `--to`, `E_ADDRESSED` + `token` `ADDRESS_CHAIN_UNREAD`, `detail` (no key found and some network not read through; nothing written) |
 | `kit-verify` | 0 | shell | `entries` (how many the package carries), `kitId`, `records` (one per record: `entryId`, `content`, `original` one of `match` / `mismatch` / `missing`, `anchored` one of `anchored` / `notAnchored` / `unread`, `firstAt?` the first anchoring's block time when anchored); with `--originals-to`, `taken` (the names the originals were taken out under) and `path` (the folder) |
 | | 1 / 3 | shell | `E_RECORDS` + the members of exit 0; or `E_KIT` + `state`, `detail?` (the package fails the kit law its manifest names, `zikaron.kit/1` or `zikaron.kit/2`, or does not read as one file: `state` its code); a package sealed to one recipient that does not open, `E_ADDRESSED` + `token`, `detail`, or `E_UNREADABLE` + `token` `IO`, `detail`; with `--ledger`, the refusals of reading a home (section 12); with `--originals-to`, `E_EXTRACT` + `token`, `names?`, `detail?` |
-| `grant-package` | 0 | shell | with `--out`: `files`, `kitId`, `leftOut` (the places of the grant's work listed on this machine and not taken: gone, or no longer its bytes), `originals` (the package paths of the original taken; empty without `--originals all`), `path` (the package written, `grant-<first ten hex digits of the grant>.zkgrant` in the folder `--out`), `sealed` (sealed to the root `--to` names). From a home with the credential the package carries what the desktop's carries from it (each hop's kept terms document, `anchoredOn`, the last self-audit's anchors, the publish address), passes the exit gate first, and, left in the clear, is listed for `clean`; through the desktop (`--home`) the same `originals` and `leftOut` |
+| `grant-package` | 0 | shell | with `--out`: `files`, `kitId`, `leftOut` (the places of the grant's work listed on this machine and not taken: gone, or no longer its bytes; with `--originals all` and no place listed, a folder's work among them, the work's digest), `originals` (the package paths of the original taken; empty without `--originals all`), `path` (the package written, `grant-<first ten hex digits of the grant>.zkgrant` in the folder `--out`), `sealed` (sealed to the root `--to` names). From a home with the credential the package carries what the desktop's carries from it (each hop's kept terms document, `anchoredOn`, the last self-audit's anchors, the publish address), passes the exit gate first, and, left in the clear, is listed for `clean`; through the desktop (`--home`) the same `originals` and `leftOut` |
 | | 0 / 3 / 1 | base | with `--package`: `check`, the `zikaron.kit/2` chain check of the grant it carries over what it carries (§7.5; the chain is not read, so a check that needs it is unknown), and `package`, the package's verdict (§5.3, `GP_OK`); with `--originals-to`, also `taken` (the names the originals were taken out under) and `path` (the folder); exit by the check's verdict |
 | | 1 | shell | `E_GRANT_FILE` + `token`, `detail?`, `entryId?`, `path?` (the package does not open, section 4); `E_ENTRY_ABSENT` + `names` (the grant, or a hop above it, this ledger does not hold); `E_LEDGER` + `detail`, `path` (the package does not land: `E_OCCUPIED`, `E_IO`); a sealed package that does not open, as `kit-verify`'s; with `--to`, `E_ADDRESSED` + `token`, `detail`; with `--originals-to`, `E_EXTRACT` + `token`, `names?`, `detail?`; with `--ledger` naming a home, the refusals of reading a home (section 12) |
 | | 4 | shell | with `--to`, `E_ADDRESSED` + `token` `ADDRESS_CHAIN_UNREAD`, `detail` (the root's key in office not known, or its key not found, and some network not read through; nothing written) |
@@ -313,7 +312,7 @@ Once the succession is on chain and scanned, `audit` reads the ledger as two seg
 entry is built and signed, then this ledger is read with it offline (both segments), and a chain finding of
 law §8.3 that the ledger did not already have, hard or not, refuses the write by name
 (`E_WOULD_BREAK`), not one byte written. The gate stands after the tip and the root are asked, and
-`--seq` / `--prev` given by hand pass through it like the computed tip: after a `succeed`, the key that
+`--seq` / `--prev` given by hand pass through it like the computed tip: after a succession, the key that
 handed the seat over can no longer write; a sequence gap, a second entry at one place and a link to
 the wrong entry are refused; a ledger that already has a gap takes the next entry from the key that
 holds the seat. The audit runs under the root the writer names (`--root`, the one its tip is asked under);
@@ -337,8 +336,8 @@ ledger reads the issuer's whole ledger there, so whether the grant is revoked is
 bytes, the manifest first, the rest in path order; the same layout a grant file `.zkgrant` has; the desktop names
 it `.zkit`), or as a folder (`--as folder`). From a home the desktop keeps, the package takes what the desktop's
 export takes: each chosen record's original from this machine's index of signed files, while the file at its place
-still has the bytes recorded (named into the package as the desktop names it, the renamed ones listed in
-`files/zikaron-names.json`), the terms documents kept when its chosen grants were signed, and the home's anchoring point as the note's last line.
+still has the bytes recorded (named into the package as the desktop names it, the name it had kept as its `files` row's
+`name_md`), the terms documents kept when its chosen grants were signed, and the home's anchoring point as the note's last line.
 
 **A record package can be sealed to one recipient.** `kit-export` given `--to` (an address) or `--to-key` (a public key,
 `0x` and 66 or 130 hex digits, a point of the curve) writes the one file sealed so that only that key opens it
@@ -389,8 +388,11 @@ that match their records are then taken out into it by the one way the desktop t
 the package read again and judged; a file original by its bytes, a signed directory by its manifest recomputed from the
 files kept under its name with the names it was signed with (`zikaron_glue::recording`, the way signing computes it,
 which is also how `original` judges a directory: paths joined by `/` on every system, or by `\` as a directory signed on
-Windows by earlier versions has them); each under the name it had (the package's name table) when that is
-one name every system takes, its package name otherwise; laid out in a staging folder inside the chosen one, checked,
+Windows by earlier versions has them). Each lands under the name it had: in a `zikaron.kit/2` package a file by its
+`files` row's `name_md`, a directory by its `contents` row's `name_md` (a row that has none, by the last segment of its
+package path; a `contents` row of a file original names nothing), and a name this system cannot create as one name is
+refused (`NAME`); in a `zikaron.kit/1` package of 0.1.x by its name table `files/zikaron-names.json`, when that is one
+name every system takes, its package name otherwise. Laid out in a staging folder inside the chosen one, checked,
 then placed without replacing anything; any name already there, a link, or any step failing leaves the folder as it
 was (`E_EXTRACT`). Taken, the answer is the records' answer with `taken` (the names, in order) and `path`. No home
 and no key is asked.
@@ -567,7 +569,7 @@ the law refuses it. The body really lacks that member, and the core's thirteen-s
 shell insists only on what it needs to do its own work. The "When absent" column below keeps the two
 cases apart: **"left to the law" is a refusal by the law, "misuse" is a refusal by the shell.**
 
-**Fifty-four flags, matching the closed table of flag names in the code (`ALL_FLAGS` plus
+**Fifty-three flags, matching the closed table of flag names in the code (`ALL_FLAGS` plus
 `MORE_FLAGS` in `verbs.rs`) entry by entry**; if the table and the code differ by one row,
 `the_cli_schema_lists_every_flag_the_code_knows` in `crates/zikaron-cli/tests/cli.rs` fails.
 
@@ -579,7 +581,7 @@ cases apart: **"left to the law" is a refusal by the law, "misuse" is a refusal 
 | `--root` | hex20, the root of the lineage | taken from the genesis entry in the store; zero or several each refused by name |
 | `--seq` | decimal integer | goes together with `--prev`; with both absent the tip is computed from the core's lineage |
 | `--prev` | hex32 | as above; giving only one of the two is misuse |
-| `--statement` | prose (`statement_md` of `genesis` / `succession`; for `migrate`, of the closing succession and the genesis) | the body lacks this member; left to the law; for `migrate`, the closing succession's is `migration` and the genesis's the old genesis's |
+| `--statement` | prose (`statement_md` of `genesis`; for `migrate`, of the closing succession and the genesis) | the body lacks this member; left to the law; for `migrate`, the closing succession's is `migration` and the genesis's the old genesis's |
 | `--content` | hex32 (`content` of `history`) | the body lacks this member; left to the law; with `--file`, misuse |
 | `--mark` | token (`mode.mark` of `history`) | if either this or `--toolchain` is present, `mode` is set; with both absent there is no `mode`; left to the law |
 | `--toolchain` | hex32 (`mode.toolchain`) | as above |
@@ -594,9 +596,8 @@ cases apart: **"left to the law" is a refusal by the law, "misuse" is a refusal 
 | `--upstream` | hex32 | member absent |
 | `--grant` | two meanings by verb: for `revoke`, the body's `grant` (hex32); for `check-grant`, the path to a grant entry file, a grant package, or a grant file of 0.1.x (the app's `.zkgrant`); for `grant-package`, the grant exported (an entry id, its chain followed up its `upstream` within this ledger) | `revoke`: left to the law; given, a grant of this ledger or refused by its writing rule (`E_REVOCATION`); `check-grant`: misuse; `grant-package --out`: misuse |
 | `--case` | hex32 (optional member of `revoke`) | member absent (constraint: `case` is optional) |
-| `--to` | hex20: `to` of `succeed`; for `kit-export` and `grant-package`, a root, `0x` and 40 hex digits in either case (a checksummed address as pasted; the grantee's, say), the package sealed to its key in office: as a ledger of that root held here says it, else as the succession book on a network on offer says it, else the root itself, then found on chain (section 6; through the desktop, by the desktop) | `succeed`: the body lacks this member; left to the law. `kit-export`: the package is not sealed; with `--to-key`, or with `--as folder`, misuse. `grant-package`: not sealed; given with a plain ledger folder (no network to read), misuse |
-| `--kind` | free token (`kind` of `succeed`: `handover` or `keyrotation` as law §6.5 names them; the shell keeps no allow-list) | the body lacks this member; left to the law |
-| `--effective` | integer, at most 9007199254740991 (past it, within 64 bits or not, misuse `E_ARGS --effective`) | the body lacks this member; left to the law; for `migrate`, now |
+| `--to` | for `kit-export` and `grant-package`, a root, `0x` and 40 hex digits in either case (a checksummed address as pasted; the grantee's, say), the package sealed to its key in office: as a ledger of that root held here says it, else as the succession book on a network on offer says it, else the root itself, then found on chain (section 6; through the desktop, by the desktop) | `kit-export`: the package is not sealed; with `--to-key`, or with `--as folder`, misuse. `grant-package`: not sealed; given with a plain ledger folder (no network to read), misuse |
+| `--effective` | integer, at most 9007199254740991 (past it, within 64 bits or not, misuse `E_ARGS --effective`): `effective` of the closing succession `migrate` writes | now |
 | `--subject` | hex32 (optional member of `annotate`; for `retract`, the record being deleted) | `annotate`: member absent; `retract`: refused by the convention (`E_RETRACTION` + `E_RETRACT_SHAPE`) |
 | `--endpoint` | `<chain id>=<url>`, repeatable; the url `http://` or `https://`, scheme and host in any case; white space at either end of the value is not part of it, and no white space is allowed inside the value (around the `=` or in the url) | `anchor` takes **exactly one** (more is misuse: this layer has no failover); `scan` takes either this or `--fixture`, or neither with `--ledger` naming a home (its own nodes, section 6); none at all otherwise is misuse; `kit-export` takes it (one or more, each chain one the known deployments table names) only with `--to` on a plain ledger folder, needing it there and refusing it with a home's ledger; every value is read before any node is asked, and one that does not read is misuse whose subject never echoes it (the url may carry a key): its place and length, `#3 (40 bytes)`, or, when the part before the first `=` is a chain id, that id and the length after the `=`, `#3 (1= + 38 bytes)` |
 | `--form` | `registry` (law §9.1 names one form) | misuse; another word is misuse |
@@ -607,7 +608,7 @@ cases apart: **"left to the law" is a refusal by the law, "misuse" is a refusal 
 | `--proxy` | `system`, `none`, or one proxy address `scheme://[user[:password]@]host:port` with the scheme `http` (CONNECT), `https` (TLS to the proxy, its certificate verified, then CONNECT), `socks5` (or `socks5h`) or `socks4` (or `socks4a`: a user id, no password); credentials percent-encoded, each at most 255 bytes, given to the proxy that asks for them (HTTP Basic, SOCKS5 user name and password, the SOCKS4 user id) and never echoed; host names are resolved by the proxy. Loopback nodes are always reached straight; with a proxy address, so are private (`10/8`, `172.16/12`, `192.168/16`), link-local (`169.254/16`, `fe80::/10`) and `.local` nodes. A password written here is visible to other processes of this machine while the command runs | `system`: the terminal's proxy variables when any of `https_proxy`, `http_proxy`, `all_proxy` (lower or upper case) is set, with `no_proxy`, as programs in a terminal take them, on every system; else the system's proxy settings: the configuration script at the address the system names (PAC: fetched directly, over `https` from anywhere or over `http` from this machine only (a literal loopback address or `localhost`; an `http` address elsewhere, or a redirect to one, is not fetched), at most 1 MiB within 5 s; run in a sandbox with an 8 MiB memory limit, a 512 KiB stack limit and a 2 s limit per run, its name lookups 1 s each within it), then the explicit proxies (macOS the network configuration; Windows the user's settings as the system answers them, the machine's under the per-machine policy; Linux KDE's or GSettings' stored settings, else `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy`); automatic discovery (WPAD) is not read, a system with only that switched on counting as nothing set; a script that cannot be used leaves the explicit proxies, and its trouble has a name (`PAC_UNFETCHED`, `PAC_SCHEME`, `PAC_REMOTE_HTTP`, `PAC_TOO_LARGE`, `PAC_FAILED`, `PAC_TIMEOUT`, `PAC_MEMORY`, `PAC_NO_FUNCTION`, `PAC_ANSWER`); the ways a script names are tried in order until one opens (`SOCKS`: SOCKS5, then SOCKS4). Any other word or address is misuse, never echoed; with `scan --fixture`, misuse (a recording reaches no node); `kit-export` takes it only with `--to`. A home's road (`scan --ledger` reading the home's own nodes, with neither `--endpoint` nor `--fixture`; `kit-export --to --ledger`; `anchor --ledger`) without it takes this machine's proxy setting instead, as the desktop takes it: following the system there means the system's settings alone, never the terminal's proxy variables |
 | `--fixture` | path to a recording file, repeatable (one recording counts as one source) | either this or `--endpoint`; both or neither is misuse |
 | `--basis` | path to a law §9.4 basis file | needed when taking the `--endpoint` path unless `--ledger` names a home (neither is misuse, named `--basis --ledger`); with `--fixture`, misuse (the recording's basis is used) |
-| `--input` | path to a ready-made audit input file (**the raw bytes are handed to the law unchanged**) | assembled from `--ledger` and `--fragment` |
+| `--input` | path to a ready-made audit input file (**the raw bytes are handed to the law unchanged**: for `audit`, to the law its pile was written in, section 2) | assembled from `--ledger` and `--fragment` |
 | `--fragment` | path to a scan fragment or reading file (both a fragment wrapped in `fragment` and a bare fragment are accepted); a reading's `book` rows are read too (`check-grant`, `chain-check`) | an empty fragment is used (an offline reading of the lineage); for `kit-verify`, the chain is not read and every record is `unread` |
 | `--book` | path to a `scan` reading whose `book` rows name keys in office by root, repeatable (`check-grant`, `chain-check`) | no book read beyond `--fragment`'s: every copy is read as it is |
 | `--now` | integer (the injected now) | not injected; only chain time is used (general rule 6) |
@@ -646,7 +647,6 @@ road. With `--home` (section 11) nothing is needed beyond `--home`. `mcp` gives 
 | `history` | `ledger` `key` `root` `seq` `prev` `content` `mark` `toolchain` `note` `file` `home` | `ledger` |
 | `grant` | `ledger` `key` `root` `seq` `prev` `grantee` `work` `terms` `history` `window-from` `window-to` `scope` `upstream` `home` | `ledger` |
 | `revoke` | `ledger` `key` `root` `seq` `prev` `grant` `case` `home` | `ledger` |
-| `succeed` | `ledger` `key` `root` `seq` `prev` `to` `kind` `effective` `statement` `home` | `ledger` |
 | `annotate` | `ledger` `key` `root` `seq` `prev` `subject` `note` `home` | `ledger` |
 | `retract` | `ledger` `key` `root` `seq` `prev` `subject` `note` `home` | `ledger` |
 | `migrate` | `ledger` `key` `statement` `effective` `home` | `ledger` |
@@ -760,7 +760,7 @@ as `anchor --ledger` does (section 6), with nothing to send too (the batch left 
 | Reason | Exit | When |
 |---|---|---|
 | `E_DESKTOP` | 4 | no answer from the desktop for that data folder (section 4 lists the seven `detail` words) |
-| `E_ON_DESKTOP` | 1 | `succeed`: handing the ledger to another key is final and rare, and is done on the desktop by hand alone; `migrate`: moving a home to `zikaron/2` is the desktop's own upgrade (the desktop is not asked either way) |
+| `E_ON_DESKTOP` | 1 | `migrate`: moving a home to `zikaron/2` is the desktop's own upgrade (the desktop is not asked) |
 | `E_QUEUED` | 3 | `anchor` while the desktop's setting "putting on chain from the command line" is *Queue only*: nothing is sent; `count` entries wait, and the desktop shows the request at once |
 | `E_SEND_REFUSED` | 1 or 4 | `anchor`: refused before anything went out: `token` its code, `detail` its evidence; 4 for a network refusal |
 | `E_DESKTOP_REFUSED` | 1 or 4 | the desktop refused by name (any verb but `anchor`): `token` its code, `detail` its evidence; 4 when it is no answer (a network refusal, or `ADDRESS_CHAIN_UNREAD`: an address's key looked for and some network not read through, which the desktop also says in a notice) |
@@ -787,7 +787,7 @@ has no credential (section 13).
 | `grant-package` | `grant` `originals` `to` `out` |
 | `clean` | `yes` |
 
-`succeed` and `migrate` take `--home` and always answer `E_ON_DESKTOP` (exit 1) without asking the desktop: nothing is written; their flags are closed by their own rows (section 8, flags by verb), and their values are not read. `history` records the file by the record convention, as the desktop's own
+`migrate` takes `--home` and always answers `E_ON_DESKTOP` (exit 1) without asking the desktop: nothing is written; its flags are closed by its own row (section 8, flags by verb), and their values are not read. `history` records the file by the record convention, as the desktop's own
 record does; `kit-export` takes the
 entries named (all of them without `--entry`), in the form `--as` names (one file without it), with the chosen records'
 originals taken as the desktop's export page takes them unless `--originals none` (the answer's `originals` and
@@ -844,18 +844,17 @@ asks before it is signed: a grant's work not deleted and no clash with an exclus
 revocation's grant a grant of this ledger (`E_REVOCATION`), an annotation's subject an entry of this ledger that may
 be named (`E_ANNOTATION`). A deletion goes to the queue by the desktop's one rule: a record already published has its
 deletion queued, one not published keeps both on this machine, and one whose publishing cannot be told is refused
-(`E_RETRACTION`, `E_RETRACT_NOT_AUDITED`); the record leaves the queue unless in flight. `succeed` is not taken there:
-handing the ledger to another key is done on the desktop by hand (`E_ON_DESKTOP`); on a plain ledger folder it is
-refused when `to` is the ledger's root or a key of its lineage (`E_SUCCESSION`).
+(`E_RETRACTION`, `E_RETRACT_NOT_AUDITED`); the record leaves the queue unless in flight.
 
 **What leaves the machine.** `kit-export` and `grant-package --out` from such a home pass the exit gate the
 desktop's exports pass before anything lands: every chain of the home's basis is read now, each with the registry
 and start block the home reads it with; an earlier chain that cannot be read is named and left out, the anchoring
 chain not read refuses the export (`E_UNREACHABLE`, `E_ENDPOINTS_DISAGREE`; no chain or registry set `E_SCAN`
 `E_NO_BASIS`). An anchor of this ledger's lineage the home lacks, as the one ledger reading reads the scan (its
-`MISSING` rows and its `UNPROVEN` records over no byte string of the pile; a record the lineage trim discards never
-counts, unless it is the identity's own key outside this ledger's lineage), refuses the export and places the home's
-read-only mark (`E_READ_ONLY`, `NEWER_ELSEWHERE`). A sending batch passes the same gate.
+`MISSING` rows and its `UNPROVEN` records, each over no byte string of the pile; a record the lineage trim discards never
+counts, unless it is the identity's own key outside this ledger's lineage, or the key the succession book names in its
+place where this ledger does not name it, whose anchors are read too), refuses the export and places the home's read-only mark (`E_READ_ONLY`,
+`NEWER_ELSEWHERE`). A sending batch passes the same gate.
 
 **What is sent.** `anchor --ledger` with the ledger folder of such a home sends its queue with the credential
 (section 6), by the desktop's setting "putting on chain from the command line", judged as the desktop's door judges
@@ -1018,7 +1017,7 @@ is left out whole, and a flag the tool gives as `home` (`scan`'s `ledger`) is na
 | `contract` | none | none | no |
 
 No other verb is a tool: not `keygen` (it would hand a private key over), not a way that takes `--key` or
-`--key-file` (`init` without a home, the direct `anchor`), not `succeed` or `migrate` (done on the desktop by hand,
+`--key-file` (`init` without a home, the direct `anchor`), not `migrate` (done on the desktop by hand,
 or by the command line on a plain folder), not `hand-over` or `take-over`, not the desktop's fee bump; and not a
 write's `ledger`, `key`, `root`, `seq`, `prev`, `endpoint` or `proxy`, nor `audit`'s `out`, `badge`'s `encode`,
 `scan`'s `endpoint`, `fixture`, `basis` and `proxy`, or `kit-verify`'s `ledger` and `key` (its `home` stands for the first; no private key is

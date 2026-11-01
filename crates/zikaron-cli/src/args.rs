@@ -260,4 +260,4 @@ fn text(x: &OsString, at: usize) -> String {
     }
 }
 
-pub const USAGE: &str = "usage: zikaron <keygen|init|history|grant|revoke|succeed|annotate|retract|migrate|anchor|scan|audit|check-grant|chain-check|badge|kit-export|kit-verify|grant-package|clean|hand-over|take-over|show|contract|mcp> [--flag value ...]";
+pub const USAGE: &str = "usage: zikaron <keygen|init|history|grant|revoke|annotate|retract|migrate|anchor|scan|audit|check-grant|chain-check|badge|kit-export|kit-verify|grant-package|clean|hand-over|take-over|show|contract|mcp> [--flag value ...]";

@@ -1,29 +1,23 @@
-//! Succession desk. The semantics of transferring rights are in the core; this layer only lays out
-//! parameters and raises alarms.
+//! Succession, as a writer reads it. The semantics of transferring rights are in the core; this layer lays out the
+//! body and reads the ledger's answer.
 //!
 //! One key, one ledger (law §7.5): succession only goes to a new key, so `to` should never be a key that has
-//! opened its own ledger. This desk checks the part it can see: it scans that address on the declared basis,
-//! and any anchor it has sent turns red.
+//! opened its own ledger. What can be seen of that is asked here: a scan of that address on the declared basis
+//! ([`look_at`]), the seats of this machine ([`seated_here`]) and the family's book ([`seated_in_book`]). Whether `to`
+//! has a genesis entry is invisible (genesis is bytes, the chain holds only anchor hashes), and finding nothing does
+//! not prove the key is new.
 //!
-//! Whether `to` has a genesis entry is invisible here: genesis is bytes, and the chain holds only anchor
-//! hashes. So this layer guards the half of the rule visible on chain and says so in the UI. Finding nothing
-//! does not prove the key is new; the UI then says "zero found", not "it is a new key".
-//!
-//! Once the succession entry is anchored, this desk has handed over: [`handed_over`] reads the ledger and
-//! answers whose ledger this is from now on, and `Shell::writable` asks it. So the old machine becoming
-//! read-only is not a separate hookup but part of the same writer predicate.
+//! Once a succession to another key is in the ledger, this desk has handed over: [`handed_over`] reads the ledger and
+//! answers whose ledger this is from now on, and `Shell::writable` asks it. So the old machine becoming read-only is
+//! not a separate hookup but part of the same writer predicate.
 
 use crate::fault::{Fault, Known};
 use crate::key::Address;
 use zikaron::json::Value;
 
-/// The two preset kinds (law §6.7: any token is a legal value; these two are ready-made choices for the UI).
+/// The two kinds this product writes (law §6.7: any token is a legal value).
 pub const KIND_HANDOVER: &str = "handover";
 pub const KIND_ROTATION: &str = "keyrotation";
-
-/// The kinds offered in the UI: the screen shows plain words, and the entry holds the token. Ordered as in
-/// the dropdown.
-pub const KINDS: [&str; 2] = [KIND_ROTATION, KIND_HANDOVER];
 
 /// Fill the two fields this desk completes for the person: an empty effective time means the moment of
 /// signing (`now`, from the shell's clock); an empty note means the kind's plain words (other tokens have
@@ -35,8 +29,7 @@ pub fn fill(kind: &str, effective: &str, statement_md: &str, now: u64) -> (Strin
     (effective, statement)
 }
 
-/// A kind's plain words (shown in the dropdown, and written into the entry when "note" is empty). Tokens
-/// beyond the two have none.
+/// A kind's plain words (written into the entry when "note" is empty). Tokens beyond the two have none.
 pub fn kind_words(kind: &str) -> Option<&'static str> {
     use crate::lang::{t, Key};
     match kind.trim() {
@@ -80,13 +73,6 @@ pub struct Sighting {
     pub anchors: usize,
     /// How many endpoints were asked.
     pub asked: usize,
-}
-
-impl Sighting {
-    /// Red when the address has sent any anchor.
-    pub fn red(&self) -> bool {
-        self.anchors > 0
-    }
 }
 
 /// Run one basis scan for `to`. The basis is built here from that address (the sender this pass scans); the

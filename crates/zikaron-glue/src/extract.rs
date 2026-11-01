@@ -13,8 +13,9 @@
 //! **Names.** A `zikaron.kit/2` package names each file's original name as its `name_md` (§4.3): a file original
 //! lands under that one name, a directory original's files under the names of their paths in it, each segment
 //! created as one name inside the folder the segments before it made, never handed to a path parser (kit/2 §9
-//! "Restoring names"); a segment this system cannot hold as one name is refused by name ([`Refused::Name`]) and
-//! never rewritten, and two names it cannot hold apart are [`Refused::Clash`]. A `zikaron.kit/1` package of 0.1.x
+//! "Restoring names"); the directory itself lands under its `contents` row's `name_md`, or the last segment of its
+//! path where the row carries none; a segment this system cannot hold as one name is refused by name
+//! ([`Refused::Name`]) and never rewritten, and two names it cannot hold apart are [`Refused::Clash`]. A `zikaron.kit/1` package of 0.1.x
 //! (read only) named its renamed items in a table (`files/zikaron-names.json`, [`crate::kitnames`]): an original
 //! lands under that name when it is one plain segment ([`plain_name`]), its package name otherwise. Every package
 //! path is a kit path (kit law §4.2) or the package is refused by name.
@@ -52,8 +53,9 @@ pub struct Original {
     /// The `contents` row's digest for a file; the recomputed directory digest for a directory (hex, lowercase).
     pub content: String,
     pub kept: Kept,
-    /// The name it had: a file's original name (the last name of the path it was signed under, from the names
-    /// table, else of its package path), a directory's top name (from the names table, else its package name).
+    /// The name it had: a file's original name (the last name of the path it was signed under, from its `name_md` or
+    /// the names table, else of its package path), a directory's top name (from its `contents` row's `name_md` or the
+    /// names table, else its package name).
     pub name: String,
     /// Its package name: a file's package path's last segment, a directory's top package segment.
     pub package_name: String,
@@ -127,8 +129,8 @@ pub fn one_name(s: &str) -> bool {
 /// `files/` to the file's bytes): a file original per `contents` row naming a listed file, under its `name_md` or
 /// its package path's last segment; a directory original per row naming a folder of listed files, each file under
 /// the names of its path in the directory (its `name_md`, else its package path below the folder), the
-/// directory's fingerprint bytes being the manifest of §4.5 those names give. The directory lands under its package
-/// name: the package names no other.
+/// directory's fingerprint bytes being the manifest of §4.5 those names give. The directory lands under its row's
+/// `name_md`, or the last segment of its path where the row carries none (§9); a file original's row names nothing.
 pub fn originals_v2(manifest: &[u8], read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<(Original, Option<Vec<u8>>)> {
     use zikaron::json::Value;
     let Ok(v) = zikaron::json::parse(manifest) else { return Vec::new() };
@@ -144,10 +146,10 @@ pub fn originals_v2(manifest: &[u8], read: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
         _ => Vec::new(),
     };
     let mut out: Vec<(Original, Option<Vec<u8>>)> = Vec::new();
-    let contents = crate::recordcheck::contents_of(manifest);
+    let contents = crate::recordcheck::contents_named(manifest);
     // Directory originals: the `contents` paths naming no listed file (§4.3).
-    let dirs: Vec<String> = contents.iter().filter(|(_, p)| !rows.iter().any(|(r, _)| r == p)).map(|(_, p)| format!("{p}/")).collect();
-    for (content, path) in contents {
+    let dirs: Vec<String> = contents.iter().filter(|(_, p, _)| !rows.iter().any(|(r, _)| r == p)).map(|(_, p, _)| format!("{p}/")).collect();
+    for (content, path, dir_name) in contents {
         let content = content.to_ascii_lowercase();
         let package_name = path.rsplit('/').next().unwrap_or(&path).to_string();
         if let Some((_, name_md)) = rows.iter().find(|(p, _)| *p == path) {
@@ -190,9 +192,10 @@ pub fn originals_v2(manifest: &[u8], read: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
         // One content, the directory manifest the core recomputes (§4.4 step 5): a record joins it by that value
         // alone (§4.5), never by another spelling.
         let (digest, bytes) = crate::recording::dir_content(&dir_rows);
-        let names_hold = one_name(&package_name) && members.iter().all(|m| m.rel.iter().all(|s| one_name(s)));
+        let name = dir_name.unwrap_or_else(|| package_name.clone());
+        let names_hold = one_name(&name) && members.iter().all(|m| m.rel.iter().all(|s| one_name(s)));
         out.push((
-            Original { content: zikaron::hexfmt::encode(&digest), kept: Kept::Dir, name: package_name.clone(), package_name, members, names_hold, strict: true },
+            Original { content: zikaron::hexfmt::encode(&digest), kept: Kept::Dir, name, package_name, members, names_hold, strict: true },
             Some(bytes),
         ));
     }
@@ -341,7 +344,8 @@ pub enum Refused {
     Path(String),
     /// The package holds no original matching its record.
     Nothing,
-    /// Two originals would land under one name (names a case-folding file system takes as one included).
+    /// Two originals would land under one name (names a case-folding file system takes as one included), or two names
+    /// inside one are one name on this system.
     Clash(Vec<String>),
     /// These names, as the package names them, cannot be created here as one name each (kit/2 §9): refused, never
     /// rewritten.
@@ -632,6 +636,7 @@ fn free(to: &Path, name: &str) -> Result<Free, Refused> {
         Ok(m) if m.file_type().is_symlink() => Err(Refused::Link(to.join(name).display().to_string())),
         Ok(_) => Ok(Free::Taken),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Free::Yes),
+        Err(e) if refuses_the_name(&e) => Err(Refused::Name(vec![name.to_string()])),
         Err(e) => Err(Refused::Landing(to.join(name).display().to_string(), e.to_string())),
     }
 }
@@ -645,24 +650,26 @@ fn trouble(t: crate::landing::Trouble) -> Refused {
 /// fingerprint against its record.
 fn lay_out(plan: &Plan, dir: &Path, staging: &Path) -> Result<(), Refused> {
     let files = dir.join(crate::names::FILES_DIR);
+    let mut made = Made::default();
     for o in &plan.take {
         let top = staging.join(o.landing_name());
         for m in &o.members {
-            let at = o.landing_rel(m).iter().fold(top.clone(), |p, s| p.join(s));
+            let rel = o.landing_rel(m);
+            let mut names: Vec<&str> = vec![o.landing_name()];
+            names.extend(rel.iter().map(|x| x.as_str()));
+            let Some((file, folders)) = names.split_last() else { continue };
+            let at = made.folders(staging, folders)?.join(file);
             let mut src = std::fs::File::open(files.join(&m.path)).map_err(|e| Refused::Landing(m.path.clone(), e.to_string()))?;
             if o.strict {
                 // Each name created as one name inside the folder the names before it made (kit/2 §9); one the
                 // system refuses as a name is the package's name refused, never rewritten.
-                let rel = o.landing_rel(m);
-                let mut names: Vec<&str> = vec![o.landing_name()];
-                names.extend(rel.iter().map(|x| x.as_str()));
-                put_named(staging, &names, &mut src)?;
+                put_named(&at, file, &mut src)?;
                 continue;
             }
-            if let Some(p) = at.parent() {
-                crate::landing::mkdir(p).map_err(trouble)?;
-            }
-            crate::landing::put_new_from(&at, &mut src).map_err(trouble)?;
+            crate::landing::put_new_from(&at, &mut src).map_err(|t| match t {
+                crate::landing::Trouble::Occupied(_) => Refused::Clash(vec![file.to_string()]),
+                t => trouble(t),
+            })?;
         }
         // Each one checked against its record: a file by its bytes; a directory laid out under the names it was
         // signed with by its recomputed manifest; one laid out under its package names, file by file, against the
@@ -693,26 +700,46 @@ fn refuses_the_name(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::InvalidFilename | std::io::ErrorKind::InvalidInput)
 }
 
-/// Lay one file of a `zikaron.kit/2` original out under `root`: each of `names` but the last a folder created as one
-/// name inside the one before (an existing one kept), the last the file, created new and written in full. A name the
-/// system refuses as a name is [`Refused::Name`]; any other failure [`Refused::Landing`].
-fn put_named(root: &Path, names: &[&str], body: &mut dyn std::io::Read) -> Result<(), Refused> {
-    let Some((file, folders)) = names.split_last() else { return Ok(()) };
-    let mut at = root.to_path_buf();
-    for n in folders {
-        at.push(n);
-        match std::fs::create_dir(&at) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && at.is_dir() => {}
-            Err(e) if refuses_the_name(&e) => return Err(Refused::Name(vec![n.to_string()])),
-            Err(e) => return Err(Refused::Landing(at.display().to_string(), e.to_string())),
+/// The folders laid out so far in the staging folder, each as the names leading to it. The staging folder starts empty,
+/// so a name already standing where a folder or file is created is one of these spelled the same, or another spelling
+/// this system takes as that one (another case, another normal form): two names it cannot hold apart (kit/2 §9).
+#[derive(Default)]
+struct Made(std::collections::BTreeSet<Vec<String>>);
+
+impl Made {
+    /// The folder `names` lead to under `root`, each created as one name inside the one before. A name the system
+    /// refuses as a name is [`Refused::Name`], one it takes as another already there [`Refused::Clash`], any other
+    /// failure [`Refused::Landing`].
+    fn folders(&mut self, root: &Path, names: &[&str]) -> Result<PathBuf, Refused> {
+        let mut at = root.to_path_buf();
+        for (i, n) in names.iter().enumerate() {
+            at.push(n);
+            let spelled: Vec<String> = names[..=i].iter().map(|s| s.to_string()).collect();
+            if self.0.contains(&spelled) {
+                continue;
+            }
+            match std::fs::create_dir(&at) {
+                Ok(()) => {
+                    self.0.insert(spelled);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(Refused::Clash(vec![n.to_string()])),
+                Err(e) if refuses_the_name(&e) => return Err(Refused::Name(vec![n.to_string()])),
+                Err(e) => return Err(Refused::Landing(at.display().to_string(), e.to_string())),
+            }
         }
+        Ok(at)
     }
-    at.push(file);
+}
+
+/// Lay one file of a `zikaron.kit/2` original out at `at`, named `file`, created new and written in full. A name the
+/// system refuses as a name is [`Refused::Name`], one it takes as another already there [`Refused::Clash`], any other
+/// failure [`Refused::Landing`].
+fn put_named(at: &Path, file: &str, body: &mut dyn std::io::Read) -> Result<(), Refused> {
     let mut o = zikaron_os::Options::new();
     o.write(true).create_new(true);
-    let mut f = match o.open(&at) {
+    let mut f = match o.open(at) {
         Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(Refused::Clash(vec![file.to_string()])),
         Err(e) if refuses_the_name(&e) => return Err(Refused::Name(vec![file.to_string()])),
         Err(e) => return Err(Refused::Landing(at.display().to_string(), e.to_string())),
     };

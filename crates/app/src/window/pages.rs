@@ -217,7 +217,6 @@ impl Win {
     pub(super) fn arrive(&mut self, p: Page) {
         match p {
             Page::Audit => self.ux.u3.audit_open = true,
-            Page::Succeed => self.u3_form_open(U3Form::Succeed),
             Page::Upstreams => self.ux.u4.vault_by_issuer = true,
             Page::FirstRun => {
                 let step = self.progress().first_open().unwrap_or(crate::nav::Step::Pin);

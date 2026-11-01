@@ -138,8 +138,6 @@ pub enum Known {
     Disagree,
     /// The chain returned the wrong shape.
     ChainShape,
-    /// This ledger holds the pen: after a restore, one anchor reconciliation must report COMPLETE.
-    PenHeld,
     /// A restored identity whose ledger is not fetched yet: writes are refused until the full ledger is
     /// fetched and its tail checked.
     LedgerNotFetched,
@@ -208,15 +206,11 @@ pub enum Known {
     ScanRefused,
     /// A required form field is empty.
     FieldMissing,
-    /// A checklist step was skipped (steps cannot be skipped).
-    StepSkipped,
     /// Kit output was refused by the kit output crate or the kit core; the refusal is in the evidence tail.
     KitRefused,
     /// The double-sale guard hit: same record, overlapping windows, and an existing grant with the local
     /// exclusive flag.
     Conflict,
-    /// The cosignature failed verification (law §6.6; the core's token in the evidence tail).
-    CosignRefused,
     /// A succession is anchored: this desk handed the ledger over and is read-only (law §7.3).
     HandedOver,
     /// Anchors seen, bytes not: this side cannot get that ledger's bytes.
@@ -335,8 +329,6 @@ pub enum Known {
     NotAnOriginal,
     /// The trace file reached its byte cap; writing stops.
     TraceFull,
-    /// The pasted claim text cannot be read (header, hex, three members, canonical form).
-    ClaimShape,
     /// A sealed local file does not open with this machine's local data key (sealed under another master
     /// key, or altered).
     LocalSeal,
@@ -519,7 +511,7 @@ impl Known {
         }
     }
 
-    pub const ALL: [Known; 213] = [
+    pub const ALL: [Known; 209] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -582,7 +574,6 @@ impl Known {
         Known::Unreachable,
         Known::Disagree,
         Known::ChainShape,
-        Known::PenHeld,
         Known::LedgerNotFetched,
         Known::NewerElsewhere,
         Known::EntryRefused,
@@ -618,10 +609,8 @@ impl Known {
         Known::DirEmpty,
         Known::ScanRefused,
         Known::FieldMissing,
-        Known::StepSkipped,
         Known::KitRefused,
         Known::Conflict,
-        Known::CosignRefused,
         Known::HandedOver,
         Known::NoBytes,
         Known::WorkerPanicked,
@@ -685,7 +674,6 @@ impl Known {
         Known::RemoteNotHttps,
         Known::NotAnOriginal,
         Known::TraceFull,
-        Known::ClaimShape,
         Known::LocalSeal,
         Known::RecoveryNotPrimary,
         Known::PrimaryDelete,
@@ -799,7 +787,6 @@ impl Known {
             Known::Unreachable => "UNREACHABLE",
             Known::Disagree => "DISAGREE",
             Known::ChainShape => "CHAIN_SHAPE",
-            Known::PenHeld => "PEN_HELD",
             Known::LedgerNotFetched => "LEDGER_NOT_FETCHED",
             Known::NewerElsewhere => "NEWER_ELSEWHERE",
             Known::EntryRefused => "ENTRY_REFUSED",
@@ -835,10 +822,8 @@ impl Known {
             Known::DirEmpty => "DIR_EMPTY",
             Known::ScanRefused => "SCAN_REFUSED",
             Known::FieldMissing => "FIELD_MISSING",
-            Known::StepSkipped => "STEP_SKIPPED",
             Known::KitRefused => "KIT_REFUSED",
             Known::Conflict => "CONFLICT",
-            Known::CosignRefused => "COSIGN_REFUSED",
             Known::HandedOver => "HANDED_OVER",
             Known::NoBytes => "NO_BYTES",
             Known::WorkerPanicked => "WORKER_PANICKED",
@@ -903,7 +888,6 @@ impl Known {
             Known::RemoteNotHttps => "REMOTE_NOT_HTTPS",
             Known::NotAnOriginal => "NOT_AN_ORIGINAL",
             Known::TraceFull => "TRACE_FULL",
-            Known::ClaimShape => "CLAIM_SHAPE",
             Known::LocalSeal => "LOCAL_SEAL",
             Known::RecoveryNotPrimary => "RECOVERY_NOT_PRIMARY",
             Known::PrimaryDelete => "PRIMARY_DELETE",
@@ -1025,7 +1009,6 @@ impl Known {
             Known::Unreachable => L::FaultWhatUnreachable,
             Known::Disagree => L::FaultWhatDisagree,
             Known::ChainShape => L::FaultWhatChainShape,
-            Known::PenHeld => L::FaultWhatPenHeld,
             Known::LedgerNotFetched => L::FaultWhatLedgerNotFetched,
             Known::NewerElsewhere => L::FaultWhatNewerElsewhere,
             Known::EntryRefused => L::FaultWhatEntryRefused,
@@ -1061,10 +1044,8 @@ impl Known {
             Known::DirEmpty => L::FaultWhatDirEmpty,
             Known::ScanRefused => L::FaultWhatScanRefused,
             Known::FieldMissing => L::FaultWhatFieldMissing,
-            Known::StepSkipped => L::FaultWhatStepSkipped,
             Known::KitRefused => L::FaultWhatKitRefused,
             Known::Conflict => L::FaultWhatConflict,
-            Known::CosignRefused => L::FaultWhatCosignRefused,
             Known::HandedOver => L::FaultWhatHandedOver,
             Known::NoBytes => L::FaultWhatNoBytes,
             Known::WorkerPanicked => L::FaultWhatWorkerPanicked,
@@ -1128,7 +1109,6 @@ impl Known {
             Known::RemoteNotHttps => L::FaultWhatRemoteNotHttps,
             Known::NotAnOriginal => L::FaultWhatNotAnOriginal,
             Known::TraceFull => L::FaultWhatTraceFull,
-            Known::ClaimShape => L::FaultWhatClaimShape,
             Known::LocalSeal => L::FaultWhatLocalSeal,
             Known::RecoveryNotPrimary => L::FaultWhatRecoveryNotPrimary,
             Known::PrimaryDelete => L::FaultWhatPrimaryDelete,
@@ -1245,7 +1225,6 @@ impl Known {
             Known::Unreachable => Some(L::FaultNextUnreachable),
             Known::Disagree => Some(L::FaultNextDisagree),
             Known::ChainShape => Some(L::FaultNextChainShape),
-            Known::PenHeld => Some(L::FaultNextPenHeld),
             Known::LedgerNotFetched => Some(L::FaultNextLedgerNotFetched),
             Known::NewerElsewhere => Some(L::FaultNextNewerElsewhere),
             Known::EntryRefused => Some(L::FaultNextEntryRefused),
@@ -1281,10 +1260,8 @@ impl Known {
             Known::DirEmpty => Some(L::FaultNextDirEmpty),
             Known::ScanRefused => Some(L::FaultNextScanRefused),
             Known::FieldMissing => Some(L::FaultNextFieldMissing),
-            Known::StepSkipped => Some(L::FaultNextStepSkipped),
             Known::KitRefused => Some(L::FaultNextKitRefused),
             Known::Conflict => Some(L::FaultNextConflict),
-            Known::CosignRefused => Some(L::FaultNextCosignRefused),
             Known::HandedOver => Some(L::FaultNextHandedOver),
             Known::NoBytes => Some(L::FaultNextNoBytes),
             Known::WorkerPanicked => Some(L::FaultNextWorkerPanicked),
@@ -1331,7 +1308,6 @@ impl Known {
             Known::RemoteNotHttps => Some(L::FaultNextRemoteNotHttps),
             Known::NotAnOriginal => Some(L::FaultNextNotAnOriginal),
             Known::TraceFull => Some(L::FaultNextTraceFull),
-            Known::ClaimShape => Some(L::FaultNextClaimShape),
             Known::LocalSeal => Some(L::FaultNextLocalSeal),
             Known::RecoveryNotPrimary => Some(L::FaultNextRecoveryNotPrimary),
             Known::PrimaryDelete => Some(L::FaultNextPrimaryDelete),
@@ -1448,7 +1424,6 @@ pub fn translate(k: Known) -> &'static str {
         Known::Unreachable => "配的端点一处也够不着",
         Known::Disagree => "端点之间对不上,承重读取不出绿",
         Known::ChainShape => "链上回来的东西形不对",
-        Known::PenHeld => "这本账还握着笔:恢复之后要等一次对锚对账报 COMPLETE",
         Known::LedgerNotFetched => "导入的身份,账本还没与链上核过尾:这一席的账本对过这把钥的锚、无缺才开写",
         Known::NewerElsewhere => "取回的账本对不上链上这一位的锚:别处有更新的条目",
         Known::EntryRefused => "法拒了这一枚条目,拒因的 token 在证据尾里",
@@ -1484,10 +1459,8 @@ pub fn translate(k: Known) -> &'static str {
         Known::DirEmpty => "这一处目录里一个档也没有",
         Known::ScanRefused => "链上这一趟没扫全(A2 的拒因在证据尾里)",
         Known::FieldMissing => "这一格是必填的,还空着",
-        Known::StepSkipped => "清单不许跳步:先做前一步",
         Known::KitRefused => "这一包出不去(V2 的拒因在证据尾里)",
         Known::Conflict => "同一枚记录上已经有一件带独占旗的授权,窗口还相交",
-        Known::CosignRefused => "连署验签没过(K1 的 token 在证据尾里)",
         Known::HandedOver => "这本账已经承继给新钥了,这一台转只读",
         Known::NoBytes => "只见锚,未见字节",
         Known::WorkerPanicked => "后台那一趟自己塌了",
@@ -1551,7 +1524,6 @@ pub fn translate(k: Known) -> &'static str {
         Known::RemoteNotHttps => "地址不是 https",
         Known::NotAnOriginal => "这份文件不是所选记录的原件",
         Known::TraceFull => "痕迹档到了上限,此后停写",
-        Known::ClaimShape => "认领的字读不成",
         Known::LocalSeal => "本机数据里有一份档解不开",
         Known::RecoveryNotPrimary => "这是次要身份的助记词或密钥文件",
         Known::PrimaryDelete => "主身份不能直接删除",

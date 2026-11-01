@@ -1,4 +1,4 @@
-//! Library tests of the anchoring crate against zikaron-v1 §9 (`base/zikaron-v1.md`).
+//! Library tests of the anchoring crate against the anchoring section, §9, of `base/docs/zikaron-v2.md`.
 //!
 //! Fixture replay, anvil scenarios and kit tampering run end to end elsewhere; these tests check the
 //! library's own decisions and copy nothing from `base/`: every sample is built here.
@@ -6,7 +6,7 @@
 use zikaron::json::Value;
 use zikaron_anchor::rpc::{Endpoint, Replay, Trouble};
 use zikaron_anchor::wire::{self, W};
-use zikaron_anchor::{mpt, rlp, scan, send, tx};
+use zikaron_anchor::{rlp, scan, send, tx};
 
 fn w(json: &str) -> W {
     wire::parse(json.as_bytes()).expect("样本不是 JSON")
@@ -225,34 +225,6 @@ fn a_value_keeps_the_bytes_it_was_written_as() {
     assert_eq!(v.member("basis").unwrap().raw(src), b"{\"b\":1,\"a\":2}", "原文照留:重写一遍会把形上的病治好");
 }
 
-// ───────────────────────── MPT ─────────────────────────
-
-#[test]
-fn a_proof_leads_to_the_value_and_a_tampered_one_leads_nowhere() {
-    let values: Vec<Vec<u8>> = (0u8..12).map(|i| vec![i; 40]).collect();
-    let trie = mpt::Trie::indexed(&values);
-    let root = trie.root();
-    for i in 0..values.len() {
-        let key = rlp::quantity(i as u64);
-        let proof = trie.proof(&key);
-        assert_eq!(mpt::verify(&root, &key, &proof), Some(mpt::Answer::Value(values[i].clone())));
-        let mut bad = proof.clone();
-        let last = bad.len() - 1;
-        bad[last][3] ^= 0xff;
-        assert!(mpt::verify(&root, &key, &bad).is_none(), "改过的路径证明不了任何东西");
-        let other = [0u8; 32];
-        assert!(mpt::verify(&other, &key, &proof).is_none(), "别的根上这条路不成立");
-    }
-}
-
-#[test]
-fn a_key_the_trie_does_not_hold_answers_absent() {
-    let values: Vec<Vec<u8>> = (0u8..3).map(|i| vec![i; 40]).collect();
-    let trie = mpt::Trie::indexed(&values);
-    let key = rlp::quantity(9);
-    assert_eq!(mpt::verify(&trie.root(), &key, &trie.proof(&key)), Some(mpt::Answer::Absent));
-}
-
 // The endpoint rule.
 
 #[test]
@@ -322,19 +294,6 @@ fn a_deeply_nested_rlp_is_refused_and_never_overflows_the_stack() {
     assert!(rlp::decode_all(&deep).is_none(), "越过嵌套上限即拒,不许递归下去");
     let shallow = rlp::list(&[rlp::list(&[rlp::bytes(b"ok")])]);
     assert!(rlp::decode_all(&shallow).is_some());
-}
-
-#[test]
-fn a_proof_of_a_short_root_verifies_too() {
-    // A root shorter than 32 bytes cannot be inlined anywhere: the proof must carry it, or a proof built here
-    // fails its own verification.
-    let values: Vec<Vec<u8>> = vec![vec![7u8; 3]];
-    let trie = mpt::Trie::indexed(&values);
-    let key = rlp::quantity(0);
-    assert_eq!(
-        mpt::verify(&trie.root(), &key, &trie.proof(&key)),
-        Some(mpt::Answer::Value(values[0].clone()))
-    );
 }
 
 #[test]
@@ -494,7 +453,6 @@ fn every_public_verb_of_this_crate_marks_the_trace() {
         ("send.rs", "pub fn anchor("),
         ("input.rs", "pub fn assemble("),
         ("input.rs", "pub fn audit("),
-        ("kit.rs", "pub fn verify("),
         ("endpoints.rs", "pub fn agree_over("),
     ] {
         let text = src(file);

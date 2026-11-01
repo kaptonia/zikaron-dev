@@ -123,10 +123,11 @@ may disagree about what a chain shows, and §9.4's completeness rule and
   in a report in the `ANCHORED` rows of §8.6 item 5, from which §9.5
   computes a reader's existence bound, in the `DISCARDED` rows of item 13,
   which carry every member of a record the trim of §8.1 removed, and in the
-  `cut` of item 14; and it decides, under §7.4, which records a key's
-  retirement discards and which entries of a retired key are timely, and,
-  under §12.6, which candidate continues a `zikaron/1` ledger and which
-  inputs fall on each side of its cut.
+  `cut` of item 14; and it decides, under §7.4 and with the retiring seq at
+  the retirement's own second, which records a key's retirement discards and
+  which entries of a retired key are timely, and, under §12.6, which
+  candidate continues a `zikaron/1` ledger and which inputs fall on each
+  side of its cut.
 
 ## 2. Identity
 
@@ -697,8 +698,10 @@ closes the ledger: no key holds authority at any later position (§7.3).
 Whatever the ledger holds, the key that signed a migration retires at the
 earliest block time of a record anchoring any succession or migration it
 signed (§7.4), so that nothing it anchors at a later block time enters this
-ledger's reconciliation, its findings, or its `MISSING` list in an audit
-whose anchor set holds such a record; those records stand in `DISCARDED`.
+ledger's reconciliation or its `MISSING` list in an audit whose anchor set
+holds such a record, and none of its own byte strings is made timely by such
+a record, while what another key signed on the anchored line is timely or
+not by that key's own retirement (§7.4); those records stand in `DISCARDED`.
 The new law's genesis is signed by the same key and names this ledger's root
 and this entry (§12.3). A seat writes one `migration`, at its ledger's last
 position, and anchors it as §5.7 states.
@@ -843,31 +846,57 @@ and whatever their `sender` and `verdict`, whose `hash` is the `entry_id` of
 a byte string in the pile that passes §4.3, is a `succession` or a
 `migration`, and whose `author` is that key, at whatever `seq` it sits and
 whether or not it is a ledger entry; a key no such record anchors has no
-retirement. A key **has retired** at a record whose `blockTimestamp` is
-later than its retirement, on whichever chain the record sits, and at no
-other record. Retirement and timeliness range over the anchor set and the
-pile of the segment the audit reads, as the audit received them (for a
-continued ledger, the new segment's inputs alone, §12.6), before and apart
-from the trim of §8.1, which they feed and which never feeds them. This
-section and §12.6 are the two places a predicate of the grammar orders
-records by time: this one orders a key's own records, and the records that
-bound its entries, against its handing off; §12.6 compares records'
-`blockTimestamp` with each candidate's cut, to select the continuation and
-to divide the inputs at its cut; and neither decides anything else (§7.6).
+retirement. A key's **retiring seq** is the smallest `seq` among those byte
+strings, the ones that pass §4.3, are a `succession` or a `migration` and
+have that key as `author`, whose `entry_id` is the `hash` of a record of the
+anchor set whose `blockTimestamp` equals its retirement, on any chain and
+whatever that record's `sender` and `verdict`. A key **has retired** at a
+record it sent whose `blockTimestamp` is later than its retirement, and at a
+record it sent whose `blockTimestamp` equals its retirement and whose `hash`
+is the `entry_id` of a byte string in the pile that passes §4.3, has that
+key as `author` and sits at a `seq` greater than its retiring seq, on
+whichever chain the record sits, and at no other record: in the second of
+its handing off, its record anchoring a byte string that passes §4.3 and
+that it signed at a position after its retiring seq is one at which it has
+retired, and every other record it sent in that second, one anchoring what
+it signed at or before its retiring seq, what another key signed, bytes that
+fail §4.3 or a hash whose bytes are not held, is one at which it has not
+retired; the predicate is asked of a record's `sender` alone (§8.1), and a
+record another key sent is read under that key's retirement. Retirement and
+timeliness range over the anchor set and the pile of the segment the audit
+reads, as the audit received them (for a continued ledger, the new segment's
+inputs alone, §12.6), before and apart from the trim of §8.1, which they
+feed and which never feeds them. This section and §12.6 are the two places a
+predicate of the grammar orders records by time: this one orders a key's own
+records, and the records that bound its entries, against its handing off and
+reads, at a record of the retirement's own second, against the key's
+retiring seq the `seq` of the key's byte string the record anchors, for the
+records of §8.1, and of each of the key's byte strings the record bounds,
+for timeliness; §12.6 compares records' `blockTimestamp` with each
+candidate's cut, to select the continuation and to divide the inputs at its
+cut; and neither decides anything else (§7.6).
 
 A byte string `b` in the pile that passes §4.3 is **timely** iff its
 `author` has no retirement, or some record of the anchor set, on any chain
-and whatever its `sender` and `verdict`, whose `blockTimestamp` is not later
-than that retirement, has as its `hash` the `entry_id` of a byte string `f`
-in the pile that passes §4.3 from which `b` is reachable: `b` is `f`, or
-`f`'s `prev` is `b`'s `entry_id`, or so on along `prev` through byte strings
-of the pile that pass §4.3, whatever their `author`, the chain stopping
-where no held byte string matches. Timeliness is decided by the pile and the
-anchor set before the lineage and never by it: a record at or before the
-retirement commits to `f`'s exact bytes, and through `prev` to every byte
-string on `f`'s line, so a byte string a key signed after its seat had moved
-on is reachable from nothing any such record anchors, whoever holds the key
-and wherever it anchors.
+and whatever its `sender` and `verdict`, whose `blockTimestamp` is earlier
+than that `author`'s retirement, or equals it while `b` sits at a `seq` not
+greater than that `author`'s retiring seq, has as its `hash` the `entry_id`
+of a byte string `f` in the pile that passes §4.3 from which `b` is
+reachable: `b` is `f`, or `f`'s `prev` is `b`'s `entry_id`, or so on along
+`prev` through byte strings of the pile that pass §4.3, whatever their
+`author`, the chain stopping where no held byte string matches. Timeliness
+is decided by the pile and the anchor set before the lineage and never by
+it: a record commits to `f`'s exact bytes, and through `prev` to every byte
+string on `f`'s line, whoever signed `f` and whoever sent the record, and of
+a key's own byte strings on that line it makes timely all of them where it
+is earlier than the key's retirement, those at or before the key's retiring
+seq where it is of the retirement's own second, and none where it is later;
+so a byte string a key signed at a position after its retiring seq is made
+timely only by a record earlier than its retirement, whoever holds the key
+and on whichever chain that record sits, and by no record of the
+retirement's own second or of any later one, while what the key signed at or
+before its retiring seq is made timely by every record of that second whose
+line reaches it, as by every earlier one.
 
 The **lineage** of a root is the least fixpoint seeded with the root or, for
 a continued ledger, with the key §7.3 names in its place, and extended by
@@ -881,20 +910,25 @@ keys a lineage key named as `to` in a timely succession, can put a hash into
 this ledger's reconciliation by every record at which it has not retired,
 and no key outside the lineage can, nor any lineage key by a record at which
 it has retired. A succession that is not timely extends nothing, on any
-chain, so a key that handed off names nobody into the seat. The earliest
-record that anchors a key's first anchored succession or migration is one at
-which that key has not retired, its time being the retirement it sets, so
-that entry is timely, and so is every entry on the line before it, whether
-or not the seat anchored each one (§9.5), while a second succession of the
-same key is timely only where a record at or before that time anchors a byte
-string from which it is reachable along `prev`; a key with no retirement in
-an audit is read in that audit as `zikaron/1` reads every key, which is what
-a basis that reaches no record of its handing off, the empty basis of
-offline verification included, can say. A key that joins the lineage later
-never retroactively authorizes an earlier entry or signature; authority at a
-position is the walked state of §7.3, and the lineage is the wider set of
-the seed and every key some lineage key named as `to` in a timely
-succession, whether or not that succession moved the seat.
+chain, so a key names nobody into the seat by a succession above its
+retiring seq that no record earlier than its retirement bounds. Every record
+of the retirement's own second that anchors a handing off of the key at its
+retiring seq, and the retiring seq's definition makes one such record exist,
+makes that handing off timely, and with it every byte string the key signed
+at or before its retiring seq on the line before it, whether or not the seat
+anchored each one (§9.5), a byte string another key signed on that line
+being timely or not by that key's own retirement and retiring seq, while a
+second succession of the same key is timely only where a record earlier than
+the retirement, or of the retirement's own second where the succession sits
+at or before the retiring seq, anchors a byte string from which it is
+reachable along `prev`; a key with no retirement in an audit is read in that
+audit as `zikaron/1` reads every key, which is what a basis that reaches no
+record of its handing off, the empty basis of offline verification included,
+can say. A key that joins the lineage later never retroactively authorizes
+an earlier entry or signature; authority at a position is the walked state
+of §7.3, and the lineage is the wider set of the seed and every key some
+lineage key named as `to` in a timely succession, whether or not that
+succession moved the seat.
 
 **[C] 7.5 One key, one ledger.** A key opens one chain: §4.2 puts every
 genesis at `seq` 0, so two ledgers under one key are two entries at `seq` 0
@@ -928,10 +962,12 @@ are data; the only test any of them carries is the ordering of `from`
 against `to` inside a `window` (§6.3). No predicate in §7 or §8 compares a
 clock to anything; §7.4 compares with a key's retirement the
 `blockTimestamp` of the records the key sends and of the records that bound
-its entries, §12.6 compares records' `blockTimestamp` with each candidate's
-cut, and §9.4 reads `blockTimestamp` to decide whether two records are one;
-the only time this grammar knows is that of blocks that carry anchors (§9),
-and that enters only through the anchor set a verifier declares.
+its entries and, at a record of the retirement's own second, reads a `seq`
+against the key's retiring seq, §12.6 compares records' `blockTimestamp`
+with each candidate's cut, and §9.4 reads `blockTimestamp` to decide whether
+two records are one; the only time this grammar knows is that of blocks that
+carry anchors (§9), and that enters only through the anchor set a verifier
+declares.
 
 ## 8. Audit
 
@@ -974,25 +1010,25 @@ retired, because signatures and the records that bound them decide
 membership and nothing else does. The audit then discards every anchor
 record whose `sender` is not in the lineage, and every anchor record at
 which its `sender` has retired (§7.4), so that no key outside the lineage,
-and no lineage key after its retirement, can put a hash into this ledger's
-reconciliation and every other record of a lineage key can. The lineage is a
-function of the pile and of the block times of the records that anchor its
-successions (§7.4), so a seat that withholds one succession shrinks it and
-with it the anchor records the audit reads, and a reader whose basis reaches
-no record anchoring a succession reads its signer as a key still in office.
-Nothing the trim discards leaves the report silently: §8.6's `DISCARDED`
-list carries every anchor record the trim discarded, on either ground, a
-list bounded by the `senders` the reader itself declared, and its `EXCLUDED`
-rows carry the `author` of every entry the shrunken lineage left out. A
-reader who sees there an address the ledger's successions never name asks
-for the succession that would admit it; a reader who sees a `DISCARDED` row
-whose `sender` the ledger's successions do name, and `RETIRED` rows under
-that sender, is looking at a retired key's record and asks nothing. No label
-turns on the list, since a reader names the addresses it scans and a
-stranger's anchor would otherwise charge this seat; what a seat that
-withholds a succession buys is a clean label beside a row it cannot erase,
-under every basis whose `senders` reached the withheld key, and silence
-under every basis that did not.
+and no lineage key at a record at which it has retired, can put a hash into
+this ledger's reconciliation and every other record of a lineage key can.
+The lineage is a function of the pile and of the block times of the records
+that anchor its successions (§7.4), so a seat that withholds one succession
+shrinks it and with it the anchor records the audit reads, and a reader
+whose basis reaches no record anchoring a succession reads its signer as a
+key still in office. Nothing the trim discards leaves the report silently:
+§8.6's `DISCARDED` list carries every anchor record the trim discarded, on
+either ground, a list bounded by the `senders` the reader itself declared,
+and its `EXCLUDED` rows carry the `author` of every entry the shrunken
+lineage left out. A reader who sees there an address the ledger's
+successions never name asks for the succession that would admit it; a reader
+who sees a `DISCARDED` row whose `sender` the ledger's successions do name,
+and `RETIRED` rows under that sender, is looking at a retired key's record
+and asks nothing. No label turns on the list, since a reader names the
+addresses it scans and a stranger's anchor would otherwise charge this seat;
+what a seat that withholds a succession buys is a clean label beside a row
+it cannot erase, under every basis whose `senders` reached the withheld key,
+and silence under every basis that did not.
 
 **[C] 8.2 Walk.** Ledger entries are ordered by `(seq, entry_id)` with
 `entry_id` compared bytewise. The walk visits them in that order and records
@@ -1082,26 +1118,33 @@ for each such unordered pair, whatever number of grounds the pair meets, so
 three entries colliding at one position record three findings.
 Byte-identical copies are one entry and never equivocate. Which lineage key
 signed each side is irrelevant. A fork therefore cannot be manufactured by
-any key outside the lineage, nor by a lineage key after its retirement,
-since an entry its key signed after handing off is no ledger entry (§7.4,
-§8.1) and a record it sent after is discarded, and can always be
-manufactured by any lineage key before it: `BROKEN_CHAIN` says that some key
-of this seat's lineage equivocated while it held a key that had not retired,
-and never which one is at fault. Custody of a key is the author's burden
-until the key retires in every audit whose anchor set holds a record
-anchoring its handing off, which is why a seat anchors each succession and
-migration on every chain of its basis (§5.7); custody of signatures is the
-whole burden still: a `sig` an author's tooling produced over bytes the
-author chose not to publish is a complete second entry from the moment it
-leaves the author's hands, and a succession so produced is a complete
-handing off whose first anchor, by whoever sends it, sets the retirement
-(§7.4), so a producer signs a position once and publishes exactly what it
-signed. Whoever holds one side of a fork a key made before its retirement
-anchors it at or before that retirement, by any key the reader's basis
-scans, and it stays in the ledger for good; a handing off clears nothing
-anyone anchored before it. A reader who wants to know which side of a fork
-was written first prices the anchors (§9.5), which is the only evidence of
-order this grammar carries.
+any key outside the lineage, nor out of what a lineage key signed at a
+position after its retiring seq except through a record earlier than its
+retirement, since no record of the retirement's own second or of any later
+one makes such a byte string timely (§7.4, §8.1), and can always be
+manufactured by any lineage key out of what it signed at or before its
+retiring seq while some record earlier than its retirement, or of its
+retirement's own second, reaches it along `prev`, whoever sends that record
+and whether or not §8.1 keeps it, since the trim takes a record out of the
+reconciliation and never out of timeliness: `BROKEN_CHAIN` says that some
+key of this seat's lineage equivocated while it held a key that had not
+retired, and never which one is at fault. Custody of a key is the author's
+burden until the key retires, and in the second of its retirement at every
+position at or before its retiring seq, in every audit whose anchor set
+holds a record anchoring its handing off, which is why a seat anchors each
+succession and migration on every chain of its basis (§5.7); custody of
+signatures is the whole burden still: a `sig` an author's tooling produced
+over bytes the author chose not to publish is a complete second entry from
+the moment it leaves the author's hands, and a succession so produced is a
+complete handing off whose first anchor, by whoever sends it, sets the
+retirement (§7.4), so a producer signs a position once and publishes exactly
+what it signed. Whoever holds one side of a fork a key made anchors it
+before that key's retirement, or in the retirement's second at a position at
+or before the key's retiring seq, by any key the reader's basis scans, and
+it stays in the ledger for good; a handing off clears nothing anyone
+anchored before it. A reader who wants to know which side of a fork was
+written first prices the anchors (§9.5), which is the only evidence of order
+this grammar carries.
 
 **[C] 8.5 Two-way reconciliation.** Let `have` be the set of `entry_id`s of
 ledger entries, and let the **counted anchor set** be the `hash` values of
@@ -1111,12 +1154,12 @@ the anchor records whose `verdict` is `counted`, as trimmed by §8.1.
   is not in `have`. The author's seat committed to bytes and the bytes are
   not produced, or are produced under a signature outside the lineage
   (`EXCLUDED`), or are no entry (`MALFORMED`), or are an entry of a retired
-  key that no record anchored at or before its retirement (`RETIRED`), or,
-  for a continued ledger, are an old byte string the `zikaron/1` report
-  nested in `continues` lists as `EXCLUDED` (§8.6 item 14, §12.6); the
-  commitment is on a chain and outlives the pile, and what a seat can still
-  do is shrink the lineage by withholding a succession, which §8.1 answers
-  with the `DISCARDED` list.
+  key that no record makes timely (§7.4; `RETIRED`), or, for a continued
+  ledger, are an old byte string the `zikaron/1` report nested in
+  `continues` lists as `EXCLUDED` (§8.6 item 14, §12.6); the commitment is
+  on a chain and outlives the pile, and what a seat can still do is shrink
+  the lineage by withholding a succession, which §8.1 answers with the
+  `DISCARDED` list.
 - **Backward, `UNANCHORED(entry_id)`**: every ledger entry whose `entry_id`
   is not in the counted anchor set, listed regardless of type. This list is
   informational: an entry needs no anchor to be an entry, and a reader who
@@ -1195,9 +1238,10 @@ and each list names which of its keys are strings:
    `author` is in the lineage, and which is not timely (§7.4),
    byte-identical copies having collapsed to one entry under §8.1, sorted by
    `(seq, entry_id)`, `entry_id` comparing bytewise. It is informational and
-   no label turns on it; it exists so that what a retired key signed after
-   the seat moved on, or what nobody anchored at or before it did, is
-   visible beside the ledger that reads without it;
+   no label turns on it; it exists so that what no record made timely
+   (§7.4), a retired key's byte string above its retiring seq that no record
+   earlier than its retirement reaches among it, is visible beside the
+   ledger that reads without it;
 9. `UNKNOWN_TYPE(seq, entryType, entry_id)`, one row for every ledger entry
    whose `entryType` is none of the eight of §6, byte-identical copies
    having collapsed to one entry under §8.1, sorted by `(seq, entryType,
@@ -1286,11 +1330,13 @@ would admit them, which is the one entry whose absence a walk cannot see,
 and a reader who sees a `DISCARDED` row under a sender the ledger's
 successions never name asks the same question of the anchor set, while a
 `DISCARDED` row at which its sender had retired is a retired key's record
-and asks nothing (§8.1). `COMPLETE` asserts only that the inputs held no
-fault: with zero ledger entries it says that nothing in the inputs was this
-root's, and under a basis that covers no chain it says nothing about
-anchoring, which is why the entry count and the basis both travel with the
-label.
+and asks nothing of the anchor set (§8.1), though under `BROKEN_CHAIN` such
+a row of the retirement's own second may be the record whose line reaches
+one side of the fork and makes it timely (§7.4). `COMPLETE` asserts only
+that the inputs held no fault: with zero ledger entries it says that nothing
+in the inputs was this root's, and under a basis that covers no chain it
+says nothing about anchoring, which is why the entry count and the basis
+both travel with the label.
 
 ## 9. Anchoring
 
@@ -1889,19 +1935,16 @@ ledger before its key sits under another law.
 
 **12.5 The core's identity.** Naming a release digest here is the freeze,
 and it is the only act that performs it. The release digest is
-`0x42ade567a7697457c807ec30507f3c4b022841dc5cc1feaba63e226602a9350e`,
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a`,
 computed by `zikaron-conformance/criterion-digest2.sh` over the three source
 files of the pure Python implementation in `zikaron-conformance/impl2-py/`
 (`zk2.py`, `zk2entry.py`, `zk2audit.py`; the language's standard library,
 the `zikaron/1` core §12.6 names, and nothing else) and the `zikaron/1` core
-digest of §12.6; named on 2026-10-29 after six review rounds (seeds 1 to 6,
-three independent implementations, zero divergences at the closing
-measurement, 90,000 and more fuzzed invocations with zero disagreements),
-and until the naming this text was the criterion (Status); the corpus, the
-harness contract, and the review record beside it say how it converges. From
-the naming the core binds and this text is its textbook; a dispute about
-what `zikaron/2` says on some input is settled by running the core on it. A
-new core, or a change to this one, is a new digest named by the same act.
+digest of §12.6, named on 2026-10-31; the corpus, the harness contract, and
+the review record beside it say how it converged. From the naming the core
+binds and this text is its textbook; a dispute about what `zikaron/2` says
+on some input is settled by running the core on it. A new core, or a change
+to this one, is a new digest named by the same act.
 
 **12.6 Continuing a `zikaron/1` ledger.** A `zikaron/1` ledger that moves to
 this law ends with a `succession` whose `to` is its own `author` and whose
@@ -1926,34 +1969,34 @@ the anchor set, on any chain and whatever its `sender` and `verdict`, whose
 §4.3 that is a `succession` whose `author` is that key and whose `to` is
 another key; a succession to itself, the closing form among them, hands
 nothing off. A key whose handing off the anchor set records earlier than its
-closing succession's cut closes nothing, as §7.4 reads a handing off of this
-law's keys, read here over successions to another key. The candidate's
-**cut** is the smallest `blockTimestamp` of the records whose `hash` is
-`s`'s `entry_id`. The **continuation** of `r` is, among its candidates, the
-one with the smallest cut, and among those of equal cut the one with the
-bytewise-smallest `entry_id`, candidates naming one succession sharing its
-`author` and its cut, so that the choice among them reaches no output and
-the selection decides which closing succession, and so which cut and which
-seed, the audit reads; a root with no candidate is continued by nothing and
-is read as §7.3 reads any root, a genesis carrying `continues` being then a
-genesis with a member this law does not read. A ledger therefore continues a
-`zikaron/1` ledger only under an anchor set holding a record of its closing
-succession: read offline, over an empty anchor set, it is read as an
-uncontinued root, and a verifier of a continued ledger scans a basis that
-reaches that record (§9.4). Any key in the `zikaron/1` lineage of a
-candidate's old ledger none of whose handings off a record earlier than that
-candidate's cut shows can sign a closing succession and a genesis naming it,
-and so be a candidate's `author`; it is the continuation's `author` only
-where its succession's earliest record is no later than every other
-candidate's; two keys of one lineage closing one ledger is what `zikaron/1`
-reads as that ledger's own fault (a fork, or an authority mismatch) wherever
-the entries showing another key in office are old byte strings; a key
-outside that lineage, or one whose handing off a record earlier than its cut
-shows, is no candidate's `author`. A ledger whose seat returned under
-`zikaron/1` to a key after that key's handing off was anchored has, once a
-record of that handing off is in the anchor set, no key that can close it:
-such a seat hands the seat, under `zikaron/1`, to a key that never held it,
-and closes from that key (§5.7).
+closing succession's cut closes nothing, read over successions to another
+key and by time alone, §7.4's retiring seq reaching no test of this section.
+The candidate's **cut** is the smallest `blockTimestamp` of the records
+whose `hash` is `s`'s `entry_id`. The **continuation** of `r` is, among its
+candidates, the one with the smallest cut, and among those of equal cut the
+one with the bytewise-smallest `entry_id`, candidates naming one succession
+sharing its `author` and its cut, so that the choice among them reaches no
+output and the selection decides which closing succession, and so which cut
+and which seed, the audit reads; a root with no candidate is continued by
+nothing and is read as §7.3 reads any root, a genesis carrying `continues`
+being then a genesis with a member this law does not read. A ledger
+therefore continues a `zikaron/1` ledger only under an anchor set holding a
+record of its closing succession: read offline, over an empty anchor set, it
+is read as an uncontinued root, and a verifier of a continued ledger scans a
+basis that reaches that record (§9.4). Any key in the `zikaron/1` lineage of
+a candidate's old ledger none of whose handings off a record earlier than
+that candidate's cut shows can sign a closing succession and a genesis
+naming it, and so be a candidate's `author`; it is the continuation's
+`author` only where its succession's earliest record is no later than every
+other candidate's; two keys of one lineage closing one ledger is what
+`zikaron/1` reads as that ledger's own fault (a fork, or an authority
+mismatch) wherever the entries showing another key in office are old byte
+strings; a key outside that lineage, or one whose handing off a record
+earlier than its cut shows, is no candidate's `author`. A ledger whose seat
+returned under `zikaron/1` to a key after that key's handing off was
+anchored has, once a record of that handing off is in the anchor set, no key
+that can close it: such a seat hands the seat, under `zikaron/1`, to a key
+that never held it, and closes from that key (§5.7).
 
 For each candidate, with succession `s` and cut `c`, the **old segment** of
 the inputs is: the root `r`; the **old byte strings**, which are every byte

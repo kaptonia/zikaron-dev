@@ -452,7 +452,7 @@ impl Domain {
         }
     }
 
-    /// The only domain literals accepted on the command line (`HARNESS-KIT.md`: `<domain>` is exactly …).
+    /// The only domain literals accepted on the command line (the kit/1 command contract: `<domain>` is exactly …).
     pub fn parse(x: &str) -> Option<Domain> {
         [Domain::Fpm, Domain::Ack].into_iter().find(|d| d.as_str() == x)
     }

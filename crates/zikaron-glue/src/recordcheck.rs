@@ -170,6 +170,11 @@ pub struct RecordRow {
 /// Kit law §7.3's `contents` rows: (content, path), read from the manifest unchanged (empty when the
 /// manifest is unreadable).
 pub fn contents_of(manifest: &[u8]) -> Vec<(String, String)> {
+    contents_named(manifest).into_iter().map(|(c, p, _)| (c, p)).collect()
+}
+
+/// As [`contents_of`], with each row's `name_md` where it carries one as text (`zikaron.kit/2` §4.3).
+pub fn contents_named(manifest: &[u8]) -> Vec<(String, String, Option<String>)> {
     // Manifest member names come from the kit writer's name table (`crate::names::Field`); no literal
     // is written here.
     use crate::names::Field;
@@ -185,7 +190,11 @@ pub fn contents_of(manifest: &[u8]) -> Vec<(String, String)> {
                 Some(Value::Str(s)) => s.clone(),
                 _ => return None,
             };
-            Some((content, path))
+            let name = match r.member(Field::NameMd.as_str()) {
+                Some(Value::Str(s)) => Some(s.clone()),
+                _ => None,
+            };
+            Some((content, path, name))
         })
         .collect()
 }

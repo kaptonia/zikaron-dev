@@ -204,6 +204,107 @@ fn a_grant_package_needs_a_root() {
     assert_eq!(ok.member("root").and_then(Value::as_str), Some(addr(1).as_str()));
 }
 
+/// A kit holding one directory original `dir` of one file, its `contents` row given by `row` over `(content, path)`.
+fn directory_kit(row: impl Fn(&str) -> Vec<Value>) -> Enumeration {
+    let bytes = b"inside".to_vec();
+    let file = kit::FileRow { path: "dir/a.txt".into(), sha256: id(&bytes), size: bytes.len() as u64, name_md: None };
+    let digest = kit::directory_manifest_digest(std::slice::from_ref(&file), "dir");
+    let files = Value::Arr(vec![obj(vec![("path", s(&file.path)), ("sha256", s(&file.sha256)), ("size", Value::Int(file.size))])]);
+    let m = json::canon_bytes(&obj(vec![
+        ("spec", s("zikaron.kit/2")),
+        ("root", Value::Null),
+        ("entries", Value::Arr(vec![])),
+        ("files", files),
+        ("contents", Value::Arr(row(&digest))),
+        ("note_md", s("")),
+    ]));
+    enumeration(vec![("manifest.json", m), ("files/dir/a.txt", bytes)])
+}
+
+fn contents_row(content: &str, name_md: Option<Value>) -> Value {
+    let mut ms = vec![("content", s(content)), ("path", s("dir"))];
+    if let Some(n) = name_md {
+        ms.push(("name_md", n));
+    }
+    obj(ms)
+}
+
+/// §4.3: a directory original's row carries its name, read by no predicate: any string passes, a slash, an empty
+/// name and `..` among them, and the digest still judges the bytes. Victim: whoever receives a kit whose folder
+/// name a reader refused, or restored as a path.
+#[test]
+fn a_directory_originals_row_carries_any_string_as_its_name() {
+    for name in ["季度报告", "", ".", "..", "a/b"] {
+        let en = directory_kit(|d| vec![contents_row(d, Some(s(name)))]);
+        let KitVerdict::Ok { manifest, .. } = kit::verify_kit(&en) else { panic!("{name:?} must pass §4.3") };
+        assert_eq!(manifest.contents[0].name_md.as_deref(), Some(name));
+    }
+    let bare = directory_kit(|d| vec![contents_row(d, None)]);
+    let KitVerdict::Ok { manifest, .. } = kit::verify_kit(&bare) else { panic!("a row without a name passes") };
+    assert_eq!(manifest.contents[0].name_md, None);
+}
+
+/// §4.3: the row is a closed form: a `name_md` that is no string, a foreign member beside it, or two rows of one
+/// `content` and `path`, whatever their names, fail `contents`. Victim: a reader handed one directory under two
+/// names.
+#[test]
+fn a_contents_row_outside_its_form_fails_contents() {
+    let shapes: Vec<(&str, Box<dyn Fn(&str) -> Vec<Value>>)> = vec![
+        ("int", Box::new(|d| vec![contents_row(d, Some(Value::Int(1)))])),
+        ("null", Box::new(|d| vec![contents_row(d, Some(Value::Null))])),
+        ("foreign", Box::new(|d| vec![obj(vec![("content", s(d)), ("path", s("dir")), ("name_md", s("n")), ("x", s("y"))])])),
+        ("foreign without a name", Box::new(|d| vec![obj(vec![("content", s(d)), ("path", s("dir")), ("x", s("y"))])])),
+        ("two names", Box::new(|d| vec![contents_row(d, Some(s("a"))), contents_row(d, Some(s("b")))])),
+        ("named and bare", Box::new(|d| vec![contents_row(d, None), contents_row(d, Some(s("a")))])),
+        ("not an object", Box::new(|d| vec![s(d)])),
+    ];
+    for (what, row) in &shapes {
+        let en = directory_kit(row);
+        match kit::verify_kit(&en) {
+            KitVerdict::Fail { token, subject } => {
+                assert_eq!(token.as_str(), "E_KIT_MANIFEST", "{what}");
+                assert_eq!(subject.as_deref(), Some("contents"), "{what}");
+            }
+            KitVerdict::Ok { .. } => panic!("{what} must fail §4.3"),
+        }
+    }
+}
+
+/// §5.2 step 8, §5.3: a `GP_OK` result's row carries `content` and `path` and never the row's name; the name is in
+/// the manifest the reader holds. Victim: a reader of the verdict whose rows change members from row to row.
+#[test]
+fn a_grant_package_result_row_has_two_members() {
+    let original = b"the work".to_vec();
+    let g = entry(
+        "zikaron/2",
+        1,
+        "grant",
+        1,
+        Some(&h32("00")),
+        obj(vec![("grantee", s(&addr(7))), ("work", s(&id(&original))), ("terms", s(&h32("bb")))]),
+    );
+    let code = doc::badge_encode(std::slice::from_ref(&g)).expect("encode").into_bytes();
+    let file_row = |path: &str, b: &[u8]| obj(vec![("path", s(path)), ("sha256", s(&id(b))), ("size", Value::Int(b.len() as u64))]);
+    let m = json::canon_bytes(&obj(vec![
+        ("spec", s("zikaron.kit/2")),
+        ("root", s(&addr(1))),
+        ("entries", Value::Arr(vec![s(&id(&g))])),
+        ("files", Value::Arr(vec![file_row("original.bin", &original), file_row("zikaron-grant.txt", &code)])),
+        ("contents", Value::Arr(vec![obj(vec![("content", s(&id(&original))), ("name_md", s("named")), ("path", s("original.bin"))])])),
+        ("note_md", s("")),
+    ]));
+    let en = enumeration(vec![
+        ("manifest.json", m),
+        (&kit::entry_path(&id(&g)), g.clone()),
+        ("files/original.bin", original.clone()),
+        ("files/zikaron-grant.txt", code.clone()),
+    ]);
+    let r = kit::verify_grant_package(&en);
+    assert_eq!(verdict(&r), "GP_OK", "{}", String::from_utf8_lossy(&json::canon_bytes(&r)));
+    let want = obj(vec![("content", s(&id(&original))), ("path", s("original.bin"))]);
+    assert_eq!(r.member("contents"), Some(&Value::Arr(vec![want])));
+}
+
 /// §10.3: a `zikaron.kit/1` manifest is refused by this law at `members` (it carries `proofs`), and the entrance
 /// sends it to the `zikaron.kit/1` core, which reads it. Victim: everyone who received a `0.1.x` record kit
 /// (client requirement 3).

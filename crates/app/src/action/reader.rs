@@ -13,7 +13,8 @@ pub(super) fn read_book(shell: &mut Shell, address: &str, dir: &str) -> Result<S
     let nets = read_nets_now()?;
     shell.book = None;
     Ok(shell.tasks.spawn(Kind::Book, move || {
-        let found = crate::supplyx::find_book(&shelf, &who.hex());
+        let mut found = crate::supplyx::find_book(&shelf, &who.hex());
+        crate::readerx::copy_under_book(&mut found, &who, &crate::readerx::book_offer(Some((&eps, &g)), &nets));
         let bytes = found.supply.as_ref().map(|s| s.items.clone()).unwrap_or_default();
         // Scan up to the chain head (the lowest across endpoints), never 0..0.
         crate::task::stage_at(Kind::Book, 0);

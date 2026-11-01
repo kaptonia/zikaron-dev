@@ -136,7 +136,6 @@ pub enum Kind {
     /// Read the grant table: walk the ledger and read grants into rows.
     Grants,
     /// Scan one address: where a new key in a succession came from.
-    Sighting,
     /// Read someone else's ledger: scan anchors; with bytes, have the core write a report.
     Book,
     /// Due diligence: scan anchors, have the core give the label and three measures, read the grant and
@@ -237,7 +236,6 @@ impl Kind {
             | Kind::Anchor
             | Kind::Fetch
             | Kind::Review
-            | Kind::Sighting
             | Kind::Book
             | Kind::Diligence
             | Kind::Verify
@@ -277,7 +275,6 @@ impl Kind {
             | Kind::Ledger
             | Kind::Kit
             | Kind::Grants
-            | Kind::Sighting
             | Kind::Book
             | Kind::Diligence
             | Kind::Verify
@@ -303,7 +300,7 @@ impl Kind {
         }
     }
 
-    pub const ALL: [Kind; 39] = [
+    pub const ALL: [Kind; 38] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -313,7 +310,6 @@ impl Kind {
         Kind::Anchor,
         Kind::Kit,
         Kind::Grants,
-        Kind::Sighting,
         Kind::Book,
         Kind::Diligence,
         Kind::Verify,
@@ -357,7 +353,6 @@ impl Kind {
             | Kind::Audit
             | Kind::Ledger
             | Kind::Grants
-            | Kind::Sighting
             | Kind::Review
             | Kind::Held
             | Kind::Gate
@@ -381,7 +376,6 @@ impl Kind {
             Kind::Anchor => "anchor",
             Kind::Kit => "kit",
             Kind::Grants => "grants",
-            Kind::Sighting => "sighting",
             Kind::Book => "book",
             Kind::Diligence => "diligence",
             Kind::Verify => "verify",
@@ -425,6 +419,8 @@ pub enum Done {
     /// What the chain says for a key change (`Kind::Rotate`): each chain of the basis, and, after a transaction of the
     /// change fell, its words (hash, gas used, status).
     Rotation { chains: Vec<crate::rotatex::Chain>, said: Option<String> },
+    /// A given address asked of for a key change, and found clean.
+    RotateVetted { to: crate::key::Address },
     /// What the upgrade still sends (`Kind::Rotate`, read for its one confirmation): how many transactions, and their
     /// estimated cost at the fee cap read now (wei).
     UpgradeCost { txs: usize, wei: u128 },
@@ -535,7 +531,6 @@ pub enum Done {
     /// A grant table.
     Grants { r#gen: u64, rows: Vec<crate::grantx::Row> },
     /// The scan of a new key.
-    Sighting { to: String, anchors: usize, asked: usize },
     /// Someone else's ledger.
     Book {
         who: String,

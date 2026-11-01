@@ -43,6 +43,14 @@ pub struct Bundle {
     /// The names files had before they were made kit paths (`name_md`, kit/2 §4.3): (kit path, name). A file
     /// under a directory original carries its path relative to that directory; any other file its one name.
     pub names: Vec<(String, String)>,
+    /// The names directory originals had before they were made kit paths (a `contents` row's `name_md`, kit/2 §4.3,
+    /// §4.5): (kit path, name), one name each, as the file system gave it.
+    pub dir_names: Vec<(String, String)>,
+    /// What each directory original delivers: (its kit path, the kit paths of its files, as put). A folder of the kit
+    /// holding anything else is no directory that was recorded ([`directories_stand`]).
+    pub dir_members: Vec<(String, Vec<String>)>,
+    /// A grant package (kit/2 §5.1): its `contents` rows name the work delivered and nothing else (§5.2 step 6).
+    pub one_work: bool,
     /// Where the kit's author says its entries are anchored (`anchoredOn`, kit/2 §4.3).
     pub anchored_on: Option<crate::anchoredon::AnchoredOn>,
     /// The transactions the author says anchor its entries (`anchors`, kit/2 §4.3); rows naming an entry the kit
@@ -181,6 +189,25 @@ fn file_rows(b: &Bundle) -> Vec<FileRow> {
     rows
 }
 
+/// The last segment of a kit path.
+fn last_segment(p: &str) -> &str {
+    p.rsplit('/').next().unwrap_or(p)
+}
+
+/// Every directory original delivers exactly the files put under it: two directories of one kit name, or a file of
+/// another's (the terms room under a directory named `terms`), would make one row whose digest is no record's, a
+/// package that verifies with originals that match nothing. Refused by that name.
+fn directories_stand(b: &Bundle) -> Result<(), Trouble> {
+    for (top, members) in &b.dir_members {
+        let prefix = format!("{top}/");
+        let under = b.files.iter().filter(|(p, _)| p.starts_with(&prefix)).count();
+        if under != members.len() || b.dir_members.iter().filter(|(t, _)| t == top).count() > 1 {
+            return Err(Trouble::Duplicate(top.clone()));
+        }
+    }
+    Ok(())
+}
+
 /// The `zikaron.kit/2` §4.3 manifest. Each table follows its own order; the kit core judges it.
 pub fn manifest(b: &Bundle) -> Value {
     crate::seam_v2();
@@ -191,12 +218,14 @@ pub fn manifest(b: &Bundle) -> Value {
     let files = file_rows(b);
     // A file original's content is its digest; a directory original's the directory manifest the core recomputes
     // (§4.4 step 5, §4.5) from the rows under it, so the two can never differ.
-    let mut contents: Vec<(String, String)> = b
+    // Only a directory original's row carries a name: a file original's is its `files` row's (§4.3).
+    let dir_name = |p: &str| b.dir_names.iter().find(|(k, n)| k == p && n != last_segment(p)).map(|(_, n)| n.clone());
+    let mut contents: Vec<(String, String, Option<String>)> = b
         .contents
         .iter()
         .filter_map(|p| match files.iter().find(|f| f.path == *p) {
-            Some(f) => Some((f.sha256.clone(), p.clone())),
-            None if files.iter().any(|f| f.path.starts_with(&format!("{p}/"))) => Some((kit2::directory_manifest_digest(&files, p), p.clone())),
+            Some(f) => Some((f.sha256.clone(), p.clone(), None)),
+            None if files.iter().any(|f| f.path.starts_with(&format!("{p}/"))) => Some((kit2::directory_manifest_digest(&files, p), p.clone(), dir_name(p))),
             None => None,
         })
         .collect();
@@ -205,15 +234,16 @@ pub fn manifest(b: &Bundle) -> Value {
     let recorded: Vec<String> = b
         .entries
         .iter()
+        .filter(|_| !b.one_work)
         .filter_map(|x| crate::book::check(x).ok())
         .filter_map(|e| crate::recordcheck::work_of(e.kind, &e.body).map(|c| c.to_ascii_lowercase()))
         .collect();
-    let dirs: Vec<String> = contents.iter().filter(|(_, p)| !files.iter().any(|f| f.path == *p)).map(|(_, p)| format!("{p}/")).collect();
+    let dirs: Vec<String> = contents.iter().filter(|(_, p, _)| !files.iter().any(|f| f.path == *p)).map(|(_, p, _)| format!("{p}/")).collect();
     for f in files.iter().filter(|f| dirs.iter().any(|d| f.path.starts_with(d.as_str())) && recorded.contains(&f.sha256.to_ascii_lowercase())) {
-        contents.push((f.sha256.clone(), f.path.clone()));
+        contents.push((f.sha256.clone(), f.path.clone(), None));
     }
     contents.sort_by(|x, y| (x.0.as_bytes(), x.1.as_bytes()).cmp(&(y.0.as_bytes(), y.1.as_bytes())));
-    contents.dedup();
+    contents.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
 
     let mut anchors: Vec<Anchor> = b.anchors.iter().filter(|a| ids.contains(&a.entry_id)).cloned().collect();
     anchors.sort_by(|x, y| (x.entry_id.as_bytes(), x.chain_id, x.tx.as_bytes()).cmp(&(y.entry_id.as_bytes(), y.chain_id, y.tx.as_bytes())));
@@ -246,7 +276,18 @@ pub fn manifest(b: &Bundle) -> Value {
         ),
         (
             Field::Contents.as_str().to_string(),
-            Value::Arr(contents.into_iter().map(|(c, p)| row(vec![(Field::Content, Value::Str(c)), (Field::Path, Value::Str(p))])).collect()),
+            Value::Arr(
+                contents
+                    .into_iter()
+                    .map(|(c, p, n)| {
+                        let mut cells = vec![(Field::Content, Value::Str(c)), (Field::Path, Value::Str(p))];
+                        if let Some(n) = n {
+                            cells.push((Field::NameMd, Value::Str(n)));
+                        }
+                        row(cells)
+                    })
+                    .collect(),
+            ),
         ),
         (Field::NoteMd.as_str().to_string(), Value::Str(b.note.clone())),
     ];
@@ -394,6 +435,7 @@ pub fn verification_note(b: &Bundle) -> Vec<u8> {
 /// Prepare before output: clean paths, add the verification note, check duplicate paths. Directory and
 /// single-file kits both go through here, so they carry the same content.
 fn prepare(b: &mut Bundle) -> Result<Vec<String>, Trouble> {
+    directories_stand(b)?;
     let dropped = tidy(b)?;
     b.files.push((Slot::Verify.path().to_string(), verification_note(b)));
     // Refuse duplicate kit paths here by name. Otherwise a duplicate would surface as an opaque

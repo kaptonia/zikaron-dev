@@ -1,4 +1,4 @@
-//! Sheets: a white card centered over a dimming scrim, 460, 520 or 640 wide. It condenses out of the place it
+//! Sheets: a white card centered over a dimming scrim, 392, 460, 520 or 640 wide. It condenses out of the place it
 //! was opened from: from 0.92 about the press, to its own size in 0.44 s, its card and scrim coming in over
 //! 200 ms and its content after them (from 0.07 s, over 0.24 s). It leaves quickly: back to 0.97, fading, in
 //! 0.14 s. Under reduced motion it only fades. A click outside does nothing; Esc is cancel (unless a menu,
@@ -36,11 +36,13 @@ pub struct Spec<'a> {
     pub slide: Slide,
     /// A refused press shakes the card (frame time it started).
     pub shake_at: Option<f64>,
+    /// The room between the body's last block and the keys.
+    pub keys_above: f32,
 }
 
 impl<'a> Spec<'a> {
     pub fn new(id: &'a str, width: f32) -> Spec<'a> {
-        Spec { id, width, step: 0, slide: Slide::None, shake_at: None }
+        Spec { id, width, step: 0, slide: Slide::None, shake_at: None, keys_above: FOOT_ABOVE + BODY_FOOT }
     }
 
     pub fn step(mut self, step: u64, slide: Slide) -> Self {
@@ -51,6 +53,12 @@ impl<'a> Spec<'a> {
 
     pub fn shake(mut self, at: Option<f64>) -> Self {
         self.shake_at = at;
+        self
+    }
+
+    /// The keys stand this far under the body's last block.
+    pub fn keys_above(mut self, room: f32) -> Self {
+        self.keys_above = room;
         self
     }
 }
@@ -273,7 +281,7 @@ pub fn show<T, B, F>(ctx: &egui::Context, spec: Spec, state: &mut T, body: impl 
             let foot_rect = Rect::from_min_max(pos2(card.left(), card.bottom() - foot_now), card.max);
             foot_band(ui.painter(), foot_rect, Radius::Sheet.px());
             let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(foot_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-            let fr = egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: (FOOT_ABOVE - trim).max(0.0) as i8, bottom: 22 }).show(&mut fui, |ui| {
+            let fr = egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: (spec.keys_above - BODY_FOOT - trim).max(0.0) as i8, bottom: 22 }).show(&mut fui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), tokens::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = tokens::S2;

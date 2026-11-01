@@ -38,8 +38,6 @@ pub enum Page {
     FirstWindow,
     /// Revocation.
     Revoke,
-    /// Succession.
-    Succeed,
     /// Reading others' ledgers.
     Reader,
     /// Self-audit clock.
@@ -78,7 +76,7 @@ impl Page {
     /// Ordered by family: ledger and anchoring, grants, succession, disclosure and reading,
     /// machine and settings. Icons follow the family (see [`Page::icon`]): one icon per family, so a repeated
     /// icon marks pages of one family.
-    pub const ALL: [Page; 27] = [
+    pub const ALL: [Page; 26] = [
         // Ledger and anchoring.
         Page::Ledger,
         Page::Anchoring,
@@ -89,8 +87,6 @@ impl Page {
         Page::Grants,
         Page::Revoke,
         Page::FirstWindow,
-        // Succession.
-        Page::Succeed,
         // Disclosure and reading.
         Page::Kit,
         Page::Reader,
@@ -136,7 +132,6 @@ impl Page {
             Page::Grants => crate::lang::Key::PageGrants,
             Page::FirstWindow => crate::lang::Key::PageFirstWindow,
             Page::Revoke => crate::lang::Key::PageRevoke,
-            Page::Succeed => crate::lang::Key::PageSucceed,
             Page::Reader => crate::lang::Key::PageReader,
             Page::Audit => crate::lang::Key::PageAudit,
             Page::Diligence => crate::lang::Key::PageDiligence,
@@ -165,7 +160,6 @@ impl Page {
             // Grants.
             Page::Grant | Page::Grants | Page::Revoke | Page::FirstWindow => Icon::Grant,
             // Succession.
-            Page::Succeed => Icon::Anchor,
             // Disclosure and reading.
             Page::Kit | Page::Reader => Icon::Kit,
             // Grantee: verification and due diligence read bytes from the other party, like the disclosure
@@ -295,7 +289,7 @@ pub enum View {
     Grants,
     /// Verify (grant check, record verification, received records, others' records).
     Verify,
-    /// Records (the ledger page; self-audit, adoption, succession and notes under its "more" and status bar).
+    /// Records (the ledger page; notes under its "more", self-audit on its status bar).
     Log,
     /// Alerts (watch and the revocation sentinel merged in).
     Alerts,
@@ -449,7 +443,7 @@ pub fn home_of(page: Page, _role: Role) -> Place {
         Page::Grants | Page::Revoke => Place::View(View::Grants, tab::GRANTS_LIST),
         Page::Grant | Page::FirstWindow => Place::View(View::Grants, tab::GRANTS_NEW),
         Page::Relicense => Place::View(View::MyGrants, tab::HELD_RELICENSE),
-        Page::Ledger | Page::Audit | Page::Succeed => Place::View(View::Log, 0),
+        Page::Ledger | Page::Audit => Place::View(View::Log, 0),
         Page::Watch | Page::Sentinel => Place::View(View::Alerts, 0),
         Page::Check => Place::View(View::Verify, tab::VERIFY_CHECK),
         Page::Reader | Page::Diligence => Place::View(View::Verify, tab::VERIFY_OTHERS),

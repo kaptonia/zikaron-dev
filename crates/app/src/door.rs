@@ -50,8 +50,7 @@ fn one(q: &Request, f: &str) -> String {
 }
 
 /// The closed table of door verbs, in the command line's verb order. A verb not listed is not accepted through
-/// the door (the command line refuses `--home` with it), and a flag not in its row is not accepted. Handing the
-/// ledger to another key (`succeed`) is not listed: final and rare, it is done on the desktop by hand only.
+/// the door (the command line refuses `--home` with it), and a flag not in its row is not accepted.
 /// `CLI-SCHEMA.md` §11 documents it (checked by the tests).
 const ROWS: [Row; 11] = [
     Row { flags: &["statement"], make: |q| Action::Genesis { statement: one(q, "statement") } },

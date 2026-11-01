@@ -276,9 +276,11 @@ Under `kit2`, the arms of `zkk2.py`'s own files that remain are, no misuse
 arm among them since round 4, tracing artefacts (the `__main__` guard,
 `doc_id`, the alphabet table); the non-UTF-8 directory name of §9, which
 APFS refuses (errno 92); operating-system and encoding errors a corpus file
-cannot raise once the reader holds it (`zkk2kit.py` :61, :151, `zkk2read.py`
-:73); `load_view`'s call with no extra pile, which no command makes; a reach
-that meets an entry twice, which a tree of `prev` links never does; and a
+cannot raise once the reader holds it (`zkk2kit.py` `_walk_dir`'s `except
+OSError:` and `is_kit_path`'s `except UnicodeEncodeError:`, `zkk2read.py`
+`load_view`'s `except (TypeError, ValueError, UnicodeEncodeError):`);
+`load_view`'s call with no extra pile, which no command makes; a reach that
+meets an entry twice, which a tree of `prev` links never does; and a
 `continues` that is no object, a `continues.entry_id` that is no string or
 one naming no ledger entry, on a `seq`-0 ledger entry whose
 `continues.entry_id` is the report's, which `zikaron/2` §6.1 and §12.6 close
@@ -289,16 +291,17 @@ kit law reads the `zikaron/2` audit through its report alone), except
 missed there too, which the `core2` classes hold. `zkaudit.py` :180 and :182
 are the `zikaron/1` basis rule for two chain objects of one `chainId` whose
 ranges touch, taken from round 4 by the two continued inputs whose basis has
-two such objects (`continue_basis_two_windows_*`). `zk2audit.py` :322, the
-equivocation scan's self-meeting guard, is the `zikaron/2` twin of
-`zkaudit.py` :433 and sits in the law-unreachable class with it. Under
-`core2`, `zkentry.py` :156 false (`check_sig` with no tokens, the
-attestation path), `zkaudit.py` :267 and :457 (duplicate records and
-duplicate byte strings, which the `zikaron/2` core collapses first) and
-`zkcanon.py` :30 (`keys`, an artefact) are the arms the classes above name
-by their kind. `zkk2read.py`'s old-segment arms (a stranger's record, an
-`UNPROVEN` and a `VOID` record of the continued segment, a counted record of
-excluded bytes, a reach stopping at a missing `prev`) are taken from round 1
+two such objects (`continue_basis_two_windows_*`). `zk2audit.py`'s
+`_equivocation` guard `if a.eid == b.eid:`, the equivocation scan's
+self-meeting guard, is the `zikaron/2` twin of `zkaudit.py` :433 and sits in
+the law-unreachable class with it. Under `core2`, `zkentry.py` :156 false
+(`check_sig` with no tokens, the attestation path), `zkaudit.py` :267 and
+:457 (duplicate records and duplicate byte strings, which the `zikaron/2`
+core collapses first) and `zkcanon.py` :30 (`keys`, an artefact) are the
+arms the classes above name by their kind. `zkk2read.py`'s old-segment arms
+(a stranger's record, an `UNPROVEN` and a `VOID` record of the continued
+segment, a counted record of excluded bytes, a reach stopping at a missing
+`prev`) are taken from round 1
 (`green_v1_grant_old_segment_stranger_record`,
 `green_v1_grant_unproven_old_record`,
 `c4_v1_grant_reached_only_by_old_unproven_record`,
@@ -315,13 +318,107 @@ sets are identical at every seed while 163 to 165 arms are missed in all,
 the variation lying in `impl-py` arms (`zkaudit.py` :436, `zkcanon.py` :185,
 :211, :222, :228) each taken under `core2` at every seed.
 
+### The revision of 2026-10-30
+
+| program | corpus | cases | branch arms | arms not both-sided |
+|---|---|---:|---:|---:|
+| `impl2-py` (zikaron/2 criterion, over `impl-py`) | `corpus2/` | 7973 | 895 | 59 |
+| `kit2-py` (zikaron.kit/2 criterion, over both) | `kit-corpus2/` | 695 | 1352 | 164 |
+
+The core moved in one predicate and one loop. `retirements` returns the
+retiring seq beside the retirement, adding the `elif` that lowers a key's
+retiring seq when a second handing off of the key is anchored in the same
+second; `retired_at` of a key and a record is new (its call and its two
+tests by time are arms of this measure; its third test, a returned
+conjunction over the anchored bytes, is no arm), and the trim asks it of the
+record's sender; `timely_set` marks an entry timely through a record earlier
+than its author's retirement, or of the retirement's own second while the
+entry sits at or below the author's retiring seq, in two tests (`if e.eid in
+out` and the test by time and position) that replace the old bound. Under
+`core2` every arm of the moved code that the measure sees is taken on both
+sides at seed 1 and at seeds 2 to 6: the `elif`'s true side by the reversed
+twins of `retire_same_second_late_succession_by_old_key`,
+`retire_same_second_late_succession_by_stranger_record`,
+`retire_two_handoffs_same_second_lower_sets_retiring_seq`,
+`retire_two_handoffs_lower_anchored_by_void_record`,
+`retire_two_handoffs_lower_anchored_by_stranger` and
+`retire_two_handoffs_lower_anchored_on_other_chain`, whose input order meets
+the higher handing off first (closed by construction: each case's reversed
+twin), its false side by those cases in the other order and by the base
+cases holding a second same-second handing off at no lower seq
+(`retire_two_successions_same_position_same_second`,
+`retire_smallest_time_across_chains`,
+`retired_key_late_succession_extends_nothing`, the `add_chain_*` cases); the
+position test's false side by every record later than an author's retirement
+whose line holds that author's byte strings, by every case anchoring the
+ceding key's late byte string in that second
+(`retire_same_second_late_twin_by_old_key` and its kin,
+`retire_same_second_low_twin_reached_only_through_late_twin` among them),
+and by the cases reaching it through another key's byte string
+(`retire_same_second_wrapper_sent_by_old_key`, the five
+`retired_*_in_retirement_second` scenarios,
+`retire_same_second_own_low_entry_naming_late_twin`). The missed set is the
+round-6 set at every seed, line numbers moved (the true side of
+`_equivocation`'s `if a.eid == b.eid:` among them), 7970 to 7973 cases;
+round 2's sixteen core cases and four kit cases, witnesses of clauses the
+code holds without a branch of its own, leave every set as it was. Under
+`kit2` the kit corpus gained ten cases over round 6
+(`c2_grant_after_own_migration_anchored_before_it`, the two
+`c3_grant_after_own_migration_reached_through_stranger_*` cases,
+`c2_grant_before_own_migration_low_twin_bounded_by_discarded_record`,
+`green_grant_before_own_migration_low_twin_record_a_second_after`, and their
+reversed twins; 695 cases) and one arm joins the list, taken under `core2`:
+the `elif`, since no kit case holds two handing offs of one key in one
+second. The rebuilt case
+`c3_grant_after_own_migration_anchored_in_its_second`, whose grant anchored
+in the migration's second is now `DISCARDED`, leaves the walk past a closed
+ledger, which the added case takes again, so the `kit2-py` and `impl-py`
+missed sets are the round-6 sets. At seeds 2 to 6 the `kit2` missed set is
+seed 1's with the same `impl-py` variation as before (165 to 166 arms at
+seeds 2 to 6: 166, 165, 165, 166, 165), the `elif` alone being new at each
+seed.
+
+### The revision of 2026-10-31
+
+| program | corpus | cases | branch arms | arms not both-sided |
+|---|---|---:|---:|---:|
+| `kit2-py` (zikaron.kit/2 criterion, over both) | `kit-corpus2/` | 718 | 1356 | 164 |
+
+The core moved in its key-set constants (`CONTENT_KEYSET` became
+`CONTENT_KEYS` and `CONTENT_KEYS_NAMED`, one line, so every later line of
+`zkk2kit.py` moved by one) and in `check_manifest`'s `contents` loop;
+`core2` is untouched and its row above stands. Two branch points replace the
+loop's first test, and one is added after the `path` test: `if not
+isinstance(r, Obj)` (its true side by `rule_contents_row_not_object`, its
+false side by every other row), `if ks != CONTENT_KEYS and ks !=
+CONTENT_KEYS_NAMED` (its true side by `rule_contents_row_members` and
+`rule_contents_row_members_beyond_name_md`, its false side by every row of
+two members and by the named rows of `ok_directory_original_named` and its
+kin), and `if "name_md" in rd and not is_prose(rd["name_md"])` (its true
+side by `rule_contents_name_md_form`, `rule_contents_name_md_null` and the
+package `kit_manifest_contents_name_md_form`, its false side by the named
+rows that verify and, the conjunction short-circuiting, by every row without
+the member). Under `kit2` every arm of the moved loop is taken on both sides
+at seed 1 and at seeds 2 to 6; the `kit2-py` missed set is the set of the
+revision of 2026-10-30 at every seed, line numbers moved; 718 cases at every
+seed, from 695 (706 at round 0); at seeds 2 to 6 the count is 168, 165, 165,
+166, 166: the `kit2-py` arms' missed set is seed 1's at every seed, and the
+parent cores' arms vary with the randomized kits' entries, whose random
+draws the directory names round 1 gave half the randomized directory
+originals moved (`zk2entry.py`'s optional-member tests at seed 2, where one
+arm is reached by no case and the measure counts 1355 arms; `zkcanon.py`'s
+`\r` escape at seed 6), joining the `impl-py` variation across seeds seen
+before.
+
 ## Reading
 
 With seed 1 of both corpora and the sixty-nine fixtures, every branch point
 of the three criterion programs that an input can steer is witnessed on both
 sides. An implementation that agrees with the criteria on these corpora
-agrees with them at every boundary the laws close, and the arms it may still
-take differently are the ones listed above, none of which is a decision of
-the law. Regenerate with another seed and rerun `bcov.py` to repeat the
-measure; the generators' own counts of closed vocabularies stay at zero
-unwitnessed.
+takes every branch the criteria's code takes on both sides, and the arms it
+may still take differently are the ones listed above, none of which is a
+decision of the law; a clause the code holds without a branch of its own is
+witnessed by the cases that name it, and the generators' predictors, mutated
+clause by clause, are the measure of those. Regenerate with another seed and
+rerun `bcov.py` to repeat the measure; the generators' own counts of closed
+vocabularies stay at zero unwitnessed.

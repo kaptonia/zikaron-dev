@@ -1,7 +1,7 @@
 //! RLP, Ethereum's byte layer (no third-party chain crates).
 //!
-//! It encodes values (anchoring and transaction-hash recomputation need it) and decodes bytes (headers and
-//! MPT proof nodes need it). It has no meaning beyond length prefixes: addresses, quantities and lists are
+//! It encodes values (anchoring and transaction-hash recomputation need it) and decodes bytes (transactions need
+//! it). It has no meaning beyond length prefixes: addresses, quantities and lists are
 //! byte strings here.
 
 /// One decoded RLP value.

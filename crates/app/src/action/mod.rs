@@ -278,18 +278,13 @@ pub enum Action {
     Revoke { grant: String, case: String },
     /// Read a grant's three-part story.
     ReadStory { grant: String },
-    // Succession.
-    /// Scan the new key once (background): anchors it already sent are flagged.
-    LookAtKey { to: String },
-    /// Assemble a succession. A legal action (verb `succeed`).
-    Succeed { to: String, kind: String, effective: String, statement_md: String },
     /// Take this seat's `zikaron/1` ledger one step further to `zikaron/2` (`upgradex`), judged from the ledger
     /// and the chain as they stand. A legal action (verb `migrate`).
     Upgrade,
     /// Estimate what the upgrade still sends, for its one confirmation (background).
     UpgradeCost,
-    /// One step of changing this seat's key in office (`rotatex`). Writing the succession is a legal action (verb
-    /// `succeed`, kind `keyrotation`).
+    /// One step of changing this seat's key in office (`rotatex`). Writing the succession (kind `keyrotation`) is a legal
+    /// action, done on the desktop alone.
     Rotate { step: RotateStep },
     // Others' ledgers.
     /// Read someone else's ledger (background).
@@ -573,9 +568,8 @@ impl Action {
             | Action::Revoke { .. }
             | Action::SendBatch { .. }
             | Action::BumpFee { .. }
-            | Action::Succeed { .. }
             | Action::Upgrade
-            | Action::Rotate { step: RotateStep::Begin { .. } | RotateStep::Declare { .. } | RotateStep::Fund { .. } | RotateStep::Write | RotateStep::Accede { .. } | RotateStep::Cancel }
+            | Action::Rotate { step: RotateStep::Begin { .. } | RotateStep::Hand { .. } | RotateStep::Declare { .. } | RotateStep::Fund { .. } | RotateStep::Write | RotateStep::Accede { .. } | RotateStep::Cancel }
             // The key actions themselves: build an identity, import, delete an identity, back up to a file, show
             // the words.
             | Action::SetPrimary { .. }
@@ -594,7 +588,7 @@ impl Action {
             // `pin_asked` gate), so a locked machine can still show the words once.
             Action::RevealWords { .. } => false,
             // Reading where a key change stands reads the chain alone.
-            Action::Rotate { step: RotateStep::Look } | Action::UpgradeCost => false,
+            Action::Rotate { step: RotateStep::Look | RotateStep::Vet { .. } } | Action::UpgradeCost => false,
             // Naming only changes a registry field no decision reads; no key is touched.
             Action::NameIdentity { .. } => false,
             Action::Show(_)
@@ -663,7 +657,6 @@ impl Action {
             | Action::ReadGrants
             | Action::CheckClash { .. }
             | Action::ReadStory { .. }
-            | Action::LookAtKey { .. }
             | Action::ReadBook { .. }
             | Action::CheckPayload { .. }
             | Action::ImportGrant { .. }
@@ -767,7 +760,7 @@ impl Action {
             Action::DraftGrant { .. } => Feature::W7,
             Action::ReadGrants | Action::CheckClash { .. } => Feature::W8,
             Action::Revoke { .. } | Action::ReadStory { .. } => Feature::W9,
-            Action::LookAtKey { .. } | Action::Succeed { .. } | Action::Upgrade | Action::UpgradeCost | Action::Rotate { .. } => Feature::W11,
+            Action::Upgrade | Action::UpgradeCost | Action::Rotate { .. } => Feature::W11,
             Action::ReadBook { .. }
             | Action::RememberAddress { .. }
             | Action::ForgetAddress { .. } => Feature::W14,
@@ -884,8 +877,6 @@ impl Action {
             Action::CheckClash { .. } => None,
             Action::Revoke { .. } => None,
             Action::ReadStory { .. } => None,
-            Action::LookAtKey { .. } => None,
-            Action::Succeed { .. } => None,
             Action::Upgrade => None,
             Action::Rotate { .. } => None,
             Action::UpgradeCost => None,
@@ -975,7 +966,6 @@ impl Action {
                 | Action::Revoke { .. }
                 | Action::SendBatch { .. }
                 | Action::BumpFee { .. }
-                | Action::Succeed { .. }
                 | Action::Upgrade
                 | Action::Rotate { step: RotateStep::Write }
         )
@@ -996,13 +986,13 @@ impl Action {
                 | Action::BumpFee { .. }
                 | Action::DraftGrant { .. }
                 | Action::Revoke { .. }
-                | Action::Succeed { .. }
                 | Action::Upgrade
                 | Action::Rotate { step: RotateStep::Write }
         )
     }
 
-    /// The command-line verb this action is equivalent to. No legal action returns `None` (the tests check).
+    /// The command-line verb this action is equivalent to. The one legal action without one is writing a key change
+    /// (`Rotate`), done on the desktop alone; no other returns `None` (the tests check).
     pub fn verb(&self) -> Option<&'static str> {
         match self {
             Action::Genesis { .. } => Some("init"),
@@ -1022,9 +1012,7 @@ impl Action {
             Action::ExportKit { .. } => Some("kit-export"),
             Action::VerifyWork { .. } => Some("kit-verify"),
             Action::Revoke { .. } => Some("revoke"),
-            Action::Succeed { .. } => Some("succeed"),
             Action::Upgrade => Some("migrate"),
-            Action::Rotate { step: RotateStep::Write } => Some("succeed"),
             Action::ReadBook { .. } => Some("scan"),
             // The six checks' command-line name.
             Action::ReviewVault => Some("check-grant"),
@@ -1165,8 +1153,6 @@ pub enum Applied {
     Revoked { id: String, queued: usize, next: Next },
     /// A grant's three-part story was read.
     Storied { grant: String, revocations: usize },
-    /// A succession was written.
-    Succeeded { id: String, to: String, queued: usize, next: Next },
     /// One step of the upgrade was taken (`upgradex::Stage::as_str` of where it stood), with the queue's length and
     /// what comes next.
     Upgraded { stage: String, queued: usize, next: Next },
@@ -2171,14 +2157,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(n) => Applied::Storied { grant, revocations: n },
             Err(f) => shell.trouble(f),
         },
-        // ── Succession ──
-        Action::LookAtKey { to } => match look_at_key(shell, &to) {
-            Ok(s) => match s {
-                Spawned::Started => Applied::Started(Kind::Sighting),
-                Spawned::InFlight => Applied::Refused(Kind::Sighting),
-            },
-            Err(f) => shell.trouble(f),
-        },
+        // ── Key change and upgrade ──
         Action::Rotate { step } => match rotate(shell, step) {
             Ok(a) => a,
             Err(f) => shell.trouble(f),
@@ -2192,12 +2171,6 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok((stage, n)) => Applied::Upgraded { stage: stage.as_str().to_string(), queued: n.queued, next: n.next },
             Err(f) => shell.trouble(f),
         },
-        Action::Succeed { to, kind, effective, statement_md } => {
-            match succeed(shell, &to, &kind, &effective, &statement_md) {
-                Ok((id, n)) => Applied::Succeeded { id, to, queued: n.queued, next: n.next },
-                Err(f) => shell.trouble(f),
-            }
-        }
         // ── Others' ledgers ──
         Action::ReadBook { address, dir } => match read_book(shell, &address, &dir) {
             Ok(s) => match s {
@@ -2526,7 +2499,6 @@ mod queue;
 mod reader;
 mod revoke;
 mod sentinel;
-mod succeed;
 mod chain;
 mod rotate;
 mod upgrade;
@@ -2547,7 +2519,7 @@ use self::genesis::*;
 use self::grant::*;
 use self::grant_file::*;
 use self::upgrade::*;
-pub use self::rotate::{follow_office, last_move, rotation_stage, RotateStep};
+pub use self::rotate::{follow_office, last_move, rotation_stage, start_stage, RotateStep};
 use self::rotate::rotate;
 pub use self::chain::moved_ids;
 use self::chain::move_chain;
@@ -2562,7 +2534,6 @@ pub use self::queue::*;
 use self::reader::*;
 use self::revoke::*;
 use self::sentinel::*;
-use self::succeed::*;
 use self::vault::*;
 use self::verify::*;
 

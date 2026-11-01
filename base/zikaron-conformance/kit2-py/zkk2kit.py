@@ -22,7 +22,8 @@ OPTIONAL_KEYS = frozenset(("anchoredOn", "anchors"))
 
 FILE_KEYS = frozenset(("path", "sha256", "size"))
 FILE_KEYS_NAMED = frozenset(("path", "sha256", "size", "name_md"))
-CONTENT_KEYSET = frozenset(("content", "path"))
+CONTENT_KEYS = frozenset(("content", "path"))
+CONTENT_KEYS_NAMED = frozenset(("content", "path", "name_md"))
 ANCHOREDON_KEYSET = frozenset(("chainId", "registry", "fromBlock"))
 ANCHOR_KEYSET = frozenset(("entry_id", "chainId", "tx"))
 
@@ -247,13 +248,18 @@ def check_manifest(b):
         raise RuleFail("contents")
     contents = []
     for r in ct:
-        if not isinstance(r, Obj) or frozenset(r.keys()) != CONTENT_KEYSET:
+        if not isinstance(r, Obj):
+            raise RuleFail("contents")
+        ks = frozenset(r.keys())
+        if ks != CONTENT_KEYS and ks != CONTENT_KEYS_NAMED:
             raise RuleFail("contents")
         rd = r.dict()
         if not is_hex(rd["content"], 32):
             raise RuleFail("contents")
         p = rd["path"]
         if not is_kit_path(p):
+            raise RuleFail("contents")
+        if "name_md" in rd and not is_prose(rd["name_md"]):
             raise RuleFail("contents")
         if p in listed:
             if listed[p] != rd["content"]:

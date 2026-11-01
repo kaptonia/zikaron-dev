@@ -110,7 +110,8 @@ pub fn put_original(name: &str, bytes: Vec<u8>, into: &mut crate::pack::Bundle) 
 /// Put one original directory into a kit (kit/2 §4.5): its files, each under `<directory kit name>/<kit path of
 /// its path in the directory>`, under one `contents` row naming the directory, and each file whose kit path does not
 /// spell its path in the directory carrying that path as its `name_md`, so the directory manifest recomputed from
-/// the kit is the one its record certifies. `files` are (path in the directory, names joined by `/`; bytes). A
+/// the kit is the one its record certifies. The directory's own name travels as its `contents` row's `name_md`
+/// (§4.5), transliterated on the kit path alone. `files` are (path in the directory, names joined by `/`; bytes). A
 /// name that cannot be made kit-legal is refused (that name), and nothing is put.
 pub fn put_directory(dir_name: &str, files: Vec<(String, Vec<u8>)>, into: &mut crate::pack::Bundle) -> Result<String, String> {
     let top = kit_segment(dir_name).ok_or_else(|| dir_name.to_string())?;
@@ -123,12 +124,16 @@ pub fn put_directory(dir_name: &str, files: Vec<(String, Vec<u8>)>, into: &mut c
         }
         laid.push((rel, path, bytes));
     }
+    let mut members = Vec::with_capacity(laid.len());
     for (rel, path, bytes) in laid {
         if path[top.len() + 1..] != rel {
             into.names.push((path.clone(), rel));
         }
+        members.push(path.clone());
         into.files.push((path, bytes));
     }
+    into.dir_members.push((top.clone(), members));
+    into.dir_names.push((top.clone(), dir_name.to_string()));
     into.contents.push(top.clone());
     Ok(top)
 }

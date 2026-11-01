@@ -85,7 +85,7 @@ pub use crate::nav::Page;
 /// refused by name) do not.
 fn chain_answered(d: &Done) -> bool {
     match d {
-        Done::Chain { .. } | Done::Audited { .. } | Done::Sighting { .. } | Done::Book { .. } => true,
+        Done::Chain { .. } | Done::Audited { .. } | Done::Book { .. } => true,
         Done::Anchored { confirmed, .. } => *confirmed,
         Done::Diligence(_) => true,
         Done::Verified(v) => v.review.is_ok(),
@@ -425,6 +425,11 @@ pub struct Shell {
     /// the words of the change's last transaction; `None` until read, and after the register or the seat moved.
     pub rotation: Option<Vec<crate::rotatex::Chain>>,
     pub rotation_said: Option<String>,
+    /// The address last asked of for a change to a given key, and found clean (`RotateStep::Vet`).
+    pub rot_vetted: Option<crate::key::Address>,
+    /// The given key this seat's change is going to; none once its succession is written. Not kept across starts: the
+    /// book told stands, and the address is given again.
+    pub rot_given: Option<crate::key::Address>,
     /// What the upgrade still sends and its estimated cost (`Done::UpgradeCost`), for its one confirmation.
     pub upgrade_cost: Option<(usize, u128)>,
     /// The ledger's key in office is not among this identity's keys (`action::follow_office`): every write refused with
@@ -469,8 +474,6 @@ pub struct Shell {
     /// Who writes this ledger from now on. Present means this desk handed it over by succession, and the
     /// whole app is read-only.
     pub handed: Option<String>,
-    /// The succession scan of the new key: (address, anchors found, endpoints asked).
-    pub sighting: Option<(String, usize, usize)>,
     /// The last ledger of someone else read.
     pub book: Option<crate::task::Done>,
     /// Three-part story: (the grant asked, its row, the revocations citing it).
@@ -745,6 +748,8 @@ impl Shell {
             upgrade: None,
             rotation: None,
             rotation_said: None,
+            rot_vetted: None,
+            rot_given: None,
             upgrade_cost: None,
             office_trouble: None,
             book_mark: 0,
@@ -772,7 +777,6 @@ impl Shell {
             picked: None,
             clash: Vec::new(),
             handed: None,
-            sighting: None,
             book: None,
             story: None,
             backup_seen: None,
@@ -1075,7 +1079,6 @@ impl Shell {
         self.kit = None;
         self.picked = None;
         self.clash.clear();
-        self.sighting = None;
         self.badge = None;
         self.published = None;
         self.new_label = None;
@@ -1412,7 +1415,7 @@ impl Shell {
         let report = self.audit.as_ref().map(|a| a.report.clone()).unwrap_or(zikaron::json::Value::Null);
         let mut on_chain: Vec<(String, u64)> = Vec::new();
         for q in self.queue.items.iter().filter(|q| !q.step.in_flight()) {
-            if rows.iter().any(|r| r.id == q.id && r.lamp == Lamp::Anchored) && crate::auditx::anchored_on(&report, q.chain).contains(&q.id.to_ascii_lowercase()) {
+            if rows.iter().any(|r| r.id == q.id && r.lamp == Lamp::Anchored && crate::auditx::held_on(&report, q.chain, &q.id, &r.author)) {
                 on_chain.push((q.id.clone(), q.chain));
             }
         }
@@ -1541,6 +1544,12 @@ impl Shell {
             return false;
         }
         self.lock.as_ref().map(|l| l.mode().writable()).unwrap_or(false)
+    }
+
+    /// Whether this instance may put on chain what the ledger already holds: as [`Shell::writable`], but for a ledger
+    /// handed over, whose succession must still reach the chain, or the handover stalls.
+    pub fn may_send(&self) -> bool {
+        !self.broken() && self.lock.as_ref().map(|l| l.mode().writable()).unwrap_or(false)
     }
 
     /// The writer's half of [`Shell::may_write_entries`], asked before anything is read of the ledger: the key in office
@@ -1844,6 +1853,8 @@ impl Shell {
             upgrade,
             rotation,
             rotation_said,
+            rot_vetted,
+            rot_given,
             upgrade_cost,
             office_trouble,
             audit_asked,
@@ -1855,7 +1866,6 @@ impl Shell {
             kit,
             picked,
             clash,
-            sighting,
             story,
             gas,
             fees,
@@ -1903,6 +1913,8 @@ impl Shell {
         *upgrade = None;
         *rotation = None;
         *rotation_said = None;
+        *rot_vetted = None;
+        *rot_given = None;
         *upgrade_cost = None;
         *office_trouble = None;
         *ledger_ok = None;
@@ -1917,7 +1929,6 @@ impl Shell {
         *kit = None;
         *picked = None;
         clash.clear();
-        *sighting = None;
         *story = None;
         *gas = None;
         *fees = None;
@@ -2270,9 +2281,7 @@ impl Shell {
                     self.rotation = Some(chains.clone());
                     self.rotation_said = said.clone();
                 }
-                Ok(Done::Sighting { to, anchors, asked }) => {
-                    self.sighting = Some((to.clone(), *anchors, *asked))
-                }
+                Ok(Done::RotateVetted { to }) => self.rot_vetted = Some(*to),
                 Ok(d @ Done::Book { .. }) => self.book = Some(d.clone()),
                 // A reading speaks only for the row it asked: when the row was changed or removed while it was
                 // in flight, the reading is dropped (the row shows no mark, as after any change).

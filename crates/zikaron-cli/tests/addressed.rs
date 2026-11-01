@@ -231,3 +231,28 @@ fn a_chain_not_read_is_no_answer_and_nothing_is_written() {
     assert_eq!(e, zikaron_seal::addressed::words::CHAIN_UNREAD.1);
     assert!(!out.exists(), "zero bytes");
 }
+
+/// A plain package needs no key and no home, and what is given with one is still read and judged, then not used: a key
+/// not in its form, a `--ledger` that is no home's, and the two together are misuse, zero bytes. Victim: whoever scripts
+/// `--key` beside a package and learns only when one comes sealed that the key never read.
+#[test]
+fn a_plain_package_still_judges_what_is_given_beside_it() {
+    let _turn = turn();
+    let w = scratch("plain-key");
+    let orig = w.0.join("plain.txt");
+    std::fs::write(&orig, "明文").expect("w");
+    let l = ledger(&w.0, &orig);
+    let out = w.0.join("plain.zkit").display().to_string();
+    let (c, o, e) = run(&w.0, &["kit-export", "--ledger", &l, "--out", &out]);
+    assert_eq!(c, 0, "{o} {e}");
+    let mine = key_file(&w.0, "recipient.key", &RECIPIENT);
+    let (c, o, e) = run(&w.0, &["kit-verify", "--kit", &out, "--key-file", &mine]);
+    assert_ne!(c, 2, "a good key beside a plain package is read and not used: {o} {e}");
+    for (flags, first) in [(vec!["--key", "not-a-key"], "E_KEY --key"), (vec!["--ledger", l.as_str()], "E_ARGS --ledger"), (vec!["--key-file", mine.as_str(), "--ledger", l.as_str()], "E_ARGS --key --key-file")] {
+        let mut argv = vec!["kit-verify", "--kit", out.as_str()];
+        argv.extend(flags.iter().copied());
+        let (c, o, e) = run(&w.0, &argv);
+        assert_eq!((c, o.as_str()), (2, ""), "{argv:?} {e}");
+        assert_eq!(e.lines().next(), Some(first), "{argv:?}");
+    }
+}

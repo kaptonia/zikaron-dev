@@ -2087,6 +2087,10 @@
    ],
    "tests": [
     {
+     "path": "crates/app/src/auditx.rs",
+     "name": "a_retired_keys_own_record_is_on_chain"
+    },
+    {
      "path": "crates/app/tests/asking.rs",
      "name": "a_height_that_does_not_read_as_64_bits_is_named_never_zero"
     },
@@ -2510,6 +2514,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_strangers_new_genesis_leaves_an_old_ledger_old"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
@@ -2530,7 +2538,19 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_given_as_an_input_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_reading_of_an_old_ledger_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_original_asked_for_and_not_listed_is_named"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -3078,6 +3098,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_strangers_new_genesis_leaves_an_old_ledger_old"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
@@ -3098,7 +3122,19 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_given_as_an_input_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_reading_of_an_old_ledger_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_original_asked_for_and_not_listed_is_named"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -5019,6 +5055,10 @@
      "name": "the_year_is_the_one_where_the_moment_is_shown"
     },
     {
+     "path": "crates/zikaron-ui/src/card.rs",
+     "name": "the_heads_pill_shows_its_words_whole"
+    },
+    {
      "path": "crates/zikaron-ui/src/covers.rs",
      "name": "the_glide_runs_from_nothing_to_whole"
     },
@@ -6088,6 +6128,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_strangers_new_genesis_leaves_an_old_ledger_old"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
@@ -6108,7 +6152,19 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_given_as_an_input_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_reading_of_an_old_ledger_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_original_asked_for_and_not_listed_is_named"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -6244,6 +6300,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_strangers_new_genesis_leaves_an_old_ledger_old"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
@@ -6264,7 +6324,19 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_given_as_an_input_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_reading_of_an_old_ledger_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_original_asked_for_and_not_listed_is_named"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -6392,15 +6464,15 @@
     },
     {
      "path": "crates/zikaron-cli/tests/desk.rs",
+     "name": "migrate_through_the_desktop_is_done_on_the_desktop_only"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/desk.rs",
      "name": "misuse_is_judged_before_the_desktop_is_asked"
     },
     {
      "path": "crates/zikaron-cli/tests/desk.rs",
      "name": "no_desktop_for_that_home_is_no_answer"
-    },
-    {
-     "path": "crates/zikaron-cli/tests/desk.rs",
-     "name": "succeed_through_the_desktop_is_done_on_the_desktop_only"
     },
     {
      "path": "crates/zikaron-cli/tests/desk.rs",
@@ -7514,6 +7586,10 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "a_strangers_new_genesis_leaves_an_old_ledger_old"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "a_world_that_cannot_answer_is_not_a_world_that_answers_no"
     },
     {
@@ -7534,7 +7610,19 @@
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_ledger_given_as_an_input_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
      "name": "an_old_ledger_takes_no_new_entry_until_it_is_moved_and_moves_once"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_old_reading_of_an_old_ledger_is_read_by_that_law"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/cli.rs",
+     "name": "an_original_asked_for_and_not_listed_is_named"
     },
     {
      "path": "crates/zikaron-cli/tests/cli.rs",
@@ -7662,15 +7750,15 @@
     },
     {
      "path": "crates/zikaron-cli/tests/desk.rs",
+     "name": "migrate_through_the_desktop_is_done_on_the_desktop_only"
+    },
+    {
+     "path": "crates/zikaron-cli/tests/desk.rs",
      "name": "misuse_is_judged_before_the_desktop_is_asked"
     },
     {
      "path": "crates/zikaron-cli/tests/desk.rs",
      "name": "no_desktop_for_that_home_is_no_answer"
-    },
-    {
-     "path": "crates/zikaron-cli/tests/desk.rs",
-     "name": "succeed_through_the_desktop_is_done_on_the_desktop_only"
     },
     {
      "path": "crates/zikaron-cli/tests/desk.rs",
@@ -8249,7 +8337,6 @@
     "crates/app/src/action/revoke.rs",
     "crates/app/src/action/rotate.rs",
     "crates/app/src/action/sentinel.rs",
-    "crates/app/src/action/succeed.rs",
     "crates/app/src/action/vault.rs",
     "crates/app/src/action/verify.rs"
    ]
@@ -8314,8 +8401,6 @@
     "crates/zikaron-anchor/src/book.rs",
     "crates/zikaron-anchor/src/deploy.rs",
     "crates/zikaron-anchor/src/input.rs",
-    "crates/zikaron-anchor/src/kit.rs",
-    "crates/zikaron-anchor/src/mpt.rs",
     "crates/zikaron-glue/src/addressed.rs",
     "crates/zikaron-glue/src/anchoredon.rs",
     "crates/zikaron-glue/src/basis.rs",
@@ -8482,18 +8567,6 @@
     {
      "path": "crates/app/tests/checks.rs",
      "name": "which_seat_signs_which_domain_is_said_in_exactly_one_place"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "a_key_the_trie_does_not_hold_answers_absent"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "a_proof_leads_to_the_value_and_a_tampered_one_leads_nowhere"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/anchoring.rs",
-     "name": "a_proof_of_a_short_root_verifies_too"
     },
     {
      "path": "crates/zikaron-anchor/tests/anchoring.rs",

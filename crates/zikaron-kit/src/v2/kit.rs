@@ -153,14 +153,22 @@ pub struct FileRow {
     pub name_md: Option<String>,
 }
 
+/// One `contents` row of §4.3. A row's identity is `(content, path)`; `name_md` is data for readers (§9).
+#[derive(Clone, Debug)]
+pub struct ContentsRow {
+    pub content: String,
+    pub path: String,
+    pub name_md: Option<String>,
+}
+
 /// A manifest that passes §4.3.
 #[derive(Clone, Debug)]
 pub struct Manifest {
     pub root: Option<String>,
     pub entries: Vec<String>,
     pub files: Vec<FileRow>,
-    /// `(content, path)` in `contents` order.
-    pub contents: Vec<(String, String)>,
+    /// In `contents` order.
+    pub contents: Vec<ContentsRow>,
     /// `doc_id` of the manifest's bytes.
     pub kit_id: String,
 }
@@ -255,22 +263,27 @@ pub fn check_manifest(b: &[u8]) -> Result<Manifest, Rule> {
     }
     let listed: HashMap<&str, &str> = files.iter().map(|f| (f.path.as_str(), f.sha256.as_str())).collect();
 
-    let mut contents: Vec<(String, String)> = Vec::new();
+    let mut contents: Vec<ContentsRow> = Vec::new();
     for r in get("contents").and_then(Value::as_arr).ok_or(Rule::Contents)? {
-        if !has_keys(r, &["content", "path"]) || !is_hex32(r.member("content")) {
+        if (!has_keys(r, &["content", "path"]) && !has_keys(r, &["content", "path", "name_md"])) || !is_hex32(r.member("content")) {
             return Err(Rule::Contents);
         }
         let content = r.member("content").and_then(Value::as_str).unwrap_or_default();
         let p = r.member("path").and_then(Value::as_str).filter(|p| is_kit_path(p)).ok_or(Rule::Contents)?;
+        let name_md = match r.member("name_md") {
+            None => None,
+            Some(Value::Str(n)) => Some(n.clone()),
+            Some(_) => return Err(Rule::Contents),
+        };
         match listed.get(p) {
             Some(h) if *h != content => return Err(Rule::Contents),
             Some(_) => {}
             None if !fpaths.iter().any(|q| under(p, q)) => return Err(Rule::Contents),
             None => {}
         }
-        contents.push((content.to_string(), p.to_string()));
+        contents.push(ContentsRow { content: content.to_string(), path: p.to_string(), name_md });
     }
-    let dir_origs: Vec<&str> = contents.iter().map(|(_, p)| p.as_str()).filter(|p| !listed.contains_key(p)).collect();
+    let dir_origs: Vec<&str> = contents.iter().map(|c| c.path.as_str()).filter(|p| !listed.contains_key(p)).collect();
     if dir_origs.iter().any(|p| dir_origs.iter().any(|q| under(p, q))) {
         return Err(Rule::Contents);
     }
@@ -286,10 +299,8 @@ pub fn check_manifest(b: &[u8]) -> Result<Manifest, Rule> {
             return Err(Rule::Contents);
         }
     }
-    if !distinct(&contents) {
-        return Err(Rule::Contents);
-    }
-    if !ascending(&contents.iter().map(|(c, p)| (c.as_bytes(), p.as_bytes())).collect::<Vec<_>>()) {
+    let row_keys: Vec<(&[u8], &[u8])> = contents.iter().map(|c| (c.content.as_bytes(), c.path.as_bytes())).collect();
+    if !distinct(&row_keys) || !ascending(&row_keys) {
         return Err(Rule::Contents);
     }
 
@@ -403,9 +414,9 @@ pub fn verify_kit(en: &Enumeration) -> KitVerdict {
         }
     }
     let listed: BTreeSet<&str> = man.files.iter().map(|f| f.path.as_str()).collect();
-    for (content, path) in &man.contents {
-        if !listed.contains(path.as_str()) && directory_manifest_digest(&man.files, path) != *content {
-            return fail(KitToken::Content, path);
+    for c in &man.contents {
+        if !listed.contains(c.path.as_str()) && directory_manifest_digest(&man.files, &c.path) != c.content {
+            return fail(KitToken::Content, &c.path);
         }
     }
     let mut named: BTreeSet<String> = BTreeSet::new();
@@ -477,8 +488,8 @@ pub fn verify_grant_package(en: &Enumeration) -> Value {
         return failure(GpToken::Uncarried.as_str(), s(h));
     }
     let work = hops[hops.len() - 1].body().member("work");
-    if let Some((_, path)) = man.contents.iter().find(|(c, _)| Some(&Value::Str(c.clone())) != work) {
-        return failure(GpToken::Content.as_str(), s(path));
+    if let Some(c) = man.contents.iter().find(|c| Some(&Value::Str(c.content.clone())) != work) {
+        return failure(GpToken::Content.as_str(), s(&c.path));
     }
     let terms_of: Vec<Option<&Value>> = hops.iter().map(|h| h.body().member("terms")).collect();
     let tdocs: Vec<(&str, Value)> = en
@@ -499,7 +510,7 @@ pub fn verify_grant_package(en: &Enumeration) -> Value {
         (Key::Hops, Value::Arr(ids.iter().map(|h| s(h)).collect())),
         (
             Key::Contents,
-            Value::Arr(man.contents.iter().map(|(c, p)| obj(vec![(Key::Content, s(c)), (Key::Path, s(p))])).collect()),
+            Value::Arr(man.contents.iter().map(|c| obj(vec![(Key::Content, s(&c.content)), (Key::Path, s(&c.path))])).collect()),
         ),
         (Key::Terms, Value::Arr(per_hop)),
     ])

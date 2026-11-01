@@ -425,6 +425,7 @@ pub fn take_office(reg: &mut Registry, id: &str, seat: Role) -> Result<Row, Faul
         former.push(now.current);
     }
     *office_mut(row, seat)? = Some(Office { generation: now.generation + 1, current: next, next: None, former });
+    key_file_gone_by(row);
     Ok(row.clone())
 }
 
@@ -451,6 +452,30 @@ pub fn reroot(reg: &mut Registry, id: &str, new: Address) -> Result<Row, Fault> 
     Ok(row.clone())
 }
 
+/// A key file exported before the key in office changed holds a key that signs nothing more: it is no backup of what
+/// signs now, so the record of one goes with the change, and the next export writes it again.
+fn key_file_gone_by(row: &mut Row) {
+    row.backed_file = false;
+    row.backup_at = NO_BACKUP_AT.to_string();
+}
+
+/// The keys that held a seat before, named by the caller (keys of this identity found since): kept as former keys, to
+/// open what was sealed to them. The root and the key in office are never among them.
+pub fn hold_former(reg: &mut Registry, id: &str, seat: Role, keys: &[Address]) -> Result<Row, Fault> {
+    let row = reg.rows.iter_mut().find(|r| r.id.eq_ignore_ascii_case(id)).ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    let root = row.address(seat).ok_or_else(|| Fault::known(Known::SeatUnseated, id.to_string()))?;
+    let Some(mut o) = row.office(seat) else { return Ok(row.clone()) };
+    for k in keys {
+        if *k != root && k.0 != o.current && !o.former.contains(&k.0) {
+            o.former.push(k.0);
+        }
+    }
+    if o.generation != 0 || o.next.is_some() || !o.former.is_empty() {
+        *office_mut(row, seat)? = Some(o);
+    }
+    Ok(row.clone())
+}
+
 /// Name the seat's key in office as its ledger reads it (a key recovered from recovery words, its generation the
 /// ledger's count of the seat's moves): the keys of this identity that held it before stay former keys.
 pub fn put_office(reg: &mut Registry, id: &str, seat: Role, generation: u64, current: Address) -> Result<Row, Fault> {
@@ -464,6 +489,9 @@ pub fn put_office(reg: &mut Registry, id: &str, seat: Role, generation: u64, cur
     former.retain(|a| *a != current.0);
     let generation = if current == root { 0 } else { generation.max(1) };
     *office_mut(row, seat)? = if generation == 0 && former.is_empty() { None } else { Some(Office { generation, current: current.0, next: None, former }) };
+    if now.current != current.0 {
+        key_file_gone_by(row);
+    }
     Ok(row.clone())
 }
 
@@ -809,13 +837,20 @@ pub fn add_words_rooted(reg: &mut Registry, f: &Fresh, backed_words: bool, label
 /// of the ledger could not tell an author's receipt from a grantee's entry. For keys on both seats, import
 /// another key or use a recovery-word identity.
 pub fn add_existing(reg: &mut Registry, s: &Secret, seat: Role, backed_file: bool, label: &str) -> Result<Row, Fault> {
-    let a = s
+    add_existing_rooted(reg, s, seat, backed_file, label, None)
+}
+
+/// [`add_existing`], the seat named by the root given for its key (`root`; `None`: the key is its own root), its key in
+/// office that key: the identity of a key that took a seat over, whose root the family's succession book names.
+pub fn add_existing_rooted(reg: &mut Registry, s: &Secret, seat: Role, backed_file: bool, label: &str, root: Option<Address>) -> Result<Row, Fault> {
+    let key = s
         .address()
         .ok_or_else(|| Fault::known(Known::KeyMalformed, crate::lang::t(crate::lang::Key::Tail013).to_string()))?;
+    let a = root.unwrap_or(key);
     // The same key, same seat, slot missing: fill the slot, keep the row. Anything else is refused by name
     // (`meets`), including the same key trying to take the other seat (one key, one seat).
     if let Some(had) = meets(reg, &Keys::One { seat, addr: a }, label)? {
-        fill_key(&crate::places::key_slot(&a), s)?;
+        fill_key(&crate::places::key_slot(&key), s)?;
         if !crate::keybox::has_recovery(&had.id)? {
             crate::key::seal_recovery(&had.id, s)?;
         }
@@ -829,13 +864,18 @@ pub fn add_existing(reg: &mut Registry, s: &Secret, seat: Role, backed_file: boo
         Role::Author => (home, UNSEATED.to_string()),
         Role::Grantee => (UNSEATED.to_string(), home),
     };
+    let office = (a != key).then(|| Office { generation: 1, current: key.0, next: None, former: Vec::new() });
+    let (author_office, grantee_office) = match seat {
+        Role::Author => (office, None),
+        Role::Grantee => (None, office),
+    };
     let row = Row {
         author_home,
         grantee_home,
         id,
         keys: Keys::One { seat, addr: a },
-        author_office: None,
-        grantee_office: None,
+        author_office,
+        grantee_office,
         backed_words: false,
         backed_file,
         backup_at: NO_BACKUP_AT.to_string(),
@@ -844,7 +884,7 @@ pub fn add_existing(reg: &mut Registry, s: &Secret, seat: Role, backed_file: boo
         network: None,
         unread_network: None,
     };
-    crate::key::install_at(&crate::places::key_slot(&a), s)?;
+    crate::key::install_at(&crate::places::key_slot(&key), s)?;
     // The recovery seal, only when this identity becomes primary (the first on this machine). An
     // existing-key identity has no words; it recovers with its exported keystore file and password.
     crate::key::seal_recovery(&row.id, s)?;
@@ -1086,7 +1126,8 @@ pub fn backup_seen(row: &Row) -> BackupSeen {
     let Ok(bytes) = std::fs::read(p) else { return out };
     out.exists = true;
     let Ok(shape) = crate::keystore::shape(&bytes) else { return out };
-    let want: Vec<Address> = row.keys.seats().iter().filter_map(|s| row.address(*s)).collect();
+    // A backup of what signs now: the key in office, on each seat.
+    let want: Vec<Address> = row.keys.seats().iter().filter_map(|s| row.current(*s)).collect();
     out.opens = shape.compliant().is_empty() && shape.address.map(|a| want.contains(&a)).unwrap_or(false);
     out
 }

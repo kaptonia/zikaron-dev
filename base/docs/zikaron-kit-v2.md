@@ -212,7 +212,7 @@ members, the two marked optional present or absent:
 | `root` | `null` or hex20 | the ledger the kit's author says the entries belong to, or `null`; data for readers |
 | `entries` | array | hex32 elements, distinct, sorted bytewise; may be empty |
 | `files` | array | elements each an object with exactly the members `path` (a kit path), `sha256` (hex32), `size` (int), and, optionally, `name_md` (prose string: the name the file had before it was made a kit path, or, for a file delivered under a directory original, its path relative to that directory with segments joined by `/`; a producer omits it where the kit path spells the name, and no rule tests this); paths distinct; no listed path followed by `/` is a prefix of another listed path, so that a file and a directory never share a name; sorted by `path` bytewise; may be empty |
-| `contents` | array | elements each an object with exactly the members `content` (hex32) and `path` (a kit path); `path` is either a path listed in `files`, whose listed `sha256` must equal `content` (a **file original**), or a path not listed in `files` that, followed by `/`, is a prefix of at least one listed path (a **directory original**, whose manifest §4.4 recomputes and §4.5 spells), the `files` rule above making the two readings exclusive; no directory original's `path` followed by `/` is a prefix of another directory original's `path`, so that a file lies under at most one directory original; for each directory original, the names §4.4 step 5 gives the rows of `files` under it are distinct, each is one or more non-empty segments joined by `/` none of which is `.` or `..`, and no name followed by `/` is a prefix of another, so that the names spell a directory (a name's charset is unrestricted, and what a recipient's file system makes of a name is the recipient's); rows distinct; sorted by `content` then `path`; may be empty |
+| `contents` | array | elements each an object with exactly the members `content` (hex32), `path` (a kit path), and, optionally, `name_md` (prose string; data for readers, read by no predicate of this law: for a directory original, the name the directory had before it was made a kit path, one name and never a path; a producer omits it where the last segment of its `path` spells the name, and on a file original, whose `files` row carries the name, a `contents` row's `name_md` there naming nothing (§9)); `path` is either a path listed in `files`, whose listed `sha256` must equal `content` (a **file original**), or a path not listed in `files` that, followed by `/`, is a prefix of at least one listed path (a **directory original**, whose manifest §4.4 recomputes and §4.5 spells), the `files` rule above making the two readings exclusive; no directory original's `path` followed by `/` is a prefix of another directory original's `path`, so that a file lies under at most one directory original; for each directory original, the names §4.4 step 5 gives the rows of `files` under it are distinct, each is one or more non-empty segments joined by `/` none of which is `.` or `..`, and no name followed by `/` is a prefix of another, so that the names spell a directory (a name's charset is unrestricted, and what a recipient's file system makes of a name is the recipient's); no two rows share both `content` and `path`, whatever their `name_md`; sorted by `content` then `path`; may be empty |
 | `anchoredOn` | optional; object | exactly the members `chainId` (int), `registry` (hex20), and `fromBlock` (int): where the kit's author says its entries are anchored; data for readers, read by no predicate of this law |
 | `anchors` | optional; array | elements each an object with exactly the members `entry_id` (hex32, an element of `entries`), `chainId` (int), and `tx` (hex32): the transactions the kit's author says anchor its entries, one row per anchor the author chooses to name; rows distinct; sorted by `entry_id`, `chainId`, `tx`; data for readers, read by no predicate of this law, so that a reader of another law that takes an entry with the chain and transaction that anchor it (a court's evidence list, say) finds them in the manifest beside the root and the bytes, and verifies them against the chain by that law's own rules |
 | `note_md` | prose string | may be the empty string |
@@ -284,12 +284,14 @@ bytewise, the names being distinct (§4.3); symbolic links and everything
 that is not a regular file are left out. A kit delivers a recorded directory
 as one file per row, each under `files/<directory path>/<kit path>`, under
 one `contents` row naming the directory path (§4.3), and §4.4 recomputes the
-manifest from them with the names `name_md` restores. A work digested
-another way (a mode that names its own function) is delivered with no
-`contents` row, and the mode says how to check it. A file is tied to an
-entry through the digest alone: a `contents` row's `content` is what a
-history entry's `content` or a grant's `work` names, and the reader joins
-them by that value.
+manifest from them with the names their `files` rows' `name_md` restore. The
+directory's own name travels as that `contents` row's `name_md`, read by no
+predicate of this law, so that a reader lands the directory under the name
+it had and its files under theirs. A work digested another way (a mode that
+names its own function) is delivered with no `contents` row, and the mode
+says how to check it. A file is tied to an entry through the digest alone: a
+`contents` row's `content` is what a history entry's `content` or a grant's
+`work` names, and the reader joins them by that value.
 
 ## 5. Grant package
 
@@ -333,8 +335,9 @@ decided in this order, the first failure carrying its subject:
    terms say how to check it).
 8. Otherwise `GP_OK`, carrying the kit's id, the first hop's root (the
    manifest's `root`, or the first hop's `ledger` where that is `null`), the
-   hops in order, the `contents` rows, and, for each hop, the paths under
-   `files/terms/` whose bytes' `sha256` is its `body.terms`.
+   hops in order, each `contents` row's `content` and `path` in `contents`
+   order, and, for each hop, the paths under `files/terms/` whose bytes'
+   `sha256` is its `body.terms`.
 
 Whether each hop is good now is §7: the first hop under the root `GP_OK`
 carries and each later hop under the preceding hop's `grantee`, over the
@@ -343,10 +346,11 @@ package proves what its bytes say and nothing about revocation.
 
 **[D] 5.3 Result form.** `GP_OK` is written as the canonical object with
 exactly `verdict` (`GP_OK`), `kit_id` (hex32), `root` (hex20), `hops` (the
-hops' `entry_id`s in payload order), `contents` (the manifest's `contents`
-rows as given), and `terms` (one element per hop in order, each the array,
-in bytewise order, of the paths of the pairs under `files/terms/` whose
-bytes' `sha256` is that hop's `body.terms`, each path written without the
+hops' `entry_id`s in payload order), `contents` (one object per row of the
+manifest's `contents`, in that order, with exactly the row's `content` and
+`path`), and `terms` (one element per hop in order, each the array, in
+bytewise order, of the paths of the pairs under `files/terms/` whose bytes'
+`sha256` is that hop's `body.terms`, each path written without the
 `files/terms/` prefix); a failure is the canonical object with exactly
 `verdict` (the token) and `subject`: the kit verdict's subject, the badge
 token's index, the hop's `entry_id`, the row's `path`, or the pair's path
@@ -427,7 +431,7 @@ later reads from the report of `I'`.
 |---|---|---|
 | 1 | `BAD_SIG` | `g` fails `accept` (`FAIL`, carrying the `zikaron/2` token), or its entry is not of type `grant` (`FAIL`, carrying `NOT_A_GRANT`). A `FAIL` here leaves checks 2 to 6 `UNKNOWN`. |
 | 2 | `BROKEN_LEDGER` | `I` is `null` or invalid: `UNKNOWN`. Else the report of `I'` labels `BROKEN_CHAIN`: `FAIL`, which leaves checks 3, 4, and 6 `UNKNOWN`. Else `PASS`. |
-| 3 | `NOT_IN_LEDGER` | `I` is `null` or invalid: `UNKNOWN`. Else `g` is a `zikaron/1` entry and the report of `I'` carries `continues` `null`: `UNKNOWN`, which leaves checks 4 and 6 `UNKNOWN` (the ledger that holds it is read by `zikaron.kit/1` §10.2 and not by this law; §9 names the limit). Else `g`'s entry stands in `EXCLUDED` of either report, or is a `zikaron/1` entry standing in `MALFORMED` of the report of `I'` (outside the old segment): `FAIL`, which leaves checks 4 and 6 `UNKNOWN`. Else `g`'s entry stands in `RETIRED` of the report of `I'` (not timely, `zikaron/2` §7.4): `FAIL` where the label of the report of `I'` is `COMPLETE`, and `UNKNOWN` otherwise, either of which leaves checks 4 and 6 `UNKNOWN` (a pile missing one entry of the line that would bound `g` makes it untimely as surely as its key's signing after the seat moved on, and absence convicts only on a complete record). Else `g`'s entry is a ledger entry of either segment, the lists above and the two ledgers being every place a byte string passing `accept` stands: `UNKNOWN` where it carries an `AUTHORITY_MISMATCH` finding (soft, since a hard one labelled the ledger broken), and `PASS` otherwise. |
+| 3 | `NOT_IN_LEDGER` | `I` is `null` or invalid: `UNKNOWN`. Else `g` is a `zikaron/1` entry and the report of `I'` carries `continues` `null`: `UNKNOWN`, which leaves checks 4 and 6 `UNKNOWN` (the ledger that holds it is read by `zikaron.kit/1` §10.2 and not by this law; §9 names the limit). Else `g`'s entry stands in `EXCLUDED` of either report, or is a `zikaron/1` entry standing in `MALFORMED` of the report of `I'` (outside the old segment): `FAIL`, which leaves checks 4 and 6 `UNKNOWN`. Else `g`'s entry stands in `RETIRED` of the report of `I'` (not timely, `zikaron/2` §7.4): `FAIL` where the label of the report of `I'` is `COMPLETE`, and `UNKNOWN` otherwise, either of which leaves checks 4 and 6 `UNKNOWN` (a pile missing one entry of the line that would bound `g` makes it untimely as surely as its key's signing above its retiring seq with no record earlier than its retirement reaching it, and absence convicts only on a complete record). Else `g`'s entry is a ledger entry of either segment, the lists above and the two ledgers being every place a byte string passing `accept` stands: `UNKNOWN` where it carries an `AUTHORITY_MISMATCH` finding (soft, since a hard one labelled the ledger broken), and `PASS` otherwise. |
 | 4 | `UNANCHORED` | `I` is `null` or invalid, or check 3 left this check `UNKNOWN`: `UNKNOWN`. Else `g`'s entry is anchored (§6.2): `PASS`. Else the basis is **covering** iff its `chains` array is non-empty and every `chains` object has a non-empty `registries` array and a `senders` array that includes every key of the ledger's lineage (`zikaron/2` §7.4) and, for a continued ledger, every key of the old segment's lineage (`zikaron/1` §7.4); a basis that is not covering: `UNKNOWN` (the scan's silence convicts nobody). Else some anchor record of `I'` undiscarded by the trimming §6.2 names carries verdict `UNPROVEN` and a `hash` that is the `entry_id` of a ledger entry from which `g`'s entry is reachable (§6.2 with `counted` read as `UNPROVEN`): `UNKNOWN` (an anchor of bytes that would anchor `g` exists and its codeless test was not decided). Else the label of the report of `I'` is `COMPLETE`: `FAIL`. Else `UNKNOWN` (a `MISSING` entry may bound it). |
 | 5 | `EXPIRED` | `g.body.window` absent: `PASS`. Else `now` is `null`: `UNKNOWN`. Else `now` < `from` or `now` > `to`: `FAIL`. Else `PASS`. |
 | 6 | `REVOKED` | `I` is `null` or invalid, or check 3 left this check `UNKNOWN`: `UNKNOWN`. Else some ledger entry of `I'` of type `revocation` has `body.grant` = `hex32(entry_id(g))` and carries no `AUTHORITY_MISMATCH` finding: `FAIL`. Else the label of the report of `I'` is `COMPLETE`: `PASS`. Else `UNKNOWN` (a withheld revocation is exactly what an incomplete record hides). |
@@ -515,12 +519,24 @@ kinds `empty`, `incomplete`, `link`, `hop`; link values `true`, `false`,
   the successor's keys outside every basis a stranger can declare. The
   doctrine's answer is to anchor revocations and successions, and this
   law states the limit by name.
-- **A retired key's stray anchor counts for nothing where its retirement
-  reaches.** Under a basis whose anchor set holds a record anchoring the
-  succession that retired the key, every later anchor of that key stands in
-  `DISCARDED` (`zikaron/2` §7.4, §8.1), and no check of §7 reads
-  `DISCARDED`; under a basis that reaches no such record the stray anchor is
-  a counted anchor of a hash whose bytes are never produced, a `MISSING` row
+- **A retired key's stray anchor enters no reconciliation at a record at
+  which the key has retired.** Under a basis whose anchor set holds a record
+  anchoring the succession or migration that retired the key, every anchor
+  of that key at which it has retired, the later ones and those of the
+  retirement's own second whose `hash` is a byte string the pile holds,
+  passing `zikaron/2` §4.3, that the key signed above its retiring seq,
+  stands in `DISCARDED` (`zikaron/2` §7.4, §8.1), and no check of §7 reads
+  `DISCARDED`; such a record of the retirement's own second still reaches
+  along `prev` the line it anchors, whoever sent it, so what the key signed
+  there at or before its retiring seq is timely and a fork it forms fails
+  check 2 (`zikaron/2` §7.4, §8.4); every other anchor of that key in that
+  second, of a hash whose bytes the pile does not hold, of bytes that fail
+  §4.3 or of what another key signed, is one at which the key has not
+  retired and stands where `zikaron/2` §8.5 and §8.6 place a kept record by
+  its verdict, a counted one in `MISSING`, so that the record is not
+  `COMPLETE`, a row the bytes, once in the pile, can turn into a `DISCARDED`
+  one; under a basis that reaches no such record the stray anchor is a
+  counted anchor of a hash whose bytes are never produced, a `MISSING` row
   (`zikaron/2` §8.5), so the record is not `COMPLETE`, check 6 stays
   `UNKNOWN`, and check 4 stays `UNKNOWN` unless the grant is anchored. A
   `GREEN` here says that under the pile the reader was handed every check
@@ -562,15 +578,20 @@ kinds `empty`, `incomplete`, `link`, `hop`; link values `true`, `false`,
   so that failure is outside §10.1's corpus wherever the corpus is built on
   such a filesystem.
 - **Restoring names.** Every `name_md` a `KIT_OK` kit carries is a name and
-  never a path: a row's `name_md` is `/`-separated where the row lies under
-  a directory original (§4.3), whose rules it passed, and is one name
-  otherwise, which §4.3 tests nowhere; a reader that restores the former
-  creates each segment as one name inside the directory the preceding
-  segments made, restores the latter as one name, restores a file original
-  that lies under a directory original, on its own, under the last segment
-  of its name, and never hands a name to a path parser; a segment its
-  platform cannot hold as one name, or two names it cannot hold apart, is
-  that reader's limit, reported and never resolved by rewriting.
+  never a path: a `files` row's `name_md` is `/`-separated where the row
+  lies under a directory original (§4.3), whose rules it passed, and is one
+  name otherwise; a `contents` row's `name_md` is one name wherever its row
+  lies, which §4.3 tests nowhere, and names a directory original alone, a
+  file original's name being its `files` row's; a reader that restores a
+  `/`-separated name creates each segment as one name inside the directory
+  the preceding segments made, restores a one-name value as one name, lands
+  a directory original under its `contents` row's `name_md` where present
+  and under the last segment of its `path` otherwise, restores a file
+  original that lies under a directory original, on its own, under the last
+  segment of its `files` row's name, and never hands a name to a path
+  parser; a segment its platform cannot hold as one name, or two names it
+  cannot hold apart, is that reader's limit, reported and never resolved by
+  rewriting.
 - **Rendering.** How checks and states are shown, beyond the rules that a
   verifier shows every check's state, `GREEN` alone is green, `PARTIAL` is
   its own state, and a payload yielding a token shows nothing.
@@ -618,23 +639,20 @@ itself embeds the `zikaron/1` core of release digest
 `0xbecfb6f0d0f8b71c314f1b2efef414abfb6df74b711ca8f81efdef685d0132fc`
 (`zikaron/2` §12.6); the `zikaron/2` core this law's core embeds is the one
 of release digest
-`0x42ade567a7697457c807ec30507f3c4b022841dc5cc1feaba63e226602a9350e`, named
-in that law's §12.5 on 2026-10-29. A kit core built on any other `zikaron/2`
-core is another core.
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a`,
+named in that law's §12.5 on 2026-10-31. A kit core built on any other
+`zikaron/2` core is another core.
 
 **10.5 The core's identity.** Naming a release digest here is the freeze,
 and it is the only act that performs it. The release digest is
-`0x6daf50a36b10d3cda520aea06961492c3a9de7f752db774fb953532c2ec7fd0e`,
+`0xa1eca3cb48587edbe35ee238b05608bd67a00af55d9a5c476e9fd950270c788f`,
 computed by `zikaron-conformance/criterion-digest-kit2.sh` over the four
 source files of the pure Python implementation in
 `zikaron-conformance/kit2-py/` (`zkk2.py`, `zkk2doc.py`, `zkk2kit.py`,
 `zkk2read.py`; the language's standard library and the `zikaron/2` core of
-§10.4, nothing else) and the `zikaron/2` core digest of §10.4; named on
-2026-10-29 after six review rounds (seeds 1 to 6, three independent
-implementations, zero divergences at the closing measurement, 90,000 and
-more fuzzed invocations with zero disagreements), and until the naming this
-text was the criterion (Status); the kit corpus, `HARNESS-KIT2.md`, and the
-review record beside it say how it converges. From the naming the core binds
-and this text is its textbook; a dispute about what `zikaron.kit/2` says on
-some input is settled by running the core on it. A change to any of the four
-files is a new core and a new digest named by the same act.
+§10.4, nothing else) and the `zikaron/2` core digest of §10.4, named on
+2026-10-31; the kit corpus, `HARNESS-KIT2.md`, and the review record beside
+it say how it converged. From the naming the core binds and this text is its
+textbook; a dispute about what `zikaron.kit/2` says on some input is settled
+by running the core on it. A change to any of the four files is a new core
+and a new digest named by the same act.

@@ -2031,8 +2031,6 @@ pub enum SheetScene {
     Send,
     NoEstimate,
     Clash,
-    Succeed,
-    SucceedConfirm,
     Annotate,
     GrantConfirm,
     DeleteRecord,
@@ -2071,6 +2069,16 @@ pub enum SheetScene {
     Upgrade,
     /// The key change, its next key made and short of fees on the anchoring chain.
     Rotate,
+    /// The key change stopped by two entries off chain.
+    RotateOwed,
+    /// The key change stopped by a chain whose succession book does not read.
+    RotateBookless,
+    /// The key change's first screen: a key made here.
+    RotateLocal,
+    /// The key change's first screen: a given address, filled in.
+    RotateGiven,
+    /// The given address's confirmation.
+    RotateConfirm,
     /// Moving the home's anchoring to another chain, the cells filled.
     MoveChain,
     /// Clearing this machine's plain exports: two to remove (one published), one kept because it changed.
@@ -2162,11 +2170,14 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
             (log, SheetScene::NoEstimate),
             (Place::View(View::Grants, 1), SheetScene::Clash),
             (Place::View(View::Grants, 1), SheetScene::GrantConfirm),
-            (log, SheetScene::Succeed),
-            (log, SheetScene::SucceedConfirm),
             (log, SheetScene::Annotate),
             (log, SheetScene::AuditCard),
             (log, SheetScene::Upgrade),
+            (keys, SheetScene::RotateOwed),
+            (keys, SheetScene::RotateBookless),
+            (keys, SheetScene::RotateLocal),
+            (keys, SheetScene::RotateGiven),
+            (keys, SheetScene::RotateConfirm),
             (Place::View(View::Works, 0), SheetScene::DeleteRecord),
             (Place::View(View::Grants, 0), SheetScene::Revoke),
             (Place::View(View::Works, 2), SheetScene::KitPick),
@@ -2673,6 +2684,33 @@ fn stage(win: &mut Win, scene: Scene) {
                     win.shell.audit = None;
                     win.ux.rotate_open = true;
                 }
+                SheetScene::RotateOwed => {
+                    probe_rotation(win, &["0x01", "0x02"], crate::rotatex::Book::Read { pending: [0; 20], current: [0; 20] });
+                }
+                SheetScene::RotateBookless => {
+                    probe_rotation(win, &[], crate::rotatex::Book::Off);
+                }
+                SheetScene::RotateLocal => {
+                    probe_rotation(win, &[], crate::rotatex::Book::Read { pending: [0; 20], current: [0; 20] });
+                    // An identity of recovery words, whose next key has a source to choose.
+                    if let Some(reg) = win.shell.identities.as_mut() {
+                        if let Some((id, seat)) = reg.current.clone() {
+                            if let Some(row) = reg.rows.iter_mut().find(|r| r.id == id) {
+                                if let Some(a) = row.address(seat) {
+                                    row.keys = crate::identity::Keys::Both { author: a, grantee: crate::key::Address([0x5b; 20]) };
+                                }
+                            }
+                        }
+                    }
+                }
+                SheetScene::RotateGiven | SheetScene::RotateConfirm => {
+                    probe_rotation(win, &[], crate::rotatex::Book::Read { pending: [0; 20], current: [0; 20] });
+                    win.ux.rot_to_given = true;
+                    win.ux.rot_addr = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8".into();
+                    if matches!(s, SheetScene::RotateConfirm) {
+                        win.shell.rot_vetted = crate::key::Address::parse(&win.ux.rot_addr);
+                    }
+                }
                 SheetScene::MoveChain => {
                     win.ux.move_open = true;
                     win.ux.move_cells = ["31338".into(), format!("0x{}", "36".repeat(20)), "0".into(), "https://node.example".into()];
@@ -2705,11 +2743,6 @@ fn stage(win: &mut Win, scene: Scene) {
                 SheetScene::Clash => {
                     win.sheets_clear();
                     win.clash_modal = true;
-                }
-                SheetScene::Succeed => win.u3_form_open(U3Form::Succeed),
-                SheetScene::SucceedConfirm => {
-                    win.u3_form_open(U3Form::Succeed);
-                    win.ux.u3.succeed_confirm = true;
                 }
                 SheetScene::Annotate => win.annotate_open(String::new()),
                 SheetScene::GrantConfirm => {
@@ -2992,6 +3025,65 @@ pub fn probe_backup_export(ctx: &egui::Context, shell: Shell, pin: &str, passwor
     reading.open_after = win.ux.bk == Some(Bk::Export);
     reading.trouble = win.ux.bk_trouble.clone().or_else(|| win.shell.failed.get(&crate::task::Kind::Backup).cloned());
     (win.shell, reading)
+}
+
+/// The ledger page with its "more" menu pressed open, as a picture (only for looking at).
+pub fn probe_more_open(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, Option<Picture>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::View(crate::nav::View::Log, 0), role));
+    ux.wizard_asked = true;
+    ux.lang_applied = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut textures: std::collections::HashMap<egui::TextureId, egui::ColorImage> = std::collections::HashMap::new();
+    let mut clock = 0.0;
+    let mut out = egui::FullOutput::default();
+    for frame in 0..24 {
+        clock += 0.1;
+        let events = if frame == 12 {
+            texts_of(&out).iter().rev().find(|d| d.text == t(Key::NavMore)).map(|d| d.rect.center()).map_or(Vec::new(), |at| {
+                let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                vec![egui::Event::PointerMoved(at), press(true), press(false)]
+            })
+        } else {
+            Vec::new()
+        };
+        out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() }, |ui| win.draw(ui));
+        take_textures(&mut textures, &out);
+    }
+    let ppp = out.pixels_per_point;
+    let prims = ctx.tessellate(out.shapes, ppp);
+    (win.shell, Some(Picture { prims, textures, ppp }))
+}
+
+/// The key change sheet up with a self-audit in step whose report leaves `unanchored` off chain, every chain of the basis
+/// read to say `book`, and no change under way.
+fn probe_rotation(win: &mut Win, unanchored: &[&str], book: crate::rotatex::Book) {
+    use zikaron::json::Value;
+    let chain = win.shell.settings.chain_id.unwrap_or(1);
+    win.shell.settings.chain_id = Some(chain);
+    win.shell.settings.registry = win.shell.settings.registry.or(Some(crate::key::Address([0x11; 20])));
+    win.shell.settings.earlier.clear();
+    win.shell.queue.items.clear();
+    let report = Value::Obj(vec![("unanchored".to_string(), Value::Arr(unanchored.iter().map(|x| Value::Str(x.to_string())).collect()))]);
+    win.shell.audit = Some(crate::shell::AuditRead {
+        complete: true,
+        label: zikaron::v2::tokens::Label::Complete.as_str().to_string(),
+        broken: false,
+        entries: 0,
+        report,
+        unanswered: Vec::new(),
+        asked: 1,
+        single_source: true,
+        fragment: Value::Obj(Vec::new()),
+        at: 0.0,
+        mark: win.shell.book_mark,
+        rows_gen: win.shell.rows_gen,
+    });
+    win.shell.rotation = Some(vec![crate::rotatex::Chain { chain, book, need: None, have: None }]);
+    win.ux.rotate_open = true;
 }
 
 /// The ledger's "add a note" sheet: opened with an entry chosen (as the entry's own page opens it) and cancelled;

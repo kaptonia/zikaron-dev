@@ -147,7 +147,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 
 ## 法
 
-产品遵循的规则在 `base/docs/zikaron-v2.md`（账本法）和 `base/docs/zikaron-kit-v2.md`（kit 法）；旧法 `base/zikaron-v1.md`、`base/zikaron-kit-v1.md` 照留，读 0.1.x 的账本与文书用。代码注释以 `law §N` 和 `kit law §N` 引用它们。
+产品遵循的规则在 `base/docs/zikaron-v2.md`（账本法）和 `base/docs/zikaron-kit-v2.md`（kit 法）；旧法已退场存档（sha256 `6fd0cff2…`、`7a44c4b3…`）；读 0.1.x 账段的 v1 核由 `zikaron/2` §12.6 所嵌摘要 `0xbecf…` 钉，读 0.1.x 文书的 kit/1 核照 `zikaron.kit/2` §10.3 留在产品里。代码注释以 `law §N` 和 `kit law §N` 引用它们。
 
 ## 许可
 

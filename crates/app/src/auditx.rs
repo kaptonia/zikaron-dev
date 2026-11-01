@@ -148,6 +148,23 @@ pub fn entry_ids(report: &Value, k: Key) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// Whether `chain` holds the anchor of entry `id` that its signer `by` sent: as the report counts it ([`anchored_on`]),
+/// or as a record of its own the trim set aside (law §8.1): a key that handed off and anchors its succession on the next
+/// chain of the basis sends after its retirement (law §5.7, §7.4), and that record stands in `DISCARDED`, on chain all
+/// the same. Another sender's record in `DISCARDED` says nothing of this seat's anchor.
+pub fn held_on(report: &Value, chain: u64, id: &str, by: &str) -> bool {
+    if anchored_on(report, chain).contains(&id.to_ascii_lowercase()) {
+        return true;
+    }
+    let text = |row: &Value, k: &str| member(row, k).and_then(|v| v.as_str()).map(str::to_ascii_lowercase);
+    matches!(member(report, "discarded"), Some(Value::Arr(rows)) if rows.iter().any(|r| {
+        (chain == 0 || matches!(member(r, "chainId"), Some(Value::Int(c)) if *c == chain))
+            && text(r, "hash").as_deref() == Some(id.to_ascii_lowercase().as_str())
+            && text(r, "sender").as_deref() == Some(by.to_ascii_lowercase().as_str())
+    }))
+}
+
+
 /// The ids a report finds anchored on `chain`, of either segment: its `ANCHORED` rows (and, for a continued ledger,
 /// those of the report of the ledger it continues) with a record on that chain. An entry anchored on one chain of the
 /// basis is not yet on another.
@@ -571,5 +588,21 @@ impl Pen {
 
     pub fn writable(self) -> bool {
         matches!(self, Pen::Granted)
+    }
+}
+
+#[cfg(test)]
+mod held_on_tests {
+    /// A key that handed off anchors its succession on the second chain after its retirement: that record is set aside
+    /// and the chain still holds it, for the signer's record alone. Guards: whoever hands a ledger on with two chains in
+    /// its basis (the change never ends, the queue row never leaves).
+    #[test]
+    fn a_retired_keys_own_record_is_on_chain() {
+        let report = zikaron::json::parse(br#"{"anchored":[{"anchors":[{"chainId":7}],"entry_id":"0xab"}],"discarded":[{"chainId":9,"hash":"0xab","sender":"0x01"},{"chainId":8,"hash":"0xab","sender":"0x02"}]}"#).ok().expect("json");
+        assert!(super::held_on(&report, 7, "0xAB", "0x01"), "in the report");
+        assert!(super::held_on(&report, 9, "0xab", "0x01"), "set aside, its signer's");
+        assert!(!super::held_on(&report, 8, "0xab", "0x01"), "set aside, another sender's");
+        assert!(!super::held_on(&report, 10, "0xab", "0x01"), "not on that chain");
+        assert!(!super::held_on(&report, 9, "0xcd", "0x01"), "another entry");
     }
 }

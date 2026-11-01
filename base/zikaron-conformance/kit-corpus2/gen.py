@@ -374,12 +374,17 @@ def kit_manifest_rule(b):
     if not isinstance(contents, list):
         return None, "contents", None
     for row in contents:
-        if not isinstance(row, JObj) or set(row.keys()) != {"content", "path"}:
+        if not isinstance(row, JObj):
+            return None, "contents", None
+        rk = set(row.keys())
+        if rk != {"content", "path"} and rk != {"content", "path", "name_md"}:
             return None, "contents", None
         if not is_hex32(row.get("content")):
             return None, "contents", None
         pth = row.get("path")
         if not kit_path_ok(pth):
+            return None, "contents", None
+        if row.has("name_md") and not is_str(row.get("name_md")):
             return None, "contents", None
         if pth in fmap:
             if fmap[pth].get("sha256") != row.get("content"):
@@ -909,21 +914,34 @@ def audit2(inp):
     entries = list(ents.values())
     by_id = {e.id: e for e in entries}
     ret = {}
+    rseq = {}
     for x in seg_anchors:
         e = by_id.get(x["hash"])
         if e is not None and e.etype in ("succession", "migration"):
             if e.author not in ret or x["blockTimestamp"] < ret[e.author]:
                 ret[e.author] = x["blockTimestamp"]
-    bound = {}
+                rseq[e.author] = e.seq
+            elif x["blockTimestamp"] == ret[e.author] and e.seq < rseq[e.author]:
+                rseq[e.author] = e.seq
+
+    def retired_at_key(key, x):
+        if key not in ret or x["blockTimestamp"] < ret[key]:
+            return False
+        if x["blockTimestamp"] > ret[key]:
+            return True
+        e = by_id.get(x["hash"])
+        return e is not None and e.author == key and e.seq > rseq[key]
+    timely = set(e.id for e in entries if e.author not in ret)
     for x in seg_anchors:
         f = by_id.get(x["hash"])
         if f is None:
             continue
         for e in _line(f, by_id):
-            if e.id not in bound or x["blockTimestamp"] < bound[e.id]:
-                bound[e.id] = x["blockTimestamp"]
-    timely = set(e.id for e in entries
-                 if e.author not in ret or (e.id in bound and bound[e.id] <= ret[e.author]))
+            if e.id in timely:
+                continue
+            r = ret[e.author]
+            if x["blockTimestamp"] < r or (x["blockTimestamp"] == r and e.seq <= rseq[e.author]):
+                timely.add(e.id)
     lineage = {seed}
     changed = True
     while changed:
@@ -942,7 +960,7 @@ def audit2(inp):
                      and e.body.get("continues").get("entry_id") == sv.id) if a1 is not None else set()
 
     def retired_at(x):
-        return x["sender"] in ret and x["blockTimestamp"] > ret[x["sender"]]
+        return retired_at_key(x["sender"], x)
     kept = [x for x in seg_anchors if x["sender"] in lineage and not retired_at(x)]
     counted = [x for x in kept if x["verdict"] == "counted"]
     unproven = [x for x in kept if x["verdict"] == "UNPROVEN"]
@@ -1591,8 +1609,11 @@ def frow(p, s, n, name=None):
     return r
 
 
-def crow(c, p):
-    return {"content": c, "path": p}
+def crow(c, p, name=None):
+    r = {"content": c, "path": p}
+    if name is not None:
+        r["name_md"] = name
+    return r
 
 
 def arow(entry_id, cid, tx):
@@ -1620,10 +1641,11 @@ def dirman_digest(rows):
 
 
 def assemble(entries=(), files=(), root=None, note_md="", contents_for=None, dirs=(),
-             anchored_on=None, anchors=None):
+             anchored_on=None, anchors=None, dir_names=None):
     """A kit whose manifest and disk agree, as an author's export would.
     `files` holds (kit path, bytes) or (kit path, bytes, name_md); `dirs`
-    names directory originals, each a contents row over the files under it."""
+    names directory originals, each a contents row over the files under it;
+    `dir_names` maps a directory original to the name_md its row carries."""
     ids = sorted((eid(b) for b in entries), key=bwise)
     disk = {}
     for b in entries:
@@ -1644,7 +1666,8 @@ def assemble(entries=(), files=(), root=None, note_md="", contents_for=None, dir
                 rows.append((f[2] if len(f) > 2 else f[0][len(d) + 1:], hx(sha256(f[1]))))
         crows.append((dirman_digest(rows), d))
     crows.sort(key=lambda x: (bwise(x[0]), bwise(x[1])))
-    m = mfst(root, ids, frows, [crow(c, pth) for c, pth in crows], note_md, anchored_on, anchors)
+    m = mfst(root, ids, frows, [crow(c, pth, (dir_names or {}).get(pth)) for c, pth in crows],
+             note_md, anchored_on, anchors)
     return m, disk
 
 
@@ -1947,6 +1970,108 @@ def build_kits(rng, t):
     make_kit("ok_name_md_prose",
              "sec 4.3: name_md carries any scalar value, the file's original name as it was.",
              m, full_disk)
+    # -- the directory original's own name: a contents row's name_md -----------
+    nm_m, nm_d = assemble(ents, nfiles, root=ROOT, dirs=["work"], dir_names={"work": "Final Cut (v2) masters"})
+    make_kit("ok_directory_original_named",
+             "sec 4.3 rule `contents` with sec 4.5 and sec 9: the directory original's row carries "
+             "name_md, the name the directory had before it was made the kit path `work`; no "
+             "predicate reads it, step 5 recomputes the same directory manifest from the files "
+             "rows, and the kit verifies.", nm_m, nm_d)
+    make_kit("ok_directory_original_named_onefile",
+             "sec 4.1a with sec 4.3: the same kit as one file.", nm_m, nm_d, onefile=True)
+
+    def named_row(val):
+        mm = _copy.deepcopy(nm_m)
+        for row in mm["contents"]:
+            if row["path"] == "work":
+                row["name_md"] = val
+        return mm
+    make_kit("rule_contents_name_md_form",
+             "sec 4.3 rule `contents`: a row's name_md is a prose string; an int fails the row's rule, "
+             "the subject the rule name.", named_row(7), nm_d)
+    make_kit("rule_contents_name_md_null",
+             "sec 4.3 rule `contents`: null is not a string, so a row whose name_md is null fails the "
+             "row's rule.", named_row(None), nm_d)
+    make_kit("ok_directory_original_name_md_with_slash",
+             "sec 4.3 with sec 9: a contents row's name_md is one name, which sec 4.3 tests nowhere; a "
+             "`/` inside it fails no rule, and sec 9 has the reader restore it as one name.",
+             named_row("masters/final cut"), nm_d)
+    make_kit("ok_directory_original_name_md_redundant",
+             "sec 4.3 rule `contents`: a name_md equal to the name the kit path spells is a producer's "
+             "redundancy and no rule tests it.", named_row("work"), nm_d)
+    mm = _copy.deepcopy(nm_m)
+    for row in mm["contents"]:
+        if row["path"] == "work":
+            row["size"] = 1
+    make_kit("rule_contents_row_members_beyond_name_md",
+             "sec 4.3 rule `contents`: a row carrying name_md and a member beyond the three fails the "
+             "row's rule; the list is closed.", mm, nm_d)
+    mm = _copy.deepcopy(full_m)
+    for row in mm["contents"]:
+        row["name_md"] = "Final Cut.bin"
+    make_kit("ok_contents_file_original_name_md",
+             "sec 4.3 rule `contents`: name_md on a file original's row is admitted by the row's form and "
+             "tested by no rule; a producer omits it, the files row carrying the name, which sec 9 has the "
+             "reader take from the files row alone.", mm, full_disk)
+    # -- a row's identity is its pair (content, path), whatever its name_md ------
+    def twin_rows(second):
+        mm = _copy.deepcopy(nm_m)
+        work = [r for r in mm["contents"] if r["path"] == "work"][0]
+        mm["contents"] = sorted(mm["contents"] + [second(work)], key=lambda r: (bwise(r["content"]), bwise(r["path"])))
+        return mm
+    make_kit("rule_contents_rows_share_content_and_path_one_named",
+             "sec 4.3 rule `contents`: two rows of one content and path, one carrying name_md and one bare, "
+             "are two rows of one original; no two rows share both, whatever their name_md.",
+             twin_rows(lambda w: crow(w["content"], w["path"])), nm_d)
+    mm = twin_rows(lambda w: crow(w["content"], w["path"]))
+    mm["contents"] = [r for r in mm["contents"] if "name_md" not in r or r["path"] != "work"] + [r for r in mm["contents"] if "name_md" in r and r["path"] == "work"]
+    make_kit("rule_contents_rows_share_content_and_path_bare_first",
+             "sec 4.3 rule `contents`: the same two rows of one original with the bare row first; the tie order "
+             "changes nothing, the rows share both members.", mm, nm_d)
+    make_kit("rule_contents_rows_share_content_and_path_names_differ",
+             "sec 4.3 rule `contents`: two rows of one content and path whose name_md differ would give one "
+             "directory original two names; the rows share both members, so the row fails.",
+             twin_rows(lambda w: crow(w["content"], w["path"], "Final Cut (v2) proofs")), nm_d)
+    for slug, val, shown in (("empty", "", "the empty string"), ("dot", ".", "`.`"), ("dotdot", "..", "`..`")):
+        make_kit("ok_directory_original_name_md_" + slug,
+                 "sec 4.3 with sec 9: a contents row's name_md is data no rule tests; %s as a directory "
+                 "original's name fails no rule, and what a platform makes of it is the reader's limit, "
+                 "reported and never rewritten." % shown, named_row(val), nm_d)
+    # -- the named row against the rest of the row's rule, step 5, and the order of the rules (seat D) --
+    mm = named_row("Final Cut (v2) masters")
+    for row in mm["contents"]:
+        if row["path"] == "work":
+            row["content"] = HX32(0xBAD)
+    mm["contents"].sort(key=lambda r: (bwise(r["content"]), bwise(r["path"])))
+    make_kit("content_named_directory_mismatch",
+             "sec 4.4 step 5: a directory original whose row carries name_md is recomputed like any other; "
+             "its content is not the digest, so E_KIT_CONTENT with the row's path.", mm, nm_d)
+    mm = _copy.deepcopy(nm_m)
+    mm["contents"].append(crow(HX32(0xCC), "nowhere", "Nowhere"))
+    mm["contents"].sort(key=lambda r: (bwise(r["content"]), bwise(r["path"])))
+    make_kit("rule_contents_named_row_unlisted_path",
+             "sec 4.3 rule `contents`: a named row's path is still a file original or a directory original; "
+             "`nowhere` is neither, so the rule fails.", mm, nm_d)
+    mm = _copy.deepcopy(full_m)
+    mm["contents"] = [crow(HX32(0xBAD), "art/final.bin", "Final Cut.bin")]
+    make_kit("rule_contents_named_file_original_sha_mismatch",
+             "sec 4.3 rule `contents`: a named file original's listed sha256 must equal its content; it does "
+             "not, so the rule fails.", mm, full_disk)
+    mm = _copy.deepcopy(nm_m)
+    for row in mm["contents"]:
+        if row["path"] == "work/final.bin":
+            row["name_md"] = "../Another Cut.bin"
+    make_kit("ok_contents_file_original_under_directory_name_md",
+             "sec 4.3 rule `contents` with sec 4.4 step 5 and sec 9: the file original `work/final.bin` lies "
+             "under the directory original `work` and its contents row carries a name_md of `..` and a name "
+             "other than its files row's; the tree rule binds the names step 5 gives files rows, step 5 reads "
+             "files rows alone, sec 9 has the reader take the file's name from its files row, and the kit "
+             "verifies.", mm, nm_d)
+    mm = named_row(7)
+    mm["note_md"] = None
+    make_kit("rule_order_contents_name_md_before_note",
+             "sec 4.3: the rules are decided in order and a row's name_md is tested within `contents`, so "
+             "`contents` is named before note_md.", mm, nm_d)
     ao = {"chainId": 1, "registry": HX20(0x9E6), "fromBlock": 100}
     anc = sorted([arow(eid(e_gr), 1, HX32(0xA1)), arow(eid(e_gen), 1, HX32(0xA0)),
                   arow(eid(e_gr), 8453, HX32(0xA2)), arow(eid(e_gr), 1, HX32(0xA3))],
@@ -2073,7 +2198,8 @@ def build_kits(rng, t):
     make_kit("rule_contents_sha_mismatch",
              "sec 4.3 rule `contents`: a file original's listed sha256 must equal content.", m, full_disk)
     m = dict(full_m); m["contents"] = [crow(CH, "art/final.bin"), crow(CH, "art/final.bin")]
-    make_kit("rule_contents_duplicate_rows", "sec 4.3 rule `contents`: rows distinct.", m, full_disk)
+    make_kit("rule_contents_duplicate_rows", "sec 4.3 rule `contents`: no two rows share both content and path; "
+                                            "here two identical rows.", m, full_disk)
     two_c = sorted([(hx(sha256(fbytes["art/final.bin"])), "art/final.bin"),
                     (hx(sha256(fbytes["note.txt"])), "note.txt")],
                    key=lambda x: (bwise(x[0]), bwise(x[1])))
@@ -2095,9 +2221,12 @@ def build_kits(rng, t):
     r = json.loads(json.dumps(fm["files"])); r[0]["sha256"] = "0x12"
     make_kit("rule_files_sha_form", "sec 4.3 rule `files`: a row's sha256 is not hex32.", mut(files=r), full_disk)
     make_kit("rule_contents_notarray", "sec 4.3 rule `contents`: the member is not an array.", mut(contents=5), full_disk)
+    make_kit("rule_contents_row_not_object", "sec 4.3 rule `contents`: every row is an object; an element that "
+                                            "is not one fails its row's rule.", mut(contents=[1]), full_disk)
     r = json.loads(json.dumps(fm["contents"])); r[0]["extra"] = 1
     make_kit("rule_contents_row_members",
-             "sec 4.3 rule `contents`: a row whose member set is not exactly {content, path}.", mut(contents=r), full_disk)
+             "sec 4.3 rule `contents`: a row carrying a member beyond content, path and the "
+             "optional name_md; the list is closed.", mut(contents=r), full_disk)
     r = json.loads(json.dumps(fm["contents"])); r[0]["content"] = "0xAB"
     make_kit("rule_contents_content_form", "sec 4.3 rule `contents`: a row's content is not hex32.", mut(contents=r), full_disk)
     m = dict(full_m); m["spec"] = "x"; m["note_md"] = None
@@ -2254,6 +2383,7 @@ def build_kits(rng, t):
         cf = set(f[0] for f in fs if rng.random() < 0.6)
         dirs = sorted(set(f[0].split("/")[0] for f in fs if "/" in f[0] and rng.random() < 0.5))
         dirs = [d for d in dirs if d not in used]
+        dn = dict((d, pg.rand_prose(rng, rng.randrange(1, 12))) for d in dirs if rng.random() < 0.5)
         ao = None if rng.random() < 0.5 else {"chainId": rng.randrange(1, 1 << 16), "registry": HX20(rng.getrandbits(160)), "fromBlock": rng.randrange(0, 1 << 20)}
         anc = None
         if es and rng.random() < 0.5:
@@ -2261,9 +2391,9 @@ def build_kits(rng, t):
                          key=lambda r: (bwise(r[0]), r[1], bwise(r[2])))
             anc = [arow(*r) for r in anc]
         mm, ddk = assemble(es, fs, root=rt, note_md=pg.rand_prose(rng), contents_for=cf, dirs=dirs,
-                           anchored_on=ao, anchors=anc)
-        make_kit("rand_%02d" % i, "randomized lawful kit: %d entries, %d files, %d directory originals."
-                 % (len(es), len(fs), len(dirs)), mm, ddk, onefile=(i % 2 == 1))
+                           anchored_on=ao, anchors=anc, dir_names=dn)
+        make_kit("rand_%02d" % i, "randomized lawful kit: %d entries, %d files, %d directory originals, %d of them named."
+                 % (len(es), len(fs), len(dirs), len(dn)), mm, ddk, onefile=(i % 2 == 1))
     return {"e_gen": e_gen, "e_his": e_his, "e_gr": e_gr, "CH": CH, "fbytes": fbytes, "ROOT": ROOT}
 
 
@@ -2281,11 +2411,13 @@ def build_packages(rng, t):
     ledger = [g0, h1, gr, ann]
 
     def pkg(entries=ledger, files_extra=(), root=ROOT, contents_for=None, dirs=(), code_bytes=code,
-            terms=(("terms/terms.txt", TERMS),), publish=True, work_files=(("work/delivered.bin", WORK, "The Work.bin"),)):
+            terms=(("terms/terms.txt", TERMS),), publish=True, work_files=(("work/delivered.bin", WORK, "The Work.bin"),),
+            dir_names=None):
         fs = [("zikaron-grant.txt", code_bytes)] + list(terms) + list(work_files) + list(files_extra)
         if publish:
             fs.append(("publish.txt", b"https://example.test/ledger\n"))
-        return assemble(entries, fs, root=root, contents_for=contents_for if contents_for is not None else {"work/delivered.bin"}, dirs=dirs)
+        return assemble(entries, fs, root=root, contents_for=contents_for if contents_for is not None else {"work/delivered.bin"}, dirs=dirs,
+                        dir_names=dir_names)
 
     m, d = pkg()
     make_package("ok_onefile", "sec 5.2 step 8: a package as one file; kit, code, root, every hop carried, "
@@ -2418,6 +2550,22 @@ def build_packages(rng, t):
     m20, d20 = pkg(entries=[g0, h1, grd], code_bytes=payload([grd]), work_files=DW, contents_for=set(), dirs=["work"])
     make_package("ok_directory_original", "sec 5.2 step 6 with sec 4.5: a directory original whose manifest digest is "
                                           "the work the grant is over.", m20, d20)
+    m28, d28 = pkg(entries=[g0, h1, grd], code_bytes=payload([grd]), work_files=DW, contents_for=set(), dirs=["work"],
+                   dir_names={"work": "The Work (masters)"})
+    make_package("ok_directory_original_named", "sec 5.2 step 8 with sec 5.3: the directory original's row carries "
+                                                "name_md; GP_OK's contents rows carry each row's content and path, the "
+                                                "name staying in the manifest.", m28, d28)
+    m29 = json.loads(json.dumps(m28))
+    for row in m29["contents"]:
+        row["name_md"] = 3
+    make_package("kit_manifest_contents_name_md_form", "sec 5.2 step 1: the kit verdict E_KIT_MANIFEST with its rule "
+                                                      "`contents` as the subject, the directory row's name_md being no string.", m29, d28)
+    m30 = json.loads(json.dumps(m28))
+    m30["contents"] = sorted(m30["contents"] + [crow(r["content"], r["path"]) for r in m30["contents"]],
+                             key=lambda r: (bwise(r["content"]), bwise(r["path"])))
+    make_package("kit_manifest_contents_rows_share_content_and_path", "sec 5.2 step 1 with sec 4.3: a named row and a bare "
+                                                                     "row of one content and path fail `contents`, so the package "
+                                                                     "never reaches step 8 with two rows of one original.", m30, d28)
 
 
 # ==========================================================================
@@ -2964,11 +3112,51 @@ def build_checks(rng, t):
        "sec 7.2 check 3 with the parent's sec 7.4: the migration's record retires the issuer at "
        "T0+1, and the unanchored grant after it is reached by nothing anchored by then: "
        "RETIRED under a COMPLETE record, FAIL at check 3.", "FAIL")
-    CK("c2_grant_after_own_migration_anchored", mg2,
+    CK("c2_grant_after_own_migration_anchored_before_it", mg2,
+       AINP(IS, [mg0, mg1], [anchor(eid(mg0), IS, bn=10, ts=T0), anchor(eid(mg2), IS, bn=10, ts=T0, tx=HX32(0xB32)), anchor(eid(mg1), IS, bn=11, ts=T0 + 1)], bas=COV), None,
+       "sec 7.2 check 2 with the parent's sec 7.3 and sec 7.4: the grant after the seat's own "
+       "migration is anchored a second before the migration's record, at which the seat has "
+       "not retired, so it is timely and a ledger entry; no key holds authority after the "
+       "migration, the finding is hard, and the ledger is broken.", "FAIL")
+    CK("c3_grant_after_own_migration_anchored_in_its_second", mg2,
        AINP(IS, [mg0, mg1], [anchor(eid(mg0), IS, bn=10, ts=T0), anchor(eid(mg1), IS, bn=11, ts=T0 + 1), anchor(eid(mg2), IS, bn=11, ts=T0 + 1, tx=HX32(0xB31))], bas=COV), None,
-       "sec 7.2 check 2 with the parent's sec 7.3: the grant after the seat's own migration is "
-       "anchored in the retirement's second, so it is timely and a ledger entry; no key holds "
-       "authority after the migration, the finding is hard, and the ledger is broken.", "FAIL")
+       "sec 7.2 check 3 with the parent's sec 7.4: the grant after the seat's own migration, "
+       "anchored by the seat in the migration's second at a position above its retiring seq, "
+       "rides a record at which the seat has retired: DISCARDED, the grant RETIRED and no "
+       "ledger entry under a COMPLETE record; check 3 fails.", "FAIL")
+    st_over = E("iss2", "annotation", 3, eid(mg2), {"note_md": "over the late grant"})
+    CK("c3_grant_after_own_migration_reached_through_stranger_anchored_by_seat_in_its_second", mg2,
+       AINP(IS, [mg0, mg1, st_over], [anchor(eid(mg0), IS, bn=10, ts=T0), anchor(eid(mg1), IS, bn=11, ts=T0 + 1),
+                                      anchor(eid(st_over), IS, bn=11, ts=T0 + 1, tx=HX32(0xB33))], bas=cover([IS, AD("iss2")])), None,
+       "sec 7.2 check 3 with the parent's sec 7.4: in the migration's second the seat anchors a "
+       "stranger's entry whose prev is the seat's grant above its retiring seq; the record anchors "
+       "what another key signed, so the seat has not retired at it and it counts, while the grant "
+       "is made timely by no record of that second: RETIRED, the stranger's entry EXCLUDED, the "
+       "record's hash MISSING, GAPS; checks 3, 4 and 6 UNKNOWN.", "PARTIAL")
+    CK("c3_grant_after_own_migration_reached_through_stranger_record_in_its_second", mg2,
+       AINP(IS, [mg0, mg1, st_over], [anchor(eid(mg0), IS, bn=10, ts=T0), anchor(eid(mg1), IS, bn=11, ts=T0 + 1),
+                                      anchor(eid(st_over), AD("iss2"), bn=11, ts=T0 + 1, tx=HX32(0xB34))], bas=cover([IS, AD("iss2")])), None,
+       "sec 7.2 check 3 with the parent's sec 7.4: the same entry anchored in that second by the "
+       "stranger itself; the record is DISCARDED, its sender outside the lineage, and the grant, "
+       "made timely by no record of that second, is RETIRED under a COMPLETE record; check 3 "
+       "fails.", "FAIL")
+    lgr = E("iss", "grant", 1, eid(mg0), body)
+    lmg = E("iss", "migration", 2, eid(lgr), {"spec": "zikaron/3", "statement_md": "moving on"})
+    ly2 = E("iss", "annotation", 2, eid(lgr), {"note_md": "the seat's own twin of its migration"})
+    ll3 = E("iss", "annotation", 3, eid(ly2), {"note_md": "the seat above its retiring seq"})
+    LA = [anchor(eid(mg0), IS, bn=10, ts=T0), anchor(eid(lgr), IS, bn=11, ts=T0 + 1), anchor(eid(lmg), IS, bn=12, ts=T0 + 2)]
+    CK("c2_grant_before_own_migration_low_twin_bounded_by_discarded_record", lgr,
+       AINP(IS, [mg0, lmg, ly2, ll3], LA + [anchor(eid(ll3), IS, bn=12, ts=T0 + 2, tx=HX32(0xB35))], bas=COV), None,
+       "sec 7.2 check 2 with the parent's sec 7.4: in the migration's second the seat anchors its "
+       "seq-3 entry above its retiring seq 2; the record is one at which the seat has retired, "
+       "DISCARDED, yet it bounds what the seat signed at or before its retiring seq on that "
+       "entry's line, so the seat's seq-2 twin of its migration is timely and forks it, the "
+       "ledger is broken and the grant before the migration fails check 2.", "FAIL")
+    CK("green_grant_before_own_migration_low_twin_record_a_second_after", lgr,
+       AINP(IS, [mg0, lmg, ly2, ll3], LA + [anchor(eid(ll3), IS, bn=13, ts=T0 + 3, tx=HX32(0xB36))], bas=COV), None,
+       "sec 7.2 with the parent's sec 7.4: the same record one second after the migration's "
+       "bounds nothing of the seat's; the twin and the entry above it are RETIRED, the record "
+       "DISCARDED, the record COMPLETE and the grant GREEN.", "GREEN")
     mgr = E("iss", "grant", 1, eid(mg0), body)
     mgm = E("iss", "migration", 2, eid(mgr), {"spec": "zikaron/3", "statement_md": "moving on"})
     CK("green_grant_before_own_migration", mgr,
@@ -3763,7 +3951,7 @@ rejection is an answer.
 
 `predicted` is a third opinion and never authoritative: the predictor is the
 corpus author's reading of the law, written to the same clauses as the
-candidate core, so agreement between the two is one reading measured twice;
+criterion, so agreement between the two is one reading measured twice;
 the independent evidence is the three implementations of the review rounds.
 Beside the cases the manifest carries:
 

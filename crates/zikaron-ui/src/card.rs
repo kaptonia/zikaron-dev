@@ -1389,3 +1389,42 @@ fn hero_row(ui: &mut egui::Ui, title: &str, sub: &str, struck: bool, pills: &[He
         .rect;
     r
 }
+
+#[cfg(test)]
+mod hero_pill {
+    use super::*;
+
+    /// The words a frame painted, every text shape's.
+    fn words_of(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                egui::Shape::Vec(v) => v.iter().for_each(|x| walk(x, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    /// A detail page's head shows its state whole, however long the title: the pill's room is what it measures, never
+    /// the zero a pill narrows to nothing in. Victim: whoever opens a record, an entry or a queued item's page and cannot
+    /// see where it stands.
+    #[test]
+    fn the_heads_pill_shows_its_words_whole() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        let plain = fonts.families[&egui::FontFamily::Proportional].clone();
+        fonts.families.insert(crate::fonts::strong(), plain);
+        ctx.set_fonts(fonts);
+        for title in ["short", &"a very long title ".repeat(40)] {
+            let out = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0))), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    hero(ui, title, "#2", false, &[HeroPill { words: "pending on chain".to_string(), tone: crate::palette::Tone::Grey, live: false }]);
+                });
+            });
+            assert!(words_of(&out.shapes).iter().any(|w| w == "pending on chain"), "{:?}", words_of(&out.shapes));
+        }
+    }
+}

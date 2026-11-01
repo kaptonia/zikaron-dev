@@ -83,7 +83,7 @@ const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
 /// The table: one row per kind, in the order of [`Kind::ALL`].
-pub const TABLE: [Landing; 39] = [
+pub const TABLE: [Landing; 38] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     // The settings page's chain row shows a failed read instead of the previous result.
@@ -95,7 +95,6 @@ pub const TABLE: [Landing; 39] = [
     Landing { then: Then::ReadChain, ..row(Kind::Anchor, TOAST, SAID) },
     row(Kind::Kit, TOAST, SAID),
     row(Kind::Grants, TOAST, SAID),
-    row(Kind::Sighting, QUIET, SAID),
     row(Kind::Book, TOAST, SAID),
     row(Kind::Diligence, TOAST, SAID),
     row(Kind::Verify, TOAST, SAID),

@@ -1,6 +1,6 @@
 //! The command line asks the judgements the desktop asks, laid once: on a plain ledger folder, the
-//! real binary refuses a grant of a deleted work, a revocation of what is no grant of this ledger, an annotation naming
-//! no entry here, and a succession to a key of this ledger, each by name and with nothing written; a grant check reads
+//! real binary refuses a grant of a deleted work, a revocation of what is no grant of this ledger, and an annotation naming
+//! no entry here, each by name and with nothing written; `succeed` is no verb here; a grant check reads
 //! a copy of the issuer's ledger behind the succession book as no ledger; the MCP engine names a write tool's home as
 //! the product's table says when it writes alone.
 
@@ -85,16 +85,21 @@ fn an_annotation_names_an_entry_of_this_ledger() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A ledger is handed only to a key outside it: `succeed` to its own root is refused by name (`E_SUCCESSION`), nothing
-/// written.
+/// The command line has no way to hand a ledger on: `succeed`, on a plain folder, with a key or through `--home`, is
+/// a verb it does not know, misuse with zero bytes on stdout and nothing written. Guards: whoever keeps a script that
+/// calls it, told at once rather than left with a ledger half way. `migrate`, which also writes a succession, stays.
 #[test]
-fn a_succession_to_this_ledgers_own_key_is_refused() {
+fn succeed_is_no_verb_of_this_command_line() {
     let (d, _) = ledger("succeed");
-    let me = zikaron::hexfmt::encode(&zikaron::cryptox::address_of_privkey(&zikaron::hexfmt::decode(KEY).and_then(|b| <[u8; 32]>::try_from(b).ok()).expect("key")).expect("addr"));
     let before = entries(&d);
-    let (code, v) = run(&d, &["succeed", "--ledger", "book", "--key", KEY, "--to", &me, "--kind", "handover", "--effective", "5", "--statement", "s"]);
-    assert_eq!((code, text(&v, "reason"), text(&v, "token")), (1, "E_SUCCESSION".to_string(), "E_SUCCEED_TO_IN_LINEAGE".to_string()), "{v:?}");
+    let to = format!("0x{}", "88".repeat(20));
+    let plain = Command::new(BIN).current_dir(&d).args(["succeed", "--ledger", "book", "--key", KEY, "--to", &to, "--kind", "handover", "--effective", "5", "--statement", "s"]).output().expect("runs");
+    let homed = Command::new(BIN).current_dir(&d).args(["succeed", "--home", "book"]).output().expect("runs");
+    for (road, o) in [("plain", &plain), ("--home", &homed)] {
+        assert_eq!((o.status.code(), o.stdout.is_empty()), (Some(2), true), "{road}: {}", String::from_utf8_lossy(&o.stderr));
+    }
     assert_eq!(entries(&d), before, "nothing written");
+    assert!(zikaron_cli::args::USAGE.contains("|migrate|") && !zikaron_cli::args::USAGE.contains("succeed"), "the usage line");
     let _ = std::fs::remove_dir_all(&d);
 }
 

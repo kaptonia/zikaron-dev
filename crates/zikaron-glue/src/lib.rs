@@ -1,7 +1,7 @@
 //! Glue for disclosure kits, and conventions shared by the app and the CLI ([`recording`]: how a `history`
 //! entry records bytes).
 //!
-//! - Kit output ([`pack`], [`select`], [`tidy`]): choose entries, attach files and proof kits, lay out the
+//! - Kit output ([`pack`], [`select`], [`tidy`]): choose entries, attach files, lay out the
 //! directory and manifest per kit law §7, self-verify with the kit core, and write only on KIT_OK.
 //!
 //! This crate makes no judgments of its own: kit validity comes from the kit core's `verify_kit`, grant state

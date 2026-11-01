@@ -64,12 +64,13 @@ pub(super) fn diligence(
     let nets = read_nets_now()?;
     shell.diligence = None;
     Ok(shell.tasks.spawn(Kind::Diligence, move || {
-        let found = crate::supplyx::find_book(&shelf, &who.hex());
+        let mut found = crate::supplyx::find_book(&shelf, &who.hex());
+        crate::readerx::copy_under_book(&mut found, &who, &crate::readerx::book_offer(Some((&eps, &g)), &nets));
         let bytes = found.supply.as_ref().map(|s| s.items.clone()).unwrap_or_default();
         // Scan the fragment once, so the label, anchor count and quantities all describe the same pass.
         crate::task::stage_at(Kind::Diligence, 0);
         let (g, scanned, missed) = if nets.is_empty() {
-            let g = crate::readerx::basis_for(&to_head(&eps, g)?, &who, &bytes);
+            let g = crate::readerx::basis_with_book(&to_head(&eps, g)?, &eps, &who, &bytes);
             crate::task::stage_at(Kind::Diligence, 1);
             let scanned = crate::auditx::scan_once(&eps, &g)?;
             (g, scanned, Vec::new())

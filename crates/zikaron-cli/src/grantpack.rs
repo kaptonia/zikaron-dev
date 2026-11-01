@@ -86,6 +86,11 @@ fn export(a: &Args) -> Answer {
     // is the grant's work as this machine's index lists it, taken by the one rule every road takes it by
     // (`zikaron_seal::records::take`). A plain ledger folder carries the chain and the ledger alone.
     let (mut taken, mut left_out) = (Vec::new(), Vec::new());
+    let work = book::check(chain.last().map(Vec::as_slice).unwrap_or_default()).ok().and_then(|e| e.body.member("work").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_default();
+    // A plain ledger folder lists no original, so one asked for is left out by name.
+    if with_original && home.is_none() {
+        left_out = zikaron_glue::grantfile::left_out(&work, false, Vec::new());
+    }
     let parts = match &home {
         None => zikaron_glue::grantfile::Parts { root: zikaron_glue::grantfile::first_root(&chain, &items), code, hops: chain.clone(), ledger: items.clone(), ..Default::default() },
         Some(r) => {
@@ -102,14 +107,14 @@ fn export(a: &Args) -> Answer {
                 Err(t) => return crate::sealed::refused(&t),
             };
             if with_original {
-                let work = book::check(chain.last().map(Vec::as_slice).unwrap_or_default()).ok().and_then(|e| e.body.member("work").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_default();
                 let rows = match r.records() {
                     Ok(x) => x,
                     Err(t) => return crate::sealed::refused(&t),
                 };
                 let t = zikaron_seal::records::take(&rows, &items, &work);
+                left_out = zikaron_glue::grantfile::left_out(&work, t.original.is_some(), t.left_out);
                 parts.original = t.original;
-                (taken, left_out) = (t.taken, t.left_out);
+                taken = t.taken;
             }
             parts
         }

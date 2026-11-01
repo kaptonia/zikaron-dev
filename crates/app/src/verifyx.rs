@@ -280,7 +280,12 @@ pub fn bytes_named(typed: &str) -> Result<(Vec<Vec<u8>>, Vec<Rejected>), Fault> 
 pub fn bytes_at(source: &Source) -> Result<(Vec<Vec<u8>>, Vec<Rejected>), Fault> {
     match source {
         Source::Kit(d) => kit_entries(d),
-        Source::File(p) => Ok((crate::grantfilex::open(p)?.ledger, Vec::new())),
+        // One file: a record package is read as its folder is; a grant package, or a file that does not read out, by the
+        // grant file's reading, which says what it is.
+        Source::File(p) => match zikaron_glue::read::unpack(p) {
+            Ok(out) if !out.dir.join(zikaron_glue::names::FILES_DIR).join(zikaron_glue::grantfile::CODE_FILE).is_file() => kit_entries(&out.dir),
+            _ => Ok((crate::grantfilex::open(p)?.ledger, Vec::new())),
+        },
         Source::Remote(b) => Ok(entries_of_pairs(&crate::fetchx::fetch_kit(b)?.pairs)),
         Source::Bytes(p) => entries_of(p),
         // A sealed package is opened on the verify page alone: where someone else's material is read (their ledger,

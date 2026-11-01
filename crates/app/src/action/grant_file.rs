@@ -212,7 +212,8 @@ fn at_odds(have: &[Vec<u8>], items: &[Vec<u8>]) -> Result<Option<usize>, crate::
     }
     let fetched: Vec<zikaron_glue::book::Entry> = items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).collect();
     let here: Vec<zikaron_glue::book::Entry> = have.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).collect();
-    let clash = here.iter().any(|h| fetched.iter().any(|f| f.seq == h.seq && f.id != h.id));
+    // Positions are the law's own: a continued ledger's two segments each count from zero (law §12.6).
+    let clash = here.iter().any(|h| fetched.iter().any(|f| f.law == h.law && f.seq == h.seq && f.id != h.id));
     if clash {
         return Ok(Some(here.iter().filter(|h| !fetched.iter().any(|f| f.id == h.id)).count()));
     }
@@ -352,4 +353,33 @@ pub(super) fn check_published(shell: &mut Shell, local: &str) -> Result<Spawned,
         let read = crate::fetchx::compare(&base, &local)?;
         Ok(Done::Published { url: base.as_str().to_string(), read })
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::at_odds;
+    use zikaron::json::Value;
+    use zikaron_glue::book::{self, Law};
+
+    /// A continued ledger's two segments each count from zero (law §12.6): the same ledger fetched into a home that holds
+    /// it is no conflict, and another entry at one place of one law is. Victim: whoever imports an identity again with
+    /// an upgraded ledger still in its home, told to set the home aside over nothing.
+    #[test]
+    fn positions_are_each_laws_own() {
+        let s = crate::key::Secret::take([0x59; 32]).expect("a key");
+        let author = s.address().expect("an address").hex();
+        let text = |t: &str| Value::Str(t.to_string());
+        let genesis_v1 = crate::entryx::seal_under(Law::One, &s, "genesis", 0, None, Value::Obj(vec![("statement_md".to_string(), text("old"))])).expect("seals");
+        let closing = crate::entryx::seal_under(Law::One, &s, "succession", 1, Some(&genesis_v1.id), book::closing_body(&author, 100, book::CLOSING_KIND)).expect("seals");
+        let genesis_v2 = crate::entryx::seal_under(Law::Two, &s, "genesis", 0, None, book::genesis_body("new", Some((&author, &closing.id)))).expect("seals");
+        let ledger = vec![genesis_v1.bytes.clone(), closing.bytes.clone(), genesis_v2.bytes.clone()];
+        assert_eq!(at_odds(&ledger, &ledger).ok(), Some(None), "one ledger, two segments");
+        let note = |seq, prev: &str, said: &str| crate::entryx::seal_under(Law::Two, &s, "annotation", seq, Some(prev), Value::Obj(vec![("note_md".to_string(), text(said))])).expect("seals");
+        let (here, there) = (note(1, &genesis_v2.id, "here"), note(1, &genesis_v2.id, "there"));
+        let mut have = ledger.clone();
+        have.push(here.bytes.clone());
+        let mut fetched = ledger.clone();
+        fetched.push(there.bytes.clone());
+        assert_eq!(at_odds(&have, &fetched).ok(), Some(Some(1)), "two entries at one place of one law, one of them here alone");
+    }
 }

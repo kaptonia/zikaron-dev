@@ -1,4 +1,4 @@
-//! `zkk`: the kit conformance CLI, implementing the commands of `base/zikaron-conformance/HARNESS-KIT.md`.
+//! `zkk`: the kit conformance CLI of the frozen `zikaron.kit/1` core (`base/docs/zikaron-kit-v2.md` §10.3).
 //!
 //! One call writes one canonical JSON value to stdout with no trailing newline. Any answer (a refusal is an
 //! answer) exits 0; harness misuse exits 2; there is no other exit code.

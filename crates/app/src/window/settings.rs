@@ -197,10 +197,10 @@ impl Win {
         self.ux.cli_trouble = None;
     }
 
-    /// The "write alone" sheet: that the command line may spend gas, in a note; how long the credential lasts
-    /// in one row: days, hours and minutes in one box (an empty cell is zero), or never by the switch on the
-    /// row's head, which leaves the box faint and not taken; then the passcode. A cell past its most is red and
-    /// the line under the box says why; the key turns it on only with a whole passcode and a validity in range.
+    /// The "write alone" sheet, one column as wide as the eight passcode cells: its validity's name; days, hours and
+    /// minutes in one box (an empty cell is zero; faint while it never expires), the line under the box saying when it
+    /// ends or why not; "does not expire" and its switch; then the passcode. A cell past its most is red; the key turns
+    /// it on only with a whole passcode and a validity in range.
     pub(super) fn cli_sheet(&mut self, ctx: &egui::Context, now: f64) {
         if !self.ux.cli_sheet {
             return;
@@ -218,35 +218,35 @@ impl Win {
         let (mut go, mut close) = (false, false);
         let out = sheet::show(
             ctx,
-            sheet::Spec::new("cli-alone", tk::SHEET_W),
+            sheet::Spec::new("cli-alone", tk::SHEET_NARROW).keys_above(tk::S5),
             self,
             |ui, me| {
                 sheet::title(ui, t(Key::SetCliAlone), "");
-                fields::stack(ui, |ui, st| {
-                    // The validity: its name, then "does not expire" and its switch right after it on the same line;
-                    // days, hours and minutes in one box under it (faint while it never expires); the line under the
-                    // box takes room only while it has words, opening and closing with them.
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = tk::S2;
-                        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tk::KEY_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = tk::S2;
-                            // A field's name is set in the key face (14, medium).
-                            let named = ui.painter().layout_no_wrap(t(Key::U3Window).to_string(), key::key_font(), c(C::Ink)).size().x;
-                            ui.allocate_ui(egui::vec2(named, Type::Note.line()), |ui| fields::name(ui, t(Key::U3Window), None));
-                            let w = ui.add(egui::Label::new(egui::RichText::new(t(Key::CliLastsNever)).font(Type::Note.font()).color(c(C::Ink2))).selectable(false).sense(egui::Sense::click()));
+                // The title keeps 6 under it; this sheet keeps 16.
+                ui.add_space(tk::S4 - 6.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    fields::name(ui, t(Key::U3Window), None);
+                    ui.add_space(tk::S3);
+                    let never = me.ux.cli_never;
+                    let units: Vec<&str> = CLI_SPAN.iter().map(|(unit, _, _)| t(*unit)).collect();
+                    let bad: Vec<bool> = (0..CLI_SPAN.len()).map(|i| matches!(span, Span::Over(o) if o[i])).collect();
+                    zikaron_ui::lasts::boxed(ui, "cli-span", &mut me.ux.cli_span, &units, "0", &bad, !never);
+                    passing_line(ui, egui::Id::new("cli-span-said"), &said.0, said.1);
+                    ui.add_space(tk::S3);
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), Type::Note.line()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let w = ui.add(egui::Label::new(egui::RichText::new(t(Key::CliLastsNever)).font(Type::Note.font()).color(c(C::Ink2))).selectable(false).sense(egui::Sense::click()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let s = toggle::switch(ui, me.ux.cli_never, true);
                             if s.clicked() || w.clicked() {
                                 me.ux.cli_never = !me.ux.cli_never;
                             }
                         });
-                        let never = me.ux.cli_never;
-                        let units: Vec<&str> = CLI_SPAN.iter().map(|(unit, _, _)| t(*unit)).collect();
-                        let bad: Vec<bool> = (0..CLI_SPAN.len()).map(|i| matches!(span, Span::Over(o) if o[i])).collect();
-                        zikaron_ui::lasts::boxed(ui, "cli-span", &mut me.ux.cli_span, &units, "0", &bad, !never);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        passing_line(ui, egui::Id::new("cli-span-said"), &said.0, said.1);
                     });
-                    let _ = pin_field(st, ui, t(Key::IdPinGate), None, "cli-alone-pin", &mut me.ux.cli_pin, me.ux.pin_shake, !busy);
+                    ui.add_space(tk::S5);
+                    fields::name(ui, t(Key::IdPinGate), None);
+                    ui.add_space(tk::S3);
+                    let _ = zikaron_ui::sheetparts::pins(ui, "cli-alone-pin", &mut me.ux.cli_pin, len, me.ux.pin_shake, !busy);
                 });
                 if let Some(f) = &trouble {
                     states::err_box(ui, "cli-trouble", f.human(), &f.next(), t(Key::U3RawError), &f.raw());
@@ -494,6 +494,7 @@ impl Win {
         });
         if rotate {
             self.ux.rotate_put_away = false;
+            self.ux.rot_walked = false;
             self.rotate_sheet_open(now);
         }
         if copy {

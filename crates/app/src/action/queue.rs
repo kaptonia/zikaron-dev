@@ -121,7 +121,7 @@ pub fn resume(shell: &mut Shell) -> bool {
     // This flag only means "cannot resume now". It is cleared on every call so a stale reason never lingers
     // (a changed home, a settled batch or a node added back should clear it at once).
     shell.resume_blocked = None;
-    if shell.tasks.in_flight(Kind::Anchor) || !shell.writable() {
+    if shell.tasks.in_flight(Kind::Anchor) || !shell.may_send() {
         return false;
     }
     let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else { return false };

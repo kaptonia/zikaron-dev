@@ -165,9 +165,9 @@ fn a_directory_original_is_judged_by_its_recomputed_manifest_and_taken_out_whole
     let to = w.0.join("out");
     std::fs::create_dir_all(&to).expect("a folder");
     let (plan, landed) = extract::take(&kit, &to).expect("taken");
-    // kit/2 carries no name for a directory original beyond its kit path (§4.3, §4.4 step 5 names only the files
-    // under it), so the directory lands under that path; the files inside under the names they were signed with.
-    let top = zikaron_glue::kitnames::kit_segment("Sound Archive").expect("kit-legal");
+    // The directory lands under the name it had (its `contents` row's `name_md`, kit/2 §9), the files inside under the
+    // names they were signed with.
+    let top = "Sound Archive".to_string();
     assert_eq!((plan.take[0].kept, landed.names.clone()), (Kept::Dir, vec![top.clone()]));
     assert_eq!(dir_content(&to.join(&top)), content, "taken out, it recomputes to the content recorded");
     assert!(to.join(&top).join("Night Takes").join("take 03.wav").is_file(), "names inside restored segment by segment");
@@ -352,8 +352,7 @@ fn a_file_kept_inside_a_signed_folder_is_delivered_by_the_folder() {
     std::fs::create_dir_all(&to).expect("a folder");
     let (plan, landed) = extract::take(&kit, &to).unwrap_or_else(|r| panic!("{r:?}"));
     assert!(plan.left.is_empty(), "both records' originals are delivered: {:?}", plan.left);
-    // The folder lands under its package path (kit/2 carries no other name for a directory original).
-    let top = zikaron_glue::kitnames::kit_segment("Photos").expect("kit-legal");
+    let top = "Photos".to_string();
     assert_eq!(landed.names, vec![top.clone()], "the folder alone");
     assert_eq!(std::fs::read(to.join(&top).join("a.jpg")).expect("the file, inside"), b"photo a".to_vec());
     assert_eq!(dir_content(&to.join(&top)), folder, "the folder whole");
@@ -378,7 +377,7 @@ fn files_of_one_name_in_two_signed_folders_go_with_their_folders() {
     std::fs::create_dir_all(&to).expect("a folder");
     let (plan, landed) = extract::take(&kit, &to).unwrap_or_else(|r| panic!("{r:?}"));
     assert!(plan.left.is_empty(), "{:?}", plan.left);
-    let (one, two) = (zikaron_glue::kitnames::kit_segment("One").expect("k"), zikaron_glue::kitnames::kit_segment("Two").expect("k"));
+    let (one, two) = ("One".to_string(), "Two".to_string());
     assert_eq!(landed.names, vec![one.clone(), two.clone()]);
     assert_eq!(std::fs::read(to.join(&one).join("note.txt")).expect("first"), b"first".to_vec());
     assert_eq!(std::fs::read(to.join(&two).join("note.txt")).expect("second"), b"second".to_vec());
@@ -503,4 +502,206 @@ fn a_directory_recorded_in_both_spellings_is_taken_out_once() {
     std::fs::create_dir_all(&to).expect("a folder");
     let (plan, landed) = extract::take(&kit, &to).expect("taken");
     assert_eq!((plan.take.len(), landed.names.clone(), plan.left.len()), (1, vec!["tree".to_string()], 1));
+}
+
+/// `package`'s manifest in `kit` (a folder) with every `contents` row changed by `change` (the row's path, its members).
+fn rows_changed(kit: &Path, change: &dyn Fn(&str, &mut Vec<(String, Value)>)) {
+    let at = kit.join("manifest.json");
+    let mut v = zikaron::json::parse(&std::fs::read(&at).expect("a manifest")).expect("reads");
+    let Value::Obj(ms) = &mut v else { panic!("an object") };
+    let (_, Value::Arr(rows)) = ms.iter_mut().find(|(k, _)| k == "contents").expect("contents") else { panic!("an array") };
+    for r in rows.iter_mut() {
+        let Value::Obj(cells) = r else { panic!("an object") };
+        let path = cells.iter().find(|(k, _)| k == "path").and_then(|(_, p)| p.as_str()).expect("a path").to_string();
+        change(&path, cells);
+    }
+    std::fs::write(&at, zikaron::json::canon_bytes(&v)).expect("w");
+}
+
+fn manifest_rows(kit: &Path) -> Vec<(String, Option<String>)> {
+    let m = std::fs::read(kit.join("manifest.json")).expect("a manifest");
+    zikaron_glue::recordcheck::contents_named(&m).into_iter().map(|(_, p, n)| (p, n)).collect()
+}
+
+/// A signed folder's `contents` row carries the name it had, its kit path being transliterated; a folder whose kit path
+/// spells its name, and a file original, carry none (kit/2 §4.3). Taken out, each lands under its name. Victim: whoever
+/// receives a package holding a folder, who otherwise gets a transliterated hash for its top name.
+#[test]
+fn a_directory_original_carries_its_name_in_its_row_and_lands_under_it() {
+    let _one = one_at_a_time();
+    let w = scratch("dirname");
+    let inner = [("甲/第一.txt", b"one".to_vec())];
+    let plain = [("two.txt", b"two".to_vec())];
+    let c_named = zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&[("甲/第一.txt".to_string(), hex(b"one"))]).0);
+    let c_plain = zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&[("two.txt".to_string(), hex(b"two"))]).0);
+    let file = b"file".to_vec();
+    let kit = w.0.join("k");
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[c_named, c_plain, hex(&file)]), &[("田野 笔记", inner.to_vec()), ("plain-folder", plain.to_vec()), ("報告.pdf", vec![("", file.clone())])]);
+    let rows = manifest_rows(&kit);
+    let named_path = zikaron_glue::kitnames::kit_segment("田野 笔记").expect("kit-legal");
+    let file_path = zikaron_glue::kitnames::kit_segment("報告.pdf").expect("kit-legal");
+    assert!(rows.contains(&(named_path, Some("田野 笔记".to_string()))), "{rows:?}");
+    assert!(rows.contains(&("plain-folder".to_string(), None)), "a kit path that spells the name carries none: {rows:?}");
+    assert!(rows.contains(&(file_path, None)), "a file original's name is its files row's: {rows:?}");
+    let to = w.0.join("out");
+    std::fs::create_dir_all(&to).expect("a folder");
+    extract::take(&kit, &to).expect("taken");
+    assert!(to.join("田野 笔记").join("甲").join("第一.txt").is_file());
+    assert!(to.join("plain-folder").join("two.txt").is_file());
+    assert_eq!(std::fs::read(to.join("報告.pdf")).expect("there"), file);
+}
+
+/// A row with no `name_md` lands under the last segment of its path, a package of another writer's or one written before
+/// the member existed; a `name_md` on a file original's row names nothing: the file keeps its `files` row's name
+/// (kit/2 §9). Victim: whoever receives such a package from another tool.
+#[test]
+fn a_row_without_a_name_lands_under_its_path_and_a_file_rows_name_is_not_read() {
+    let _one = one_at_a_time();
+    let w = scratch("noname");
+    let c = zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&[("x.txt".to_string(), hex(b"x"))]).0);
+    let file = b"file".to_vec();
+    let kit = w.0.join("k");
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[c, hex(&file)]), &[("Named Folder", vec![("x.txt", b"x".to_vec())]), ("報告.pdf", vec![("", file.clone())])]);
+    let (dir_path, file_path) = (zikaron_glue::kitnames::kit_segment("Named Folder").expect("kit-legal"), zikaron_glue::kitnames::kit_segment("報告.pdf").expect("kit-legal"));
+    let fp = file_path.clone();
+    rows_changed(&kit, &|p, cells| {
+        cells.retain(|(k, _)| k != "name_md");
+        if p == fp {
+            cells.push(("name_md".into(), Value::Str("别的名字.pdf".into())));
+        }
+    });
+    let to = w.0.join("out");
+    std::fs::create_dir_all(&to).expect("a folder");
+    extract::take(&kit, &to).expect("taken");
+    assert!(to.join(&dir_path).join("x.txt").is_file(), "the last segment of its path");
+    assert!(to.join("報告.pdf").is_file() && !to.join("别的名字.pdf").exists() && !to.join(&file_path).exists());
+}
+
+/// A directory name this system cannot create as one name refuses the taking by name and is never rewritten, one the
+/// law leaves untested (empty, `.`, `..`, a path); two folders under one name in any case are a clash. Nothing lands.
+/// Victim: whoever takes out a package a hostile writer named to climb out of the chosen folder.
+#[test]
+fn a_directory_name_that_is_no_one_name_is_refused_and_two_alike_clash() {
+    let _one = one_at_a_time();
+    if cfg!(windows) {
+        return;
+    }
+    let w = scratch("badname");
+    let c = zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&[("x.txt".to_string(), hex(b"x"))]).0);
+    for bad in ["", ".", "..", "../up", "a/b"] {
+        let kit = w.0.join(format!("k{}", bad.len()));
+        package(&kit, zikaron_glue::pack::Form::Folder, entries(&[c.clone()]), &[("Named Folder", vec![("x.txt", b"x".to_vec())])]);
+        rows_changed(&kit, &|_, cells| {
+            cells.retain(|(k, _)| k != "name_md");
+            cells.push(("name_md".into(), Value::Str(bad.into())));
+        });
+        let to = w.0.join(format!("out{}", bad.len()));
+        std::fs::create_dir_all(&to).expect("a folder");
+        assert_eq!(extract::take(&kit, &to).err(), Some(extract::Refused::Name(vec![bad.to_string()])), "{bad:?}");
+        assert_eq!(std::fs::read_dir(&to).expect("reads").count(), 0, "{bad:?}: nothing landed");
+    }
+    // A name longer than the system holds is a name it refuses, said as that (the contract's `NAME`), never a disk failure.
+    // Victim: whoever takes a folder named long on another system, told the disk failed.
+    let long = "n".repeat(300);
+    let kit = w.0.join("long");
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[c.clone()]), &[("Named Folder", vec![("x.txt", b"x".to_vec())])]);
+    rows_changed(&kit, &|_, cells| {
+        cells.retain(|(k, _)| k != "name_md");
+        cells.push(("name_md".into(), Value::Str(long.clone())));
+    });
+    let to = w.0.join("out-long");
+    std::fs::create_dir_all(&to).expect("a folder");
+    assert_eq!(extract::take(&kit, &to).err(), Some(extract::Refused::Name(vec![long.clone()])), "a name too long");
+    assert_eq!(std::fs::read_dir(&to).expect("reads").count(), 0, "too long: nothing landed");
+    let (c1, c2) = (c.clone(), zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&[("y.txt".to_string(), hex(b"y"))]).0));
+    let kit = w.0.join("clash");
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[c1, c2]), &[("Same Name", vec![("x.txt", b"x".to_vec())]), ("second", vec![("y.txt", b"y".to_vec())])]);
+    rows_changed(&kit, &|p, cells| {
+        if p == "second" {
+            cells.push(("name_md".into(), Value::Str("SAME name".into())));
+        }
+    });
+    let to = w.0.join("out-clash");
+    std::fs::create_dir_all(&to).expect("a folder");
+    assert!(matches!(extract::take(&kit, &to), Err(extract::Refused::Clash(_))));
+    assert_eq!(std::fs::read_dir(&to).expect("reads").count(), 0);
+}
+
+/// `name_md` that is not text fails the kit law on its `contents` rule, and the package is refused before anything is
+/// read of it. Victim: a reader that took a number for a name.
+#[test]
+fn a_directory_name_that_is_not_text_fails_the_kit_law() {
+    let _one = one_at_a_time();
+    let w = scratch("nottext");
+    let c = zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&[("x.txt".to_string(), hex(b"x"))]).0);
+    let kit = w.0.join("k");
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[c]), &[("Named Folder", vec![("x.txt", b"x".to_vec())])]);
+    rows_changed(&kit, &|_, cells| {
+        cells.retain(|(k, _)| k != "name_md");
+        cells.push(("name_md".into(), Value::Int(7)));
+    });
+    let to = w.0.join("out");
+    std::fs::create_dir_all(&to).expect("a folder");
+    assert!(matches!(extract::take(&kit, &to), Err(extract::Refused::Kit { .. })));
+}
+
+/// Every directory original of a package delivers the files put under it, or the package is not written: two folders of
+/// one kit name (`v1/src`, `v2/src`), or a folder named as a room another file of the kit lands in (`terms`), would make
+/// one row whose digest is no record's, a package that verifies with originals that match nothing. Victim: whoever
+/// exports two folders of one name, told it is done, and the one who receives it, who can take neither out.
+#[test]
+fn a_directory_original_delivers_what_was_put_under_it() {
+    use zikaron_glue::kitnames::put_directory;
+    use zikaron_glue::pack::{enumerate, Bundle, Trouble};
+    let dir = |rel: &str, bytes: &[u8]| vec![(rel.to_string(), bytes.to_vec())];
+    let mut two = Bundle::default();
+    put_directory("src", dir("a.txt", b"first"), &mut two).expect("kit-legal");
+    put_directory("src", dir("b.txt", b"second"), &mut two).expect("kit-legal");
+    assert!(matches!(enumerate(two), Err(Trouble::Duplicate(p)) if p == "src"));
+    let mut room = Bundle::default();
+    put_directory("terms", dir("a.txt", b"first"), &mut room).expect("kit-legal");
+    room.files.push(("terms/0x01/doc.txt".to_string(), b"terms".to_vec()));
+    assert!(matches!(enumerate(room), Err(Trouble::Duplicate(p)) if p == "terms"));
+    let mut one = Bundle::default();
+    put_directory("src", dir("a.txt", b"first"), &mut one).expect("kit-legal");
+    put_directory("other", dir("a.txt", b"first"), &mut one).expect("kit-legal");
+    assert!(enumerate(one).is_ok(), "two folders of two names");
+}
+
+/// Whether this place's file system takes two spellings in another case as one name.
+fn folds_case(at: &Path) -> bool {
+    let probe = at.join("Case-Probe");
+    std::fs::create_dir(&probe).expect("a probe");
+    let folds = at.join("case-probe").is_dir();
+    std::fs::remove_dir(&probe).expect("gone");
+    folds
+}
+
+/// Folders inside a directory that differ only in case, `Data/x` and `data/y`: where the file system holds them apart both
+/// land as signed; where it folds them they are two names it cannot hold apart, refused as a clash naming the second,
+/// nothing written. Victim: whoever takes a folder signed on Linux on a Mac, told the package may have changed.
+#[test]
+fn folders_differing_in_case_clash_only_where_the_system_folds_them() {
+    let _one = one_at_a_time();
+    let w = scratch("case-folders");
+    let files = vec![("Data/x.txt", b"x".to_vec()), ("data/y.txt", b"y".to_vec())];
+    let rows: Vec<zikaron_glue::recording::DirRow> = files.iter().map(|(n, b)| (n.to_string(), hex(b))).collect();
+    let content = zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&rows).0);
+    let kit = w.0.join("k");
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[content]), &[("Tree", files)]);
+    let to = w.0.join("out");
+    std::fs::create_dir_all(&to).expect("a folder");
+    match extract::take(&kit, &to) {
+        Err(Refused::Clash(names)) => {
+            assert!(folds_case(&w.0), "a clash only where the system folds");
+            assert_eq!(names, vec!["data".to_string()]);
+            assert!(tree(&to).is_empty(), "nothing landed");
+        }
+        Ok(_) => {
+            assert!(!folds_case(&w.0), "both land only where the system holds them apart");
+            assert_eq!(std::fs::read(to.join("Tree/Data/x.txt")).expect("x"), b"x");
+            assert_eq!(std::fs::read(to.join("Tree/data/y.txt")).expect("y"), b"y");
+        }
+        Err(other) => panic!("neither: {other:?}"),
+    }
 }

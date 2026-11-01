@@ -549,22 +549,26 @@ pub fn input_of(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Value
     Ok(input)
 }
 
-/// The basis spelled as `zikaron/1` §9.4 spells it, with empty `bareTx` and `adoptionChains` (law §12.6).
+/// The basis spelled as `zikaron/1` §9.4 spells it: a `zikaron/2` basis with empty `bareTx` and `adoptionChains` (law
+/// §12.6); a reading of 0.1.x as it came, for that core to judge.
 fn v1_basis(basis: &Value) -> Value {
-    Value::Obj(vec![
-        ("adoptionChains".to_string(), Value::Arr(Vec::new())),
-        ("bareTx".to_string(), Value::Arr(Vec::new())),
-        ("chains".to_string(), basis.member("chains").cloned().unwrap_or(Value::Arr(Vec::new()))),
-    ])
+    let Value::Obj(members) = basis else { return basis.clone() };
+    let mut out = members.clone();
+    for k in ["adoptionChains", "bareTx"] {
+        if basis.member(k).is_none() {
+            out.push((k.to_string(), Value::Arr(Vec::new())));
+        }
+    }
+    Value::Obj(out)
 }
 
-/// The `zikaron/1` core's reading of some byte strings under some records (the empty unavailable and evidence
-/// sets of law §12.6).
-fn v1_read(root: &str, bytes: &[Vec<u8>], anchors: &[Value], basis: &Value) -> Option<zikaron::audit::Outcome> {
+/// The `zikaron/1` core's reading of some byte strings under some records (the empty unavailable set of law §12.6,
+/// the evidence a reading of 0.1.x carries, none otherwise).
+fn v1_read(root: &str, bytes: &[Vec<u8>], anchors: &[Value], basis: &Value, evidence: &[Value]) -> Option<zikaron::audit::Outcome> {
     let input = Value::Obj(vec![
         ("anchors".into(), Value::Arr(anchors.to_vec())),
         ("basis".into(), v1_basis(basis)),
-        ("evidence".into(), Value::Arr(Vec::new())),
+        ("evidence".into(), Value::Arr(evidence.to_vec())),
         ("pile".into(), Value::Arr(hex_pile(bytes).into_iter().map(Value::Str).collect())),
         ("root".into(), Value::Str(root.to_string())),
         ("unavailable".into(), Value::Arr(Vec::new())),
@@ -649,7 +653,29 @@ pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Led
     let v2_all: Vec<zikaron::v2::entry::Entry> = items.iter().filter_map(|b| zikaron::v2::entry::check(b).ok()).collect();
     let continuing = parsed.iter().any(|e| e.continues().is_some_and(|(r, _)| r.eq_ignore_ascii_case(root)));
     let has_v1 = parsed.iter().any(|e| e.law == Law::One);
-    let has_v2_genesis = parsed.iter().any(|e| e.law == Law::Two && e.seq == 0 && e.kind == Kind::Genesis);
+    // Whether this root has moved is its own genesis's to say; a stranger's in the pile says nothing of it.
+    let has_v2_genesis = parsed.iter().any(|e| e.law == Law::Two && e.seq == 0 && e.kind == Kind::Genesis && e.author.eq_ignore_ascii_case(root));
+
+    // A `zikaron/1` ledger that has not moved, and a reading of it, are read by the law they were written in: the
+    // `zikaron/1` core alone, a basis or evidence of 0.1.x as they came. This law's audit has nothing to say of them.
+    if has_v1 && !continuing && !has_v2_genesis {
+        let evidence = fragment.member("evidence").and_then(Value::as_arr).cloned().unwrap_or_default();
+        let old_out = v1_read(root, items, &anchors, &basis, &evidence).ok_or(Unread::NoLabel)?;
+        let old: Vec<Entry> = old_out.ledger.iter().cloned().map(Entry::of_v1).collect();
+        return Ok(Ledger {
+            root: root.to_string(),
+            form: Form::Old,
+            label: Label::of_v1(old_out.label.as_str()).unwrap_or(Label::BrokenChain),
+            report: None,
+            old_report: Some(old_out.report.clone()),
+            old_len: old.len(),
+            lineage: old_out.lineage.iter().cloned().collect(),
+            office: office_after(root, &old),
+            retired: BTreeSet::new(),
+            first: v1_first(&old_out, &anchors),
+            entries: old,
+        });
+    }
 
     let outcome = zikaron::v2::audit::audit_full(&input).ok_or(Unread::NoLabel)?;
     if let Some(c) = &outcome.continuation {
@@ -677,7 +703,7 @@ pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Led
             entries,
         });
     }
-    if !has_v1 || (!continuing && has_v2_genesis) {
+    if !has_v1 || !continuing {
         let new: Vec<Entry> = outcome.new.ledger.iter().cloned().map(Entry::of_v2).collect();
         return Ok(Ledger {
             root: root.to_string(),
@@ -694,37 +720,16 @@ pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Led
         });
     }
 
-    // Not continued under these records: the old segment as the `zikaron/1` core reads it, from the byte strings
-    // that pass its check and the records of them; the rest as this law reads it.
+    // Moved, its closing not read under these records yet: the old segment as the `zikaron/1` core reads it, from the
+    // byte strings that pass its check and the records of them; the rest as this law reads it.
     let v1_bytes: Vec<Vec<u8>> = parsed.iter().filter(|e| e.law == Law::One).map(|e| e.bytes.clone()).collect();
     let v1_ids: BTreeSet<String> = v1_bytes.iter().map(|b| hexfmt::encode(&entry_id(b))).collect();
-    let (old_anchors, new_anchors): (Vec<Value>, Vec<Value>) = if continuing {
-        anchors.iter().cloned().partition(|r| hash_of(r).is_some_and(|h| v1_ids.contains(&h)))
-    } else {
-        (anchors.clone(), Vec::new())
-    };
-    let old_bytes = if continuing { v1_bytes } else { items.to_vec() };
-    let old_out = v1_read(root, &old_bytes, &old_anchors, &basis).ok_or(Unread::NoLabel)?;
+    let (old_anchors, new_anchors): (Vec<Value>, Vec<Value>) = anchors.iter().cloned().partition(|r| hash_of(r).is_some_and(|h| v1_ids.contains(&h)));
+    let old_out = v1_read(root, &v1_bytes, &old_anchors, &basis, &[]).ok_or(Unread::NoLabel)?;
     let old_label = Label::of_v1(old_out.label.as_str()).unwrap_or(Label::BrokenChain);
     let old: Vec<Entry> = old_out.ledger.iter().cloned().map(Entry::of_v1).collect();
     let mut first = v1_first(&old_out, &old_anchors);
     let old_len = old.len();
-    if !continuing {
-        let office = office_after(root, &old);
-        return Ok(Ledger {
-            root: root.to_string(),
-            form: Form::Old,
-            label: old_label,
-            report: None,
-            old_report: Some(old_out.report.clone()),
-            old_len,
-            lineage: old_out.lineage.iter().cloned().collect(),
-            office,
-            retired: BTreeSet::new(),
-            first,
-            entries: old,
-        });
-    }
     let new_items: Vec<Vec<u8>> = items.iter().filter(|b| !v1_ids.contains(&hexfmt::encode(&entry_id(b)))).cloned().collect();
     let new_fragment = Value::Obj(vec![("anchors".to_string(), Value::Arr(new_anchors)), ("basis".to_string(), basis)]);
     // Read as the continuation will read it (law §7.3): from the key that signed the continuing genesis.

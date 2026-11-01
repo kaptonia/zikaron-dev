@@ -111,9 +111,9 @@ fn package(w: &Path, out: &Path, form: zikaron_glue::pack::Form) -> (Vec<u8>, St
     (file, dir)
 }
 
-/// The name the directory original lands under: kit/2 carries no name for a directory beyond its kit path.
+/// The name the directory original lands under: the name it had, its `contents` row's `name_md` (kit/2 §4.5, §9).
 fn top() -> String {
-    zikaron_glue::kitnames::kit_segment("Field Notes").expect("kit-legal")
+    "Field Notes".to_string()
 }
 
 fn listing(dir: &Path) -> Vec<String> {

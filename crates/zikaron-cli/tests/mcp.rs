@@ -228,7 +228,7 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
     for (name, _, _) in &got {
         assert!(zikaron_cli::verbs::VERBS.contains(&name.as_str()), "{name} is a verb");
     }
-    for withheld in ["keygen", "init", "succeed", "migrate", "hand-over", "take-over", "mcp", "adopt", "depth"] {
+    for withheld in ["keygen", "init", "migrate", "hand-over", "take-over", "mcp", "adopt", "depth"] {
         assert!(!got.iter().any(|(n, _, _)| n == withheld), "{withheld} is withheld");
         let e = s.call(9, withheld, "{}");
         assert!(e.member("error").is_some(), "{withheld}: {e:?}");

@@ -102,10 +102,7 @@ struct Typed {
     g_scope: String,
     g_upstream: String,
     g_exclusive: bool,
-    // Revocation, succession and others' ledgers.
-    sc_to: String,
-    sc_kind: String,
-    sc_statement: String,
+    // Others' ledgers.
     rd_address: String,
     rd_dir: String,
     dg_address: String,
@@ -487,7 +484,6 @@ fn task_key(k: crate::task::Kind) -> Key {
         Kind::Anchor => Key::TaskAnchor,
         Kind::Kit => Key::TaskKit,
         Kind::Grants => Key::TaskGrants,
-        Kind::Sighting => Key::TaskSighting,
         Kind::Book => Key::TaskBook,
         Kind::Diligence => Key::TaskDiligence,
         Kind::Verify => Key::TaskVerify,
@@ -746,10 +742,6 @@ impl Win {
                 (fill1(Key::SaidRevoked, &queued.to_string()), Tone::Note)
             }
             Applied::Storied { grant: _, revocations } => (fill1(Key::SaidStoried, &revocations.to_string()), Tone::Note),
-            Applied::Succeeded { queued, .. } => {
-                self.shell.stale_rows();
-                (fill1(Key::SaidSucceededPlain, &queued.to_string()), Tone::Note)
-            }
             // The key change's sheet says where it stands.
             Applied::Rotated { .. } => (String::new(), Tone::Note),
             Applied::Moved { queued, left_out } => {
@@ -823,7 +815,6 @@ impl Win {
             | Applied::Queued { next, .. }
             | Applied::Granted { next, .. }
             | Applied::Revoked { next, .. }
-            | Applied::Succeeded { next, .. }
             | Applied::Upgraded { next, .. }
             | Applied::Retracted { next, .. } => Some(*next),
             _ => None,
@@ -1222,6 +1213,16 @@ struct Ux {
     /// Whether a seat of the identity holds no ledger (read with `rot_pending`).
     rot_unhomed: bool,
     rot_confirm: [crate::secret::Secret; 3],
+    /// A step of the change was taken since "change key" was last pressed: a change done then is the one just walked,
+    /// not the one to start from.
+    rot_walked: bool,
+    /// The sheet's choice before a change: a given address rather than a key made here, new words rather than the same,
+    /// and the address.
+    rot_to_given: bool,
+    rot_new_words: bool,
+    rot_addr: String,
+    /// The address "next" was last pressed for: a refusal speaks only for it.
+    rot_asked: String,
     /// The sheet that moves the home's anchoring to another chain, and its four cells (chain, registry, start block,
     /// nodes).
     move_open: bool,
@@ -1520,8 +1521,6 @@ enum U3Confirm {
 /// The sheets under the ledger's "more".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum U3Form {
-    /// Key rotation or handover: the form, then its confirmation step.
-    Succeed,
     Annotate,
 }
 
@@ -1530,8 +1529,6 @@ enum U3Form {
 struct U3 {
     confirm: Option<U3Confirm>,
     form: Option<U3Form>,
-    /// The succession sheet is on its confirmation step.
-    succeed_confirm: bool,
     /// The batch whose gas the open send sheet still has to estimate, and when the sheet opened (the node is
     /// asked once the sheet is up).
     send_after_estimate: Option<usize>,
@@ -1591,8 +1588,6 @@ struct U3 {
     kit_pick: Option<KitPick>,
     /// A new grant's "choose a record" sheet is up.
     work_pick: bool,
-    /// Key rotation or handover: the address already scanned automatically.
-    sighting_asked: Option<String>,
     /// The terms file of a new grant (dropped or chosen; its fingerprint fills the advanced field).
     terms: Option<TermsFile>,
 }

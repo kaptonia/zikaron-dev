@@ -347,7 +347,7 @@ fn every_flag_a_verb_asks_for_lives_in_the_flag_table() {
 #[test]
 fn the_verbs_are_counted_and_each_one_answers() {
     let names = zikaron_cli::verbs::VERBS;
-    assert_eq!(names.len(), 24);
+    assert_eq!(names.len(), 23);
     let text = src("verbs.rs");
     for v in names {
         assert!(text.contains(&format!("\"{v}\" =>")), "{v} 没有分发的落点");
@@ -355,7 +355,7 @@ fn the_verbs_are_counted_and_each_one_answers() {
     let mut sorted = names.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    assert_eq!(sorted.len(), 24, "二十四个名字里有重的");
+    assert_eq!(sorted.len(), 23, "二十三个名字里有重的");
 }
 
 #[test]
@@ -681,7 +681,6 @@ fn not_one_path_that_exits_two_writes_a_byte_to_stdout() {
         vec!["adopt", "--ledger", "b", "--key", A_KEY, "--anchors", "/nowhere"],
         vec!["attest", "--key", bad_key, "--author", &h20, "--anchors", "x", "--prev", &h32],
         vec!["attest", "--key", A_KEY, "--author", &h20, "--anchors", "/nowhere", "--prev", &h32],
-        vec!["succeed", "--ledger", "b", "--key", bad_key],
         vec!["annotate", "--ledger", "b", "--key", A_KEY, "--seq", "1"],
         vec!["retract", "--ledger", "b", "--key", A_KEY, "--seq", "1"],
         vec!["retract", "--ledger", "b", "--key", A_KEY, "--subject", "0x12", "--prev", "0x12"],
@@ -744,7 +743,7 @@ fn the_cli_schema_lists_every_flag_the_code_knows() {
     real.dedup();
     assert_eq!(real.len(), m, "码里的旗名闭表有重名");
     assert_eq!(listed, real, "§八 与旗名闭表对不上");
-    assert_eq!(listed.len(), 54, "the flag count changed; update the flag count stated in CLI-SCHEMA.md");
+    assert_eq!(listed.len(), 53, "the flag count changed; update the flag count stated in CLI-SCHEMA.md");
 }
 
 // init: one ledger, one root.
@@ -1085,6 +1084,120 @@ fn an_old_ledger(dir: &Path, closed: bool) -> Vec<String> {
         lay("succession", book::closing_body(&author, 1, "迁至新法"));
     }
     ids
+}
+
+/// An old-law ledger given as an audit input is read by the law it was written in, as from its folder, and a reading that
+/// law gives no label is no label. Victim: whoever audits a 0.1.x archive from an input file (`audit --out`, or a reading
+/// with `evidence` that core refuses), told `COMPLETE` over no entries, its forks unseen.
+#[test]
+fn an_old_ledger_given_as_an_input_is_read_by_that_law() {
+    let w = scratch("old-input");
+    let ids = an_old_ledger(&w.join("old"), false);
+    let by_folder = run_in(&w, &["audit", "--ledger", "old", "--out", "in.json"]);
+    let by_input = run_in(&w, &["audit", "--input", "in.json"]);
+    let said = String::from_utf8_lossy(&by_input.out).to_string();
+    assert_eq!(by_input.out, by_folder.out, "{said}");
+    assert_eq!(by_input.code, by_folder.code, "{said}");
+    assert!(said.contains(ids.last().expect("a tip")), "{said}");
+    std::fs::write(w.join("bad.json"), r#"{"anchors":[],"basis":{"chains":[]},"evidence":[1]}"#).expect("w");
+    let r = run_in(&w, &["audit", "--ledger", "old", "--fragment", "bad.json"]);
+    let said = String::from_utf8_lossy(&r.out).to_string();
+    assert_eq!(r.code, 1, "{said}");
+    assert!(said.contains("NO_LABEL"), "{said}");
+}
+
+/// A grant package asked for its original from a plain ledger folder, which lists none: answered with the work named as
+/// left out, never by an empty list. Victim: whoever sends a grant with `--originals all` and thinks the work went with it.
+#[test]
+fn an_original_asked_for_and_not_listed_is_named() {
+    let w = scratch("gp-plain-original");
+    let h32 = |b: &str| format!("0x{}", b.repeat(32));
+    let (work, terms) = (h32("0a"), h32("0b"));
+    assert_eq!(run_in(&w, &["init", "--ledger", "l", "--key", A_KEY, "--statement", "x"]).code, 0);
+    let granted = run_in(&w, &["grant", "--ledger", "l", "--key", A_KEY, "--grantee", &format!("0x{}", "33".repeat(20)), "--work", &work, "--terms", &terms]);
+    let said = String::from_utf8_lossy(&granted.out).to_string();
+    assert_eq!(granted.code, 0, "{said}");
+    let v = zikaron::json::parse(&granted.out).expect("an answer");
+    let id = v.member("entryId").and_then(zikaron::json::Value::as_str).expect("an id").to_string();
+    let asked = run_in(&w, &["grant-package", "--ledger", "l", "--grant", &id, "--out", "with", "--originals", "all"]);
+    let said = String::from_utf8_lossy(&asked.out).to_string();
+    assert_eq!(asked.code, 0, "{said}");
+    assert!(said.contains(&format!("\"leftOut\":[\"{work}\"]")), "{said}");
+    let none = run_in(&w, &["grant-package", "--ledger", "l", "--grant", &id, "--out", "without"]);
+    let said = String::from_utf8_lossy(&none.out).to_string();
+    assert!(said.contains("\"leftOut\":[]"), "not asked, nothing left out: {said}");
+}
+
+/// Whether an old-law ledger has moved is its own root's question: a stranger's `zikaron/2` genesis in the folder leaves
+/// it read by the law it was written in; a genesis of its own key beside it is read by the new law. Victim: whoever
+/// audits an old archive with someone else's new-law genesis mixed in, told a clean ledger of no entries.
+#[test]
+fn a_strangers_new_genesis_leaves_an_old_ledger_old() {
+    let w = scratch("old-stranger");
+    let ids = an_old_ledger(&w.join("old"), false);
+    let key = zikaron::hexfmt::scalar32(A_KEY).expect("a key");
+    let root = zikaron_cli::entry::address(&key).expect("an address");
+    let stranger = format!("0x{}", "7".repeat(64));
+    for (dir, by) in [("stranger", stranger.as_str()), ("own", A_KEY)] {
+        let r = run_in(&w, &["init", "--ledger", dir, "--key", by, "--statement", "x"]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.out));
+    }
+    let copy_in = |from: &str, to: &str| {
+        std::fs::create_dir_all(w.join(to)).expect("a folder");
+        for e in std::fs::read_dir(w.join(from)).expect("reads").filter_map(Result::ok) {
+            std::fs::copy(e.path(), w.join(to).join(e.file_name())).expect("copied");
+        }
+    };
+    copy_in("old", "old-and-stranger");
+    copy_in("stranger", "old-and-stranger");
+    let mixed = run_in(&w, &["audit", "--ledger", "old-and-stranger", "--root", &root]);
+    let alone = run_in(&w, &["audit", "--ledger", "old", "--root", &root]);
+    let said = String::from_utf8_lossy(&mixed.out).to_string();
+    assert_eq!(mixed.code, alone.code, "{said}");
+    assert!(said.contains(&format!("\"entries\":{}", ids.len())), "the old ledger's entries read: {said}");
+    assert!(said.contains(&format!("\"label\":\"{}\"", label_of(&alone.out))), "{said}");
+    copy_in("old", "old-and-own");
+    copy_in("own", "old-and-own");
+    let own = run_in(&w, &["audit", "--ledger", "old-and-own", "--root", &root]);
+    let said = String::from_utf8_lossy(&own.out).to_string();
+    assert!(said.contains("\"entries\":1"), "its own new genesis is the new law's: {said}");
+}
+
+fn label_of(report: &[u8]) -> String {
+    let v = zikaron::json::parse(report).expect("a report");
+    v.member("label").and_then(zikaron::json::Value::as_str).expect("a label").to_string()
+}
+
+/// A reading of 0.1.x (its basis carrying `bareTx` and `adoptionChains`, its `evidence` beside) over an old-law ledger
+/// that has not moved is read by the law they were written in, as the ledger is: the `zikaron/1` core's report, the
+/// anchor counted. Victim: whoever holds a 0.1.x `scan` reading and audits an old archive, told `NO_LABEL`. A basis no
+/// law takes stays no label; the same reading over a `zikaron/2` ledger is that law's no label.
+#[test]
+fn an_old_reading_of_an_old_ledger_is_read_by_that_law() {
+    let w = scratch("old-reading");
+    let ids = an_old_ledger(&w.join("old"), false);
+    let key = zikaron::hexfmt::scalar32(A_KEY).expect("a key");
+    let author = zikaron_cli::entry::address(&key).expect("an address");
+    let (tip, registry) = (ids.last().expect("a tip").clone(), format!("0x{}", "12".repeat(20)));
+    let reading = |extra: &str| {
+        format!(
+            r#"{{"anchors":[{{"blockNumber":5,"blockTimestamp":1000,"chainId":31337,"hash":"{tip}","sender":"{author}","tx":"0x{tx}","verdict":"counted"}}],"basis":{{"adoptionChains":[],"bareTx":[],"chains":[{{"chainId":31337,"fromBlock":0,"registries":["{registry}"],"senders":["{author}"],"toBlock":10}}]{extra}}},"evidence":[]}}"#,
+            tx = "ab".repeat(32)
+        )
+    };
+    std::fs::write(w.join("old.json"), reading("")).expect("w");
+    let r = run_in(&w, &["audit", "--ledger", "old", "--fragment", "old.json"]);
+    let said = String::from_utf8_lossy(&r.out).to_string();
+    assert_eq!(r.code, 0, "{said}");
+    assert!(said.contains("\"label\":\"COMPLETE\"") && said.contains(&tip), "{said}");
+    std::fs::write(w.join("bad.json"), reading(r#","stray":[]"#)).expect("w");
+    let r = run_in(&w, &["audit", "--ledger", "old", "--fragment", "bad.json"]);
+    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.out));
+    assert!(String::from_utf8_lossy(&r.out).contains("NO_LABEL"), "{}", String::from_utf8_lossy(&r.out));
+    assert_eq!(run_in(&w, &["init", "--ledger", "new", "--key", A_KEY, "--statement", "s"]).code, 0);
+    let r = run_in(&w, &["audit", "--ledger", "new", "--fragment", "old.json"]);
+    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.out));
+    assert!(String::from_utf8_lossy(&r.out).contains("NO_LABEL"), "{}", String::from_utf8_lossy(&r.out));
 }
 
 #[test]

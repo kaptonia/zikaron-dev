@@ -48,21 +48,22 @@ criterion is tooling: rebuild, replace, or delete it freely.
   timeliness rule in §7.4, the `migration` and `retraction` entry types, one
   anchor form, three audit inputs, and the continuation of a `zikaron/1`
   ledger (§12.6), whose old segment the frozen `zikaron/1` core reads.
-- `impl2-py/`: the candidate core, pure Python over the standard library in
-  three source files (`zk2.py`, `zk2entry.py`, `zk2audit.py`) over the
-  `zikaron/1` core of release digest `0xbecf…32fc` (`impl-py/`: four of its
-  five files run, `zkcanon.py`, `zkcrypto.py` and `zkentry.py` as libraries
-  and `zkaudit.py` as a black box for a continued ledger's old segment, and
-  the digest covers all five); its digest by `./criterion-digest2.sh` covers
-  the three files and that core's digest, and refuses any other embedded
-  core. No digest is named yet (§12.5).
+- `impl2-py/`: the reference implementation of `zikaron/2`, pure Python over
+  the standard library in three source files (`zk2.py`, `zk2entry.py`,
+  `zk2audit.py`) over the `zikaron/1` core of release digest `0xbecf…32fc`
+  (`impl-py/`: four of its five files run, `zkcanon.py`, `zkcrypto.py` and
+  `zkentry.py` as libraries and `zkaudit.py` as a black box for a continued
+  ledger's old segment, and the digest covers all five); its release digest
+  is computed by `./criterion-digest2.sh` over the three files and that
+  core's digest, which refuses any other embedded core, and named by the
+  law's §12.5.
 - `HARNESS2.md`: the `zk2` command-line contract.
 - `corpus2/gen.py`: the corpus generator (`python3 gen.py --seed N`), with
   the `zikaron/1` generator imported as a tool for the continued segment's
   prediction. Its predictions are the corpus author's reading of the law,
-  written to the same clauses as the candidate core: agreement between the
-  two is one reading measured twice, and the independent evidence is the
-  three implementations of the review rounds. The manifest publishes
+  written to the same clauses as the criterion: agreement between the two is
+  one reading measured twice, and the independent evidence is the three
+  implementations of the review rounds. The manifest publishes
   `unwitnessed`, the residue of the closed vocabularies no case witnesses,
   and the misuse cases of HARNESS2.md (exit 2, empty stdout).
 - `compare2.py`: runs a candidate (`ZK2_CANDIDATE`) and the criterion over
@@ -71,17 +72,18 @@ criterion is tooling: rebuild, replace, or delete it freely.
   answers; exits 1 on any divergence or disagreement; `ZK2_OUT` names the
   divergence file and `ZK2_EXPECT` pins the digest over every corpus byte
   and case it read, exit 1 on any other.
-- `bcov.py core2`: branch-arm witnessing of the candidate over corpus2.
+- `bcov.py core2`: branch-arm witnessing of the criterion over corpus2.
 
 ## zikaron.kit/2
 
 - `../docs/zikaron-kit-v2.md`: the client law's second version: badges,
   record kits in a directory or in one file, grant packages, and the grant
   check over a continued ledger.
-- `kit2-py/`: the candidate kit core, four source files (`zkk2.py`,
-  `zkk2doc.py`, `zkk2kit.py`, `zkk2read.py`) over `impl2-py/`; its digest by
-  `./criterion-digest-kit2.sh`, which refuses until §10.4 names the
-  `zikaron/2` core it embeds. No digest is named yet (§10.5).
+- `kit2-py/`: the reference implementation of `zikaron.kit/2`, four source
+  files (`zkk2.py`, `zkk2doc.py`, `zkk2kit.py`, `zkk2read.py`) over
+  `impl2-py/`; its release digest is computed by
+  `./criterion-digest-kit2.sh`, which refuses unless §10.4 names the
+  `zikaron/2` core it embeds, and named by the kit law's §10.5.
 - `HARNESS-KIT2.md`: the `zkk2` contract.
 - `kit-corpus2/gen.py`: the kit corpus generator; its predictions are the
   author's reading as `corpus2/gen.py`'s are.
@@ -91,7 +93,7 @@ criterion is tooling: rebuild, replace, or delete it freely.
   exits 1 on any divergence or disagreement; `ZKK2_OUT` names the divergence
   file and `ZKK2_EXPECT` pins the digest over every corpus byte and case it
   read, exit 1 on any other.
-- `bcov.py kit2`: branch-arm witnessing of the kit candidate.
+- `bcov.py kit2`: branch-arm witnessing of the kit criterion.
 
 ## History
 

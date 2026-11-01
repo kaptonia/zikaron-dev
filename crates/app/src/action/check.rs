@@ -119,7 +119,13 @@ pub fn shelf_of(shell: &Shell, manual: &str) -> crate::supplyx::Shelf {
         for row in &reg.rows {
             for seat in row.seats() {
                 if let (Some(a), Some(h)) = (row.address(seat), row.home(seat)) {
-                    homes.push((a.hex(), h));
+                    homes.push((a.hex(), h.clone()));
+                    // A grant is signed by the key in office then: every key this seat held finds this home.
+                    if let Some(o) = row.office(seat) {
+                        for k in std::iter::once(o.current).chain(o.former.iter().copied()).map(Address).filter(|k| *k != a) {
+                            homes.push((k.hex(), h.clone()));
+                        }
+                    }
                 }
             }
         }

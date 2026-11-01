@@ -136,7 +136,7 @@ impl Win {
             // and holds an original that matches its record, and says why not otherwise. One fetched from a publish
             // address is fetched again instead.
             let local = matches!(x.source, crate::verifyx::Source::Kit(_) | crate::verifyx::Source::File(_) | crate::verifyx::Source::Addressed(_));
-            let take_why = extract_why(x);
+            let take_why = extract_why(&x.takes);
             let mut take = false;
             stagger(ui, 3, |ui| {
                 card::form(ui, |ui, f| {
@@ -339,12 +339,38 @@ impl Win {
 }
 
 /// Why the originals of what was verified cannot be taken out, or `None` when they can: the package did not pass
-/// (or was not read again to see), or it holds no original that matches its record.
-fn extract_why(x: &crate::verifyx::Verified) -> Option<&'static str> {
-    match &x.takes {
+/// (or was not read again to see), it holds no original that matches its record, or the plan was refused for what it
+/// names (a name this system cannot hold, say), in the refusal's own words.
+fn extract_why(takes: &Option<Result<zikaron_glue::extract::Plan, zikaron_glue::extract::Refused>>) -> Option<&'static str> {
+    use zikaron_glue::extract::Refused;
+    match takes {
         Some(Ok(p)) if !p.take.is_empty() => None,
-        Some(Ok(_)) | Some(Err(zikaron_glue::extract::Refused::Nothing)) => Some(t(Key::ExtractWhyNone)),
+        Some(Ok(_)) | Some(Err(Refused::Nothing)) => Some(t(Key::ExtractWhyNone)),
+        Some(Err(r @ (Refused::Name(_) | Refused::Clash(_) | Refused::Path(_)))) => r.words().map(|(zh, en)| match crate::lang::lang() {
+            crate::lang::Lang::Zh => zh,
+            crate::lang::Lang::En => en,
+        }),
         Some(Err(_)) | None => Some(t(Key::ExtractWhyKit)),
+    }
+}
+
+#[cfg(test)]
+mod extract_why_tests {
+    use super::*;
+    use zikaron_glue::extract::{words, Refused};
+
+    /// A package that passed and cannot be taken out here says why in the refusal's words, and only one that did not pass
+    /// says it did not. Victim: a recipient on Windows given a folder named with `:`, told the package failed.
+    #[test]
+    fn a_package_that_passed_is_not_said_to_have_failed() {
+        let why = |r: Refused| extract_why(&Some(Err(r)));
+        let said = |w: (&'static str, &'static str)| [Some(w.0), Some(w.1)];
+        assert!(said(words::NAME).contains(&why(Refused::Name(vec!["a:b".into()]))));
+        assert!(said(words::CLASH).contains(&why(Refused::Clash(vec!["data".into()]))));
+        assert!(said(words::PATH).contains(&why(Refused::Path("A".into()))));
+        for failed in [why(Refused::Kit { verdict: "E_KIT_FILE".into(), subject: None }), extract_why(&None)] {
+            assert!(failed.is_some() && ![words::NAME, words::CLASH, words::PATH].into_iter().any(|w| said(w).contains(&failed)));
+        }
     }
 }
 

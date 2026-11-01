@@ -15,14 +15,15 @@ This version moves to the new law, `zikaron/2` and `zikaron.kit/2`: an identity 
 ### The new law
 
 - **Root and key in office**: an identity's address to others is always its root; entries are signed and transactions sent with the key in office.
-- **Change key**: "Change key" in Settings > Identity key. The new key is the next generation of the same recovery words, or new words (by identity: both roles change); its fees are sent by you, or with "Send from old key". The change is written to the ledger, put on every chain and entered in the succession book (on Sepolia today). A replaced key is kept only to open what was sealed to it.
+- **Change key**: one entrance in settings, two ways: "Change key" in Settings > Identity key. With entries off chain, or a chain whose succession book doesn't read, no change starts, and the card says where to go. **Key made on this computer**: the next generation of the same recovery words, or new words (by identity: both roles change); its fees are sent by you, or with "Send from old key". **Key at a given address**: the new key's private key is elsewhere; once written, only that address's private key can go on writing and this computer is read-only; the other side presses "Take up" once it has the ledger. The change is written to the ledger, put on every chain and entered in the succession book (on Sepolia today). A replaced key is kept only to open what was sealed to it.
+- **Changing the key of a remote plain ledger**: the command line writes no key change. A plain ledger goes to the desktop by `hand-over` and `take-over`, and back after; the manual's command line chapter has this section. The ledger page's "More" keeps only "Add note".
 - **Moving chain, several chains**: "Move chain" in Settings > Network. Key changes and the move to the new law go on the new chain first, in order, then the rest; the chain before stays in the basis and is still read.
 - After someone else changes key: checking their grants, encrypting to their key in office and the revocation watch read their ledger's lineage and the succession book first.
 
 ### Grant packages and record kits
 
 - **Grant package**: "Export grant package" on a grant's detail page, with its original or not, encrypted for the grantee or not; dropped on the verifier it shows the grant check, whether the files match, and "Take out originals". On the command line, `grant-package`.
-- **Record kit**: the manifest is written under `zikaron.kit/2`, naming the chain it is anchored on and where each entry is anchored; renamed originals come back under their names. A ledger with an old segment also gets a package 0.1.x can read.
+- **Record kit**: the manifest is written under `zikaron.kit/2`, naming the chain it is anchored on and where each entry is anchored; renamed originals come back under their names, and a folder original's top name travels in the manifest. A ledger with an old segment also gets a package 0.1.x can read.
 - The verification result's "Details" names the basis read.
 
 ### Local data

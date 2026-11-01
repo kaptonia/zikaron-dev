@@ -166,6 +166,18 @@ pub fn radio(ui: &mut egui::Ui, id_salt: &str, on: bool) {
     }
 }
 
+/// A fact on a grey ground as wide as the column, 44 high: its name at the left in the quiet ink, its value (when it has
+/// one) at the right.
+pub fn fact(ui: &mut egui::Ui, name: &str, value: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 10.0, c(C::Tone));
+    let room = (r.width() - 28.0).max(0.0);
+    crate::paint::at(ui.painter(), ui, egui::pos2(r.left() + 14.0, r.center().y), egui::Align2::LEFT_CENTER, name, Type::Note, c(C::Ink2), room);
+    if !value.is_empty() {
+        ui.painter().text(egui::pos2(r.right() - 14.0, r.center().y), egui::Align2::RIGHT_CENTER, value, crate::button::key_font(), c(C::Ink));
+    }
+}
+
 /// A sheet's title with its tabs as a small segmented control (each cell as wide as its words) at the right end
 /// of the same line, then the room a title leaves under it. Returns the tab clicked when it is not the current one.
 pub fn title_seg(ui: &mut egui::Ui, title: &str, id_salt: &str, labels: &[&str], current: usize) -> Option<usize> {

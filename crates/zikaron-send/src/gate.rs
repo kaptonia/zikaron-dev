@@ -149,6 +149,11 @@ pub fn read<H: Held>(ask: &Ask, end: &H) -> Result<Reading, H::Fail> {
     if let Some(a) = &ask.own {
         senders.push(a.clone());
     }
+    // The key the succession book names in this key's place, where this copy does not know it (a backup from before the
+    // change, a second machine): the copy is behind, and that key's anchors say so. A successor this copy names keeps
+    // writing elsewhere, and its anchors there stay no business of this home's.
+    let moved_to = book_office(ask.own.as_deref(), &ask.lanes).filter(|k| zikaron_glue::book::behind_book(&pile, Some(k)));
+    senders.extend(moved_to.clone());
     let mut senders: Vec<String> = senders.iter().map(|s| format!("0x{}", bare(s))).collect();
     senders.sort();
     senders.dedup();
@@ -185,8 +190,21 @@ pub fn read<H: Held>(ask: &Ask, end: &H) -> Result<Reading, H::Fail> {
     let mut anchored: Vec<String> = on_chain.iter().map(|(_, h)| h.clone()).collect();
     anchored.sort();
     anchored.dedup();
-    let missing = missing_of(&pile, &fragment, ask.own.as_deref(), &anchored, &verified);
+    let mut owners: Vec<&str> = ask.own.as_deref().into_iter().collect();
+    owners.extend(moved_to.as_deref());
+    let missing = missing_of(&pile, &fragment, &owners, &anchored, &verified);
     Ok(Reading { senders, anchored, on_chain, verified, missing, unread })
+}
+
+/// The key the succession book names in `own`'s place on the first chain of the basis whose book reads, when that is
+/// another key: `None` where no book reads (no row, other code, no answer: the ledger's own lineage stands).
+fn book_office(own: Option<&str>, lanes: &[Lane]) -> Option<String> {
+    let own: [u8; 20] = zikaron::hexfmt::decode(&format!("0x{}", bare(own?)))?.try_into().ok()?;
+    lanes.iter().find_map(|l| {
+        let crate::book::State::At(at) = crate::book::state(&l.eps, l.chain).ok()? else { return None };
+        let k = crate::book::address(&l.eps, l.chain, &at, zikaron_anchor::book::Call::Current, &own).ok()?;
+        (k != own).then(|| zikaron::hexfmt::encode(&k))
+    })
 }
 
 /// One chain's window read now: its head as its nodes agree on it, then its anchors, nodes agreeing.
@@ -204,21 +222,22 @@ fn read_lane(lane: &Lane, senders: &[String], facts: &dyn Facts) -> Result<zikar
     }
 }
 
-/// The anchors this home lacks, judged as the audit judges them: the one ledger reading of this pile under the
-/// fragment read (`zikaron_glue::book::read`), its `MISSING` rows and its `UNPROVEN` records whose hash is no byte
-/// string of the pile (law §8.6 items 4, 11 and 15). A record the lineage trim discards (`DISCARDED`: a retired key's
-/// late anchor, a stranger's) is never missing, with one exception: the identity's own key outside this pile's
-/// lineage (its anchors say this ledger has entries elsewhere that name it). A pile the reading cannot read under one
+/// The anchors this home lacks: the one ledger reading of this pile under the fragment read
+/// (`zikaron_glue::book::read`), its `MISSING` rows and its `UNPROVEN` records whose hash is no byte string of the pile
+/// (law §8.6 items 4, 11 and 15). Bytes this home holds are nothing to fetch, whatever the audit lists them as (an old
+/// law's entry a second machine anchored after the move, say). A record the lineage trim discards (`DISCARDED`: a retired key's
+/// late anchor, a stranger's) is never missing, with one exception: a key of `owners` outside this pile's lineage, the
+/// identity's own or the one the book names in its place (its anchors say this ledger has entries elsewhere that name
+/// it). A pile the reading cannot read under one
 /// root (none yet, or two) keeps the plain rule: every anchor read without a checked entry here.
-pub fn missing_of(pile: &[Vec<u8>], fragment: &zikaron::json::Value, own: Option<&str>, anchored: &[String], verified: &[String]) -> Vec<String> {
+pub fn missing_of(pile: &[Vec<u8>], fragment: &zikaron::json::Value, owners: &[&str], anchored: &[String], verified: &[String]) -> Vec<String> {
     let Ok(read) = zikaron_glue::book::read(pile, fragment) else {
         return anchored.iter().filter(|h| verified.binary_search(h).is_err()).cloned().collect();
     };
     let hash = |r: &zikaron::json::Value, k: &str| r.member(k).and_then(zikaron::json::Value::as_str).map(bare);
     let in_pile: std::collections::BTreeSet<String> = pile.iter().map(|b| zikaron::hexfmt::encode(&zikaron_glue::book::entry_id(b))).map(|h| bare(&h)).collect();
-    let mut out: Vec<String> = read.rows("missing").iter().filter_map(|r| hash(r, "hash").or_else(|| r.as_str().map(bare))).collect();
-    out.extend(read.rows("unproven").iter().filter_map(|r| hash(r, "hash")).filter(|h| !in_pile.contains(h)));
-    if let Some(own) = own.map(bare).filter(|o| !read.lineage.iter().any(|k| bare(k) == *o)) {
+    let mut out: Vec<String> = read.rows("missing").iter().filter_map(|r| hash(r, "hash").or_else(|| r.as_str().map(bare))).chain(read.rows("unproven").iter().filter_map(|r| hash(r, "hash"))).filter(|h| !in_pile.contains(h)).collect();
+    for own in owners.iter().map(|o| bare(o)).filter(|o| !read.lineage.iter().any(|k| bare(k) == *o)) {
         out.extend(read.rows("discarded").iter().filter(|r| hash(r, "sender").as_deref() == Some(own.as_str())).filter_map(|r| hash(r, "hash")));
     }
     out.sort();

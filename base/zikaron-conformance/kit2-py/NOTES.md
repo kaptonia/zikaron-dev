@@ -82,11 +82,19 @@ listed file's `name_md` where present and its kit path below the directory
 otherwise; §4.3's `contents` rule refuses a manifest under which two rows of
 one directory original take one name, a name has an empty segment or a
 segment `.` or `..`, a name followed by `/` is a prefix of another, or one
-directory original lies under another, before any digest is computed; the rows sort by the name's UTF-8
-bytes; the object is `{"files":[{"path","sha256"}...]}` serialized by
-`zikaron/2` §3.4 with the names as prose strings (no §3.5 test applies to a
-value the verifier computes) and its `sha256` is compared to `content`. A file original's row is decided by the manifest rules
-(its listed `sha256` equals `content`) and never by step 5.
+directory original lies under another, before any digest is computed; the
+rows sort by the name's UTF-8 bytes; the object is
+`{"files":[{"path","sha256"}...]}` serialized by `zikaron/2` §3.4 with the
+names as prose strings (no §3.5 test applies to a value the verifier
+computes) and its `sha256` is compared to `content`. A file original's row
+is decided by the manifest rules (its listed `sha256` equals `content`) and
+never by step 5. A `contents` row's optional `name_md`, the directory's own
+name under §4.3, is tested for form (a prose string) with the row's other
+members and read by nothing else: step 5 recomputes the directory manifest
+from the `files` rows alone, and the `GP_OK` result of §5.3 carries each
+row's `content` and `path`; distinctness of `contents` rows reads the pair
+(`content`, `path`), so two rows of one pair that differ in `name_md` fail
+`contents`.
 
 ## 8. Grant package subjects
 

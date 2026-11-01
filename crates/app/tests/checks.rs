@@ -222,7 +222,7 @@ fn no_button_word_ends_in_an_ellipsis() {
         }
     }
     // The scan reaches the buttons it guards (a menu row, a page's key, a navigation row, a picker's key).
-    for k in ["TagHandover", "PickFile", "ChangePinTitle", "V2DeleteWork", "BackupRestoreTitle", "DoCheck", "CheckRefetch", "U3SendGo"] {
+    for k in ["U3AnnotateGo", "PickFile", "ChangePinTitle", "V2DeleteWork", "BackupRestoreTitle", "DoCheck", "CheckRefetch", "U3SendGo"] {
         assert!(seen.contains(k), "the scan did not reach Key::{k}");
     }
 }
@@ -474,12 +474,6 @@ fn every_legal_action_names_the_verb_it_equals() {
         },
         Action::Revoke { grant: "0x00".into(), case: "c".into() },
         Action::Retract { subject: "0x00".into(), note_md: "n".into() },
-        Action::Succeed {
-            to: "0x00".into(),
-            kind: "handover".into(),
-            effective: "0".into(),
-            statement_md: "s".into(),
-        },
     ];
     let mut asked = 0;
     for a in legal {
@@ -487,7 +481,7 @@ fn every_legal_action_names_the_verb_it_equals() {
         assert!(a.verb().is_some(), "{a:?} is a legal action but names no equivalent CLI verb");
         asked += 1;
     }
-    assert_eq!(asked, 8, "这一腿要真的问过八枚,不是一枚也没问");
+    assert_eq!(asked, 7, "这一腿要真的问过七枚,不是一枚也没问");
     // Conversely, actions that create no legal fact (landing place, local preferences) name no verb.
     for a in [Action::SelfCheck, Action::Quit] {
         assert!(!a.is_legal(), "{a:?} 不该是法律动作");
@@ -1430,13 +1424,6 @@ fn every_legal_action_names_a_verb_from_the_contract_six_table() {
         Action::Revoke { grant: String::new(), case: String::new() },
         Action::Retract { subject: String::new(), note_md: String::new() },
         Action::ReadStory { grant: String::new() },
-        Action::LookAtKey { to: String::new() },
-        Action::Succeed {
-            to: String::new(),
-            kind: String::new(),
-            effective: String::new(),
-            statement_md: String::new(),
-        },
         Action::ReadBook { address: String::new(), dir: String::new() },
         Action::RememberAddress { address: String::new() },
         Action::ForgetAddress { address: String::new() },
@@ -1472,7 +1459,7 @@ fn every_legal_action_names_a_verb_from_the_contract_six_table() {
             assert!(verbs.iter().any(|x| x == v), "{a:?} 说的 {v:?} 不在契约 6 的表里");
         }
     }
-    assert!(legal >= 8, "法律动作只数出 {legal} 条");
+    assert!(legal >= 7, "法律动作只数出 {legal} 条");
     // These actions each name their verb.
     assert_eq!(Action::Annotate { subject: String::new(), note_md: String::new() }.verb(), Some("annotate"));
     assert_eq!(
@@ -1495,7 +1482,7 @@ fn every_legal_action_names_a_verb_from_the_contract_six_table() {
 #[test]
 fn every_page_has_a_name_in_both_languages_and_an_icon() {
     use app::shell::Page;
-    assert_eq!(Page::ALL.len(), 27, "二十七页");
+    assert_eq!(Page::ALL.len(), 26, "二十六页");
     let mut keys = Vec::new();
     for p in Page::ALL {
         let k = p.key();
@@ -4112,7 +4099,6 @@ fn the_solid_red_key_is_only_on_a_confirm_card() {
         "fn bump_sheet(",
         "fn grant_confirm_sheet(",
         "fn revoke_sheet(",
-        "fn succeed_sheet(",
         "fn annotate_sheet(",
         "fn genesis_sheet(",
         // Adopting an existing ledger at the wizard's step that creates one: "adopt in place".

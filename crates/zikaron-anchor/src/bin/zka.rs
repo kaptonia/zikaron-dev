@@ -1,8 +1,7 @@
 //! `zka`: a small driver binary for the anchoring crate.
 //!
 //! Each verb is one real library call; no decision is made here. Scan decisions live in `scan`, the basis
-//! shape and the report belong to the core's `audit`, the endpoint rule lives in `endpoints`, proof kits in
-//! `kit`.
+//! shape and the report belong to the core's `audit`, the endpoint rule lives in `endpoints`.
 
 // `unsafe` lives in the platform piece (`zikaron-os`) alone: here it does not compile.
 #![forbid(unsafe_code)]
@@ -11,7 +10,7 @@ use std::process::ExitCode;
 use zikaron::json::{canon_bytes, Value};
 use zikaron_anchor::wire::{self, Body, W};
 use zikaron_anchor::rpc::Endpoint as _;
-use zikaron_anchor::{endpoints, input, kit, rpc, scan, send};
+use zikaron_anchor::{endpoints, input, rpc, scan, send};
 
 fn misuse(m: &str) -> ! {
     eprintln!("zka: {m}");
@@ -515,36 +514,6 @@ fn main() -> ExitCode {
             };
             say_bytes_as(&report, exit)
         }
-        // §9.6 offline kit verification (no node asked).
-        "kit-verify" => {
-            let path = f.words.first().cloned().unwrap_or_else(|| misuse("usage: zka kit-verify <kit.json>"));
-            let (_, k) = read_wire(&path);
-            match kit::verify(&k) {
-                Ok(p) => {
-                    // Emitter, form and block hash go out with the verdict: the recipient still has to run
-                    // the §9.1 check of the emitter against their own registries and trust the block hash
-                    // independently.
-                    let mut fields = vec![
-                        ("blockHash".to_string(), Value::Str(zikaron::hexfmt::encode(&p.block_hash))),
-                        ("blockNumber".to_string(), Value::Int(p.block_number)),
-                        ("blockTimestamp".to_string(), Value::Int(p.block_timestamp)),
-                        ("chainId".to_string(), Value::Int(p.chain_id)),
-                        ("form".to_string(), Value::Str(if p.registry_form { "registry".into() } else { "bare".into() })),
-                        ("hash".to_string(), Value::Str(zikaron::hexfmt::encode(&p.hash))),
-                        ("ok".to_string(), Value::Bool(true)),
-                        ("sender".to_string(), Value::Str(zikaron::hexfmt::encode(&p.sender))),
-                        ("tx".to_string(), Value::Str(zikaron::hexfmt::encode(&p.tx))),
-                        ("verdict".to_string(), Value::Str(p.verdict.as_str().into())),
-                    ];
-                    if let Some(e) = p.emitter {
-                        fields.push(("emitter".to_string(), Value::Str(zikaron::hexfmt::encode(&e))));
-                    }
-                    fields.sort_by(|a, b| a.0.cmp(&b.0));
-                    say(&Value::Obj(fields))
-                }
-                Err(r) => refused(r.code(), &r.detail()),
-            }
-        }
-        _ => misuse("usage: zka <scan|agree|replay|scan-live|record|anchor|audit-input|audit|kit-verify> ..."),
+        _ => misuse("usage: zka <scan|agree|replay|scan-live|record|anchor|audit-input|audit> ..."),
     }
 }

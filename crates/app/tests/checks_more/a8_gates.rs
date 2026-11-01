@@ -130,7 +130,6 @@ struct Ids {
     history: String,
     grant: String,
     probe: String,
-    heir: String,
     draft: app::grantx::Draft,
 }
 
@@ -214,8 +213,6 @@ fn every(ids: &Ids) -> Vec<Action> {
         Action::CheckClash { work: s(), from: s(), to: s() },
         Action::Revoke { grant: ids.grant.clone(), case: "a8".into() },
         Action::ReadStory { grant: s() },
-        Action::LookAtKey { to: s() },
-        Action::Succeed { to: ids.heir.clone(), kind: app::succeedx::KIND_HANDOVER.into(), effective: s(), statement_md: s() },
         Action::Upgrade,
         Action::UpgradeCost,
         Action::Rotate { step: app::action::RotateStep::Write },
@@ -276,11 +273,10 @@ fn settle(shell: &mut Shell) {
 }
 
 /// The fields the samples rely on before the write gate, as a writer would have them: content taken, gas shown
-/// for one, the heir's key looked at (no anchors). Memory only.
-fn ready(shell: &mut Shell, ids: &Ids, content: &app::anchorx::Content) {
+/// for one. Memory only.
+fn ready(shell: &mut Shell, content: &app::anchorx::Content) {
     shell.content = Some(content.clone());
     shell.gas = Some((1, 21_000));
-    shell.sighting = Some((ids.heir.clone(), 0, 0));
 }
 
 /// Drive every ledger-writing member, plus recording with files, through the action layer in `mode`: each is
@@ -293,7 +289,7 @@ fn drive_read_only(shell: &mut Shell, mode: &str, root: &Path, ids: &Ids, conten
     writes.push(Action::RecordWork { note_md: "a8".into(), files: vec![ids.probe.clone()], for_: None });
     let mut refused = 0;
     for a in writes {
-        ready(shell, ids, content);
+        ready(shell, content);
         let name = a.name();
         let got = apply_settled(shell, a);
         let f = match got {
@@ -344,7 +340,7 @@ fn every_ledger_write_is_refused_as_read_only_in_both_reader_modes() {
         Applied::Granted { id, .. } => id,
         other => panic!("grant: {other:?}"),
     };
-    let ids = Ids { genesis, history, grant, probe: probe.display().to_string(), heir: format!("0x{}", "77".repeat(20)), draft };
+    let ids = Ids { genesis, history, grant, probe: probe.display().to_string(), draft };
     // The samples cover the closed table, member for member.
     let names: BTreeSet<&str> = every(&ids).iter().map(|a| a.name()).collect();
     assert_eq!(names, Action::NAMES.iter().copied().collect::<BTreeSet<&str>>(), "one sample of every member");

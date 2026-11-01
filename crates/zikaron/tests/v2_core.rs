@@ -231,6 +231,133 @@ fn a_retired_key_writes_nothing_into_the_seat() {
     assert!(rep.member("findings").and_then(Value::as_arr).is_some_and(|f| f.is_empty()));
 }
 
+/// The ledger of the second-of-handing-off forms (§7.4): the root's genesis, its succession at seq 1 to key 2, and
+/// what the root signed after it at seq 2.
+fn handing_off() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let g = entry("zikaron/2", 1, "genesis", 0, None, obj(vec![("statement_md", s(""))]));
+    let succ = entry(
+        "zikaron/2",
+        1,
+        "succession",
+        1,
+        Some(&id(&g)),
+        obj(vec![("to", s(&addr(2))), ("kind", s("keyrotation")), ("effective", Value::Int(0)), ("statement_md", s(""))]),
+    );
+    let late = entry("zikaron/2", 1, "annotation", 2, Some(&id(&succ)), obj(vec![("note_md", s("re-sent"))]));
+    (g, succ, late)
+}
+
+/// §7.4: the root's entry above its retiring seq, anchored by the root in the very second of its succession, is
+/// `RETIRED` and its record `DISCARDED`, as one second later. Victim: the seat whose old key's second machine sent
+/// once more in the second of the change: read by the second alone, its ledger is `BROKEN_CHAIN`.
+#[test]
+fn what_a_key_signs_above_its_retiring_seq_counts_for_nothing_in_that_second() {
+    let (g, succ, late) = handing_off();
+    for at in [200, 201] {
+        let anchors = vec![anchor(&id(&g), 1, 190, 1), anchor(&id(&succ), 2, 200, 1), anchor(&id(&late), 3, at, 1)];
+        let rep = audit::audit(&input(1, &[&g, &succ, &late], anchors, basis(&[1, 2])));
+        assert_eq!(label(&rep), "COMPLETE", "at {at}: {}", String::from_utf8_lossy(&json::canon_bytes(&rep)));
+        assert_eq!(ids_of(&rep, "retired", Some("entry_id")), vec![id(&late)]);
+        assert_eq!(ids_of(&rep, "discarded", Some("hash")), vec![id(&late)]);
+    }
+}
+
+/// §7.4: at or below the retiring seq the same second counts as before: the root re-anchoring its genesis there
+/// keeps both records and nothing is discarded. Victim: the seat whose re-sent anchor would vanish from the report.
+#[test]
+fn what_a_key_signed_at_or_below_its_retiring_seq_counts_in_that_second() {
+    let (g, succ, _) = handing_off();
+    let anchors = vec![anchor(&id(&g), 1, 200, 1), anchor(&id(&succ), 2, 200, 1), anchor(&id(&g), 3, 200, 1)];
+    let rep = audit::audit(&input(1, &[&g, &succ], anchors, basis(&[1, 2])));
+    assert_eq!(label(&rep), "COMPLETE", "{}", String::from_utf8_lossy(&json::canon_bytes(&rep)));
+    assert!(ids_of(&rep, "retired", Some("entry_id")).is_empty());
+    assert!(ids_of(&rep, "discarded", Some("hash")).is_empty());
+    assert_eq!(rep.member("entries").and_then(Value::as_int), Some(2));
+}
+
+/// §7.4, §8.4: two successions at the retiring seq in one second are both timely, so the fork stands; the same
+/// second clears nothing a key signed in office. Victim: a reader told a fork of the seat is no fork.
+#[test]
+fn two_handings_off_at_the_retiring_seq_are_a_fork() {
+    let (g, succ, _) = handing_off();
+    let twin = entry(
+        "zikaron/2",
+        1,
+        "succession",
+        1,
+        Some(&id(&g)),
+        obj(vec![("to", s(&addr(3))), ("kind", s("keyrotation")), ("effective", Value::Int(0)), ("statement_md", s(""))]),
+    );
+    let anchors = vec![anchor(&id(&succ), 1, 200, 1), anchor(&id(&twin), 2, 200, 1)];
+    let rep = audit::audit(&input(1, &[&g, &succ, &twin], anchors, basis(&[1, 2, 3])));
+    assert_eq!(label(&rep), "BROKEN_CHAIN", "{}", String::from_utf8_lossy(&json::canon_bytes(&rep)));
+}
+
+/// §7.4: the retiring seq is the lowest handing off a record of that second anchors. The higher succession of the
+/// same second names nobody into the seat. Victim: the seat, whose key's second handing off would admit a stranger.
+#[test]
+fn the_retiring_seq_is_the_lowest_handing_off_of_that_second() {
+    let (g, succ, _) = handing_off();
+    let second = entry(
+        "zikaron/2",
+        1,
+        "succession",
+        2,
+        Some(&id(&succ)),
+        obj(vec![("to", s(&addr(3))), ("kind", s("keyrotation")), ("effective", Value::Int(0)), ("statement_md", s(""))]),
+    );
+    for (a, b) in [(&succ, &second), (&second, &succ)] {
+        let anchors = vec![anchor(&id(a), 1, 200, 1), anchor(&id(b), 2, 200, 1)];
+        let rep = audit::audit(&input(1, &[&g, &succ, &second], anchors, basis(&[1, 2, 3])));
+        assert_eq!(label(&rep), "COMPLETE", "{}", String::from_utf8_lossy(&json::canon_bytes(&rep)));
+        assert_eq!(ids_of(&rep, "retired", Some("entry_id")), vec![id(&second)]);
+    }
+}
+
+/// §7.4: a record earlier than the retirement reaches what the key signed above its retiring seq, so that byte
+/// string is timely and forks: the same-second clause moves nothing earlier. Victim: a reader shown a clean ledger
+/// over a fork a holder anchored in time.
+#[test]
+fn a_record_before_the_retirement_still_makes_it_timely() {
+    let (g, succ, late) = handing_off();
+    let rival = entry("zikaron/2", 2, "annotation", 2, Some(&id(&succ)), obj(vec![("note_md", s("new key"))]));
+    let anchors = vec![anchor(&id(&late), 1, 199, 1), anchor(&id(&succ), 2, 200, 1), anchor(&id(&rival), 3, 201, 2)];
+    let rep = audit::audit(&input(1, &[&g, &succ, &late, &rival], anchors, basis(&[1, 2])));
+    assert_eq!(label(&rep), "BROKEN_CHAIN", "{}", String::from_utf8_lossy(&json::canon_bytes(&rep)));
+    assert!(ids_of(&rep, "retired", Some("entry_id")).is_empty());
+}
+
+/// §7.4, §8.5: a record of that second sent by another key is read under that key's retirement: it counts, makes
+/// nothing of the root's timely, and its hash is `MISSING`. The label is never `COMPLETE`. Victim: a reader told
+/// the record is complete while a counted anchor's bytes are not in the ledger.
+#[test]
+fn another_keys_record_of_that_second_counts_and_bounds_nothing() {
+    let (g, succ, late) = handing_off();
+    let anchors = vec![anchor(&id(&g), 1, 190, 1), anchor(&id(&succ), 2, 200, 1), anchor(&id(&late), 3, 200, 2)];
+    let rep = audit::audit(&input(1, &[&g, &succ, &late], anchors, basis(&[1, 2])));
+    assert_eq!(label(&rep), "GAPS", "{}", String::from_utf8_lossy(&json::canon_bytes(&rep)));
+    assert_eq!(ids_of(&rep, "retired", Some("entry_id")), vec![id(&late)]);
+    assert_eq!(ids_of(&rep, "missing", Some("hash")), vec![id(&late)]);
+    assert!(ids_of(&rep, "discarded", Some("hash")).is_empty());
+}
+
+/// §7.4, §8.5: the root's own record of that second over bytes the pile does not hold is one at which it has not
+/// retired: it counts, the hash is `MISSING`, and the record is not `COMPLETE`. Once the bytes are in the pile the
+/// same record is `DISCARDED`. Victim: a reader told the record is complete while a counted anchor names bytes
+/// nobody produced.
+#[test]
+fn a_keys_record_of_that_second_over_unheld_bytes_counts() {
+    let (g, succ, late) = handing_off();
+    let anchors = || vec![anchor(&id(&g), 1, 190, 1), anchor(&id(&succ), 2, 200, 1), anchor(&id(&late), 3, 200, 1)];
+    let without = audit::audit(&input(1, &[&g, &succ], anchors(), basis(&[1, 2])));
+    assert_eq!(label(&without), "GAPS", "{}", String::from_utf8_lossy(&json::canon_bytes(&without)));
+    assert_eq!(ids_of(&without, "missing", Some("hash")), vec![id(&late)]);
+    assert!(ids_of(&without, "discarded", Some("hash")).is_empty());
+    let with = audit::audit(&input(1, &[&g, &succ, &late], anchors(), basis(&[1, 2])));
+    assert_eq!(label(&with), "COMPLETE");
+    assert_eq!(ids_of(&with, "discarded", Some("hash")), vec![id(&late)]);
+}
+
 /// §7.3, §8.2: a migration by the key in office closes the ledger; an entry after it is a hard authority fault.
 /// Victim: a reader who would take a closed ledger's later bytes as the seat's.
 #[test]

@@ -1,5 +1,5 @@
-//! The `zikaron.kit/1` core: the client-side document and reading spec (kit law §3 to §10,
-//! `base/zikaron-kit-v1.md`), built on the `zikaron/1` core (kit law §13.4). Canonical form, acceptance,
+//! The `zikaron.kit/1` core: the client-side document and reading spec (kit law §3 to §10), the reader
+//! `base/docs/zikaron-kit-v2.md` §10.3 names for a kit of that law, built on the `zikaron/1` core (kit law §13.4). Canonical form, acceptance,
 //! signatures and audit go through the public API of `zikaron`; this crate has no third-party cryptography.
 //!
 //! - [`doc`] two-domain documents, pairing and attribution (§3 to §5).

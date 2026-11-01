@@ -129,7 +129,7 @@ fn every_other_form_is_misuse_by_name() {
 fn every_verb_that_takes_the_key_takes_the_key_file() {
     let w = scratch("verbs");
     let open = key_file(&w, "open.key", KEY.as_bytes(), Reach::Everyone);
-    for verb in ["init", "history", "grant", "revoke", "succeed", "migrate", "annotate", "retract", "anchor"] {
+    for verb in ["init", "history", "grant", "revoke", "migrate", "annotate", "retract", "anchor"] {
         let (_, _, err) = run(&w, &[verb, "--key-file", &open]);
         assert!(!err.contains("not among this verb's flags"), "{verb}: takes --key-file: {err}");
     }

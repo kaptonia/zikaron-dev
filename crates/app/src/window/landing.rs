@@ -32,7 +32,8 @@ impl Win {
             crate::action::rotation_stage(&self.shell),
             Some(crate::rotatex::Stage::Unread { .. } | crate::rotatex::Stage::Declare { .. } | crate::rotatex::Stage::Fund { .. } | crate::rotatex::Stage::Write | crate::rotatex::Stage::Anchoring { .. } | crate::rotatex::Stage::Accede { .. })
         );
-        if under_way && !self.ux.rotate_put_away && !self.any_sheet() && self.ux.wizard.is_none() {
+        // A ledger handed to another key comes back only for the change walked in this run: it is read-only for good.
+        if under_way && (self.shell.handed.is_none() || self.ux.rot_walked) && !self.ux.rotate_put_away && !self.any_sheet() && self.ux.wizard.is_none() {
             self.rotate_sheet_open(now);
         }
         // File dialog answers go to the place that asked (`Back::Path`).
@@ -125,9 +126,7 @@ impl Win {
                 Ok(Done::GatePassed { .. }) => continue,
                 // Attachment digests land silently; their row updates itself.
                 Ok(Done::Vetted(_)) => continue,
-                // The new key's history is shown on its sheet, not a toast.
-                Ok(Done::Sighting { .. }) => continue,
-                Ok(Done::Rotation { .. }) | Ok(Done::UpgradeCost { .. }) => continue,
+                Ok(Done::Rotation { .. }) | Ok(Done::RotateVetted { .. }) | Ok(Done::UpgradeCost { .. }) => continue,
                 // The chain's time shows in place on the grant form.
                 Ok(Done::ChainTime(_)) => continue,
                 // A read-only network's reading shows on its own row, not a toast.

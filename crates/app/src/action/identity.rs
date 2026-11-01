@@ -190,6 +190,7 @@ pub(super) fn imported(form: ImportForm, seat: crate::roles::Role, network: &str
         }
         ImportForm::PrivateKey { key, keyfile } => {
             let s = crate::key::from_hex(key.expose()).ok_or_else(|| Fault::known(Known::KeyMalformed, String::new()))?;
+            let root = book_root(network, &s);
             // An import that creates the primary identity (the store has none yet) writes its key file first:
             // the primary is the only identity that can reopen the store after a forgotten passcode, and a
             // bare key has no other recovery path. Nothing is enrolled before the file is read back
@@ -198,7 +199,7 @@ pub(super) fn imported(form: ImportForm, seat: crate::roles::Role, network: &str
             let becomes_primary = crate::keybox::primary()?.is_none();
             // Check against the register before writing a key file, so an import refused by name leaves no file
             // behind (`identity::meets`, rechecked when adding below).
-            if let (Some(_), Some(addr)) = (&keyfile, s.address()) {
+            if let (Some(_), Some(addr)) = (&keyfile, root.or(s.address())) {
                 // The same register view the adding below sees (`register::change` reads it via
                 // `identity::view`; a machine with no register yet lists its account-base key).
                 let reg = crate::register::view()?;
@@ -213,7 +214,7 @@ pub(super) fn imported(form: ImportForm, seat: crate::roles::Role, network: &str
                 None => None,
             };
             crate::register::change(|reg| {
-                let row = crate::identity::add_existing(reg, &s, seat, landed.is_some(), label)?;
+                let row = crate::identity::add_existing_rooted(reg, &s, seat, landed.is_some(), label, root)?;
                 if let Some(at) = landed.as_deref() {
                     crate::identity::mark(reg, &row.id, false, true, Some(at))?;
                 }
@@ -225,8 +226,9 @@ pub(super) fn imported(form: ImportForm, seat: crate::roles::Role, network: &str
             let p = path.trim();
             let bytes = std::fs::read(p).map_err(|e| crate::fault::classify(&e, p))?;
             let s = crate::keystore::decrypt_typed(&bytes, &password)?;
+            let root = book_root(network, &s);
             crate::register::change(|reg| {
-                let row = crate::identity::add_existing(reg, &s, seat, true, label)?;
+                let row = crate::identity::add_existing_rooted(reg, &s, seat, true, label, root)?;
                 crate::identity::choose_network(reg, &row.id, network)
             })?
         }
@@ -234,15 +236,22 @@ pub(super) fn imported(form: ImportForm, seat: crate::roles::Role, network: &str
     Ok(row)
 }
 
+/// The root the family's succession book names for an existing key on the network `name` ([`book_roots`]): a current
+/// key's file imported on another machine finds its ledger's root, as its words do.
+fn book_root(name: &str, s: &crate::key::Secret) -> Option<Address> {
+    let [root] = book_roots(name, [s.address()?]);
+    root
+}
+
 /// The roots the family's succession book names for these keys on the network `name` (a row of the known deployments
 /// table), each `None` where the key is its own root, or the book does not read there (no row, other code, no answer).
-fn book_roots(name: &str, keys: [Address; 2]) -> [Option<Address>; 2] {
-    let Some(d) = crate::deploy::named(name) else { return [None, None] };
+fn book_roots<const N: usize>(name: &str, keys: [Address; N]) -> [Option<Address>; N] {
+    let Some(d) = crate::deploy::named(name) else { return [None; N] };
     // The nodes this machine reads that chain with (its read-only networks on it), else the row's own.
     let mine: Vec<crate::chainx::Endpoint> = crate::home::machine_dir().ok().and_then(|m| crate::readnets::read(&m).ok()).unwrap_or_default().iter().filter(|n| n.chain_id == d.chain_id).flat_map(|n| n.endpoints()).collect();
     let eps: Vec<crate::chainx::Endpoint> = if mine.is_empty() { d.endpoint_specs().iter().filter_map(|s| crate::chainx::Endpoint::parse(s)).collect() } else { mine };
     crate::chainx::speak();
-    let Ok(zikaron_send::book::State::At(at)) = zikaron_send::book::state(&eps, d.chain_id) else { return [None, None] };
+    let Ok(zikaron_send::book::State::At(at)) = zikaron_send::book::state(&eps, d.chain_id) else { return [None; N] };
     keys.map(|k| zikaron_send::book::address(&eps, d.chain_id, &at, zikaron_anchor::book::Call::Root, &k.0).ok().map(Address).filter(|r| *r != k))
 }
 
@@ -267,7 +276,9 @@ pub(super) fn delete_identity(shell: &mut Shell, id: &str) -> Result<String, cra
         }
         row.seats()
             .into_iter()
-            .filter_map(|s| row.address(s))
+            // Asked of the key in office: a change of key to the seat's own next key hands nothing over, and that key
+            // lives in this vault alone.
+            .filter_map(|s| row.current(s))
             .any(|a| crate::succeedx::handed_over(&items, Some(a)).is_some())
     };
     let (gone, next) = crate::register::change(|reg| crate::identity::delete(reg, id, handed))?;

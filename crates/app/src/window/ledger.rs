@@ -15,12 +15,6 @@ impl Win {
         self.auto(Action::ReadLedger, now);
     }
 
-    /// The key scan's reading, returned only when it is about the address now in the form.
-    pub(super) fn sighting_now(&self) -> Option<(String, usize, usize)> {
-        let want = self.typed.sc_to.trim();
-        self.shell.sighting.as_ref().filter(|(who, _, _)| !want.is_empty() && who.eq_ignore_ascii_case(want)).cloned()
-    }
-
     /// Read the register once, like [`Self::ensure_rows`].
     pub(super) fn ensure_grants(&mut self, now: f64) {
         if self.shell.grants_current() || self.shell.home.is_none() || self.shell.tasks.attempted(crate::task::Kind::Grants) {
@@ -34,15 +28,12 @@ impl Win {
         self.shell.chain_now()
     }
 
-    /// The ledger's toolbar: the filter and "more" (change key or hand over, add a note).
+    /// The ledger's toolbar: the filter and "more" (add a note).
     pub(super) fn ledger_acts(&mut self, ui: &mut egui::Ui, now: f64) {
         self.ensure_rows(now);
-        let items = [menu::row(t(Key::TagHandover)), menu::row(t(Key::U3AnnotateGo))];
-        if let Some(i) = menu::menu_key(ui, "ledger-more", t(Key::NavMore), false, 190.0, &items) {
-            match [U3Form::Succeed, U3Form::Annotate][i] {
-                U3Form::Annotate => self.annotate_open(String::new()),
-                form => self.u3_form_open(form),
-            }
+        let items = [menu::row(t(Key::U3AnnotateGo))];
+        if menu::menu_key(ui, "ledger-more", t(Key::NavMore), false, 190.0, &items).is_some() {
+            self.annotate_open(String::new());
         }
         // "Unconfirmed": every entry the chain has not confirmed yet (`Lamp::confirmed`), a wider set than the
         // queue the Records page counts as "Pending".

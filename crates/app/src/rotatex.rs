@@ -25,6 +25,11 @@
 //! 6. the succession goes on every chain of the basis, at a later block time than every record before it, sent by the
 //!    key now in office (the queue, [`Stage::Anchoring`]);
 //! 7. the key now in office takes the record up in the book ([`Stage::Accede`]).
+//!
+//! The next key may instead be a given address, whose private key is not on this machine ([`stage_given`]): steps 1 and
+//! 3 as above; the succession is written with `kind` `handover`, so this seat's register stays as it is and this
+//! machine reads the ledger from then on; the key that wrote it puts it on chain ([`stage_handed`]). Step 7 is the given
+//! key's own, wherever it holds the ledger: the book's `pending` names it there ([`stage`]).
 
 use crate::key::Address;
 use zikaron::json::Value;
@@ -239,8 +244,10 @@ pub fn stage(current: Address, next: Option<Address>, moved: Option<&str>, repor
             return Stage::Anchoring { id: moved.to_string() };
         }
         for c in chains {
-            if let Book::Read { current: now, .. } = c.book {
-                if now != current.0 {
+            if let Book::Read { pending, current: now } = c.book {
+                // The book's `current` is read under this seat's own root: for a key a ledger was handed to, that is
+                // the key itself, and only `pending` says the record waits to be taken up.
+                if now != current.0 || pending == current.0 {
                     return Stage::Accede { chain: c.chain };
                 }
             }
@@ -258,6 +265,23 @@ pub fn stage(current: Address, next: Option<Address>, moved: Option<&str>, repor
         return Stage::Unread { chain: *c };
     }
     bookless(basis, chains).unwrap_or(Stage::Ready)
+}
+
+/// Where a change to a given address stands before its succession is written: [`stage`] with that address next, nothing
+/// to hold (this machine pays no gas for a key it does not have).
+pub fn stage_given(current: Address, to: Address, report: Option<&Value>, queued: usize, local: &std::collections::BTreeSet<String>, basis: &[u64], chains: &[Chain]) -> Stage {
+    let read: Vec<Chain> = chains.iter().map(|c| Chain { need: Some(0), have: Some(0), ..*c }).collect();
+    stage(current, Some(to), None, report, queued, local, basis, &read)
+}
+
+/// Where a ledger handed on stands, the succession (`id`, signed by `by`) written: on chain on every chain of the basis
+/// or not. Taking it up in the book is the given key's.
+pub fn stage_handed(id: &str, by: &str, report: Option<&Value>, basis: &[u64]) -> Stage {
+    if report.is_some_and(|r| basis.iter().all(|c| crate::auditx::held_on(r, *c, id, by))) {
+        Stage::Done
+    } else {
+        Stage::Anchoring { id: id.to_string() }
+    }
 }
 
 /// The chains of the basis whose book does not read, each with why; `None` when it reads on every one.
@@ -319,6 +343,23 @@ mod tests {
         let taken = |current: [u8; 20]| Chain { chain: 7, book: Book::Read { pending: [0; 20], current }, need: None, have: None };
         assert_eq!(stage(k1, None, Some(&id), Some(&report), 0, &Default::default(), &[7], &[taken(k0.0)]), Stage::Accede { chain: 7 });
         assert_eq!(stage(k1, None, Some(&id), Some(&report), 0, &Default::default(), &[7], &[taken(k1.0)]), Stage::Done);
+        // A key a ledger was handed to: its own root reads as itself in the book, and `pending` alone says it waits.
+        let named = Chain { chain: 7, book: Book::Read { pending: k1.0, current: k1.0 }, need: None, have: None };
+        assert_eq!(stage(k1, None, Some(&id), Some(&report), 0, &Default::default(), &[7], &[named]), Stage::Accede { chain: 7 });
+        // A given address: nothing to hold; the book told, then the succession; written, on chain and done here.
+        let given = |pending: [u8; 20]| Chain { chain: 7, book: Book::Read { pending, current: k0.0 }, need: None, have: None };
+        assert_eq!(stage_given(k0, k1, None, 0, &Default::default(), &[7], &[given(k1.0)]), Stage::Behind);
+        assert_eq!(stage_given(k0, k1, r, 1, &Default::default(), &[7], &[given(k1.0)]), Stage::Owed { n: 1 });
+        assert_eq!(stage_given(k0, k1, r, 0, &Default::default(), &[7], &[]), Stage::Unread { chain: 7 });
+        assert_eq!(stage_given(k0, k1, r, 0, &Default::default(), &[7], &[Chain { chain: 7, book: Book::Off, need: None, have: None }]), Stage::Bookless { chains: vec![(7, Lack::NoRow)] });
+        assert_eq!(stage_given(k0, k1, r, 0, &Default::default(), &[7], &[given([0; 20])]), Stage::Declare { chain: 7 });
+        assert_eq!(stage_given(k0, k1, r, 0, &Default::default(), &[7], &[given(k1.0)]), Stage::Write);
+        assert_eq!(stage_handed(&id, &k0.hex(), None, &[7]), Stage::Anchoring { id: id.clone() });
+        assert_eq!(stage_handed(&id, &k0.hex(), Some(&report), &[7]), Stage::Done);
+        // On the next chain the old key sends after its retirement: set aside, and on chain all the same.
+        assert_eq!(stage_handed(&id, &k0.hex(), Some(&report), &[7, 9]), Stage::Anchoring { id: id.clone() });
+        let both = zikaron::json::parse(format!(r#"{{"anchored":[{{"anchors":[{{"chainId":7}}],"entry_id":"{id}"}}],"discarded":[{{"chainId":9,"hash":"{id}","sender":"{}"}}]}}"#, k0.hex()).as_bytes()).ok().expect("json");
+        assert_eq!(stage_handed(&id, &k0.hex(), Some(&both), &[7, 9]), Stage::Done);
         // A record deleted before it was published is kept here alone and owes nothing.
         let unanchored = zikaron::json::parse(br#"{"unanchored":["0x01","0x02"]}"#).ok().expect("json");
         let local: std::collections::BTreeSet<String> = ["0x02".to_string()].into_iter().collect();

@@ -718,4 +718,574 @@ disagreements on any output of the law. No digest is superseded: this is the
 first naming of `zikaron/2`. The items left to the judge stand in the Round
 1 to Round 6 sections: A4 (rule 2 split across the segments), A2's inverted
 form of the handback, A15 (offline continuation), and the kit law's py 2
-(anchoring by segment).
+(anchoring by segment). On 2026-10-29 the judge ruled that A4 stands as
+written: the label a continued ledger shows while the reader's own node is
+silent is the text's, since a node that answers resolves the row to the same
+GAPS under either reading and no outside party can produce the silence.
+
+
+## Revision of 2026-10-30: the second of the handing off
+
+**Why the text moved after its naming.** On 2026-10-30 the judge ruled, for
+the GALEED ledger law and for this one alike, that in the second of a key's
+handing off what the key itself signed at a position after its handing off
+counts for nothing, and that everything else of that second counts as it
+did. Under the text named on 2026-10-29 a key had retired only at records
+later than its retirement, so a byte string the ceding key signed after its
+succession and anchored in the succession's own second was timely, a ledger
+entry, and a certain `AUTHORITY_MISMATCH` that broke the chain, while the
+same record one second later stood in `DISCARDED`; the boundary sat on the
+block's second, which a key's two tools, a re-send or a second machine can
+share with the handing off. The rule is the one `galeed/1` §7.4 took on the
+same day (its record's "Revision of 2026-10-30" carries the parallel); this
+law's §12.6 cut is untouched, since the closing succession retires no key
+under this law.
+
+**What changed.** §7.4 defines a key's **retiring seq**: the smallest `seq`
+among the byte strings that pass §4.3, are a `succession` or a `migration`
+and have the key as `author`, whose `entry_id` is the `hash` of a record of
+the anchor set whose `blockTimestamp` equals the key's retirement, on any
+chain and whatever that record's `sender` and `verdict`. A key **has
+retired** at a record later than its retirement, and at a record of the
+retirement's own second whose `hash` is the `entry_id` of a §4.3-passing
+byte string by that key at a `seq` greater than its retiring seq, and at no
+other record; timeliness reads "some record … whose `blockTimestamp` is
+earlier than that `author`'s retirement, or equals it while `b` sits at a
+`seq` not greater than that `author`'s retiring seq" where it read "whose
+`blockTimestamp` is not later than that retirement", so that in the
+retirement's second a byte string is made timely by its own position against
+the retiring seq, whatever the record anchors and however the line reaches
+it, while the record predicate serves §8.1's trim and §8.4; the gloss, the
+handing-off sentence and the second-succession sentence follow; §8.1's trim
+and §8.4's custody sentence say "at a record at which it has retired" where
+they said "after its retirement", §8.4's fork sentence gives the holder's
+deadline by position, and §8.5's `RETIRED` reason and §8.6 item 8 name what
+no record makes timely. §12.5 returned to its unnamed form. The core
+`impl2-py/zk2audit.py` moved in one predicate: `retirements` returns the
+retiring seq beside the retirement, `retired_at(key, record)` is the
+predicate above, `timely_set` marks an entry timely through any record
+earlier than its author's retirement, or of the retirement's own second
+while the entry sits at or below the author's retiring seq, and the trim
+asks the predicate of the record's sender; `zk2.py` and `zk2entry.py` are
+unchanged. `HARNESS2.md` is unchanged.
+
+### Round 0: the checkpoint
+
+The text items were applied to `docs/zikaron-v2.md` and
+`docs/zikaron-kit-v2.md` with every existing passage drawn from the text and
+occurring once in it, and the touched paragraphs rewrapped at 76 columns.
+The corpus generator's predictor took the same predicate; the hand-built
+cases gained eleven scenarios with their reversed twins (22 cases, audit 795
+at seed 1, from 773): the ceding key's late twin at seq 3 anchored in the
+retirement's second by the key itself (`COMPLETE`, the record `DISCARDED`,
+the twin `RETIRED`), by the successor (`GAPS`: the record counts, bounds
+nothing of the ceding key's, and its hash is `MISSING`), by a stranger
+(`COMPLETE`), on another chain at the retirement's block time (`COMPLETE`)
+and beside the key's hash-only record of that second (`GAPS`: the hash-only
+record counts); the key's re-anchor of its seq-1 entry in that second
+(`COMPLETE`, anchored twice); its late succession at seq 3 anchored in that
+second by the key and by the stranger it names (`COMPLETE`, the succession
+extends nothing, the stranger `EXCLUDED`); two handing offs of one key at
+seq 2 and 3 in one second (`COMPLETE`, the retiring seq 2, the higher
+succession admits nobody); two successions at seq 2 in one second
+(`BROKEN_CHAIN`, both at the retiring seq, both timely, a fork); a migration
+and the key's entry after the close in one second (`COMPLETE`). The notes of
+`retire_same_second_counts` and `retire_cross_chain_same_second` no longer
+state "and at no other record" as the rule; their hash-only records count as
+before and their labels stand. The kit generator's predictor took the same
+change; one kit case moved with it, was rebuilt, and a twin of the old
+reading was added (687 cases; the kit law's record says which). The core
+named on 2026-10-29 and the revised core agree on every one of the 773 audit
+cases of the committed corpus, so no answer of the base corpus moves; over
+the regenerated corpus the two differ on 18 of the 22 new cases, each read
+`BROKEN_CHAIN` by the old core, as the judge's description of the fault
+predicts, while `retire_same_second_reanchor_before_handoff` (`COMPLETE`)
+and `retire_two_successions_same_position_same_second` (`BROKEN_CHAIN`), the
+clause's other side, read alike under both, with their reversed twins; the
+two kit cores differ on the rebuilt pair alone. `compare2.py` and
+`compare-kit2.py` at seed 1, the criterion as candidate: zero divergences,
+zero disagreements with the predictions, hand and code agreeing on every
+case (corpus2 manifest sha256
+`0xd77e3d1cd0bbd47561819053af2a14e06caabb80946f033639ee97a3c514e4d8`, bytes
+read `0x79e239f8cece3b1baa19ba83e73124cf5399c04fcd3c78133d63e8200b83d81b`;
+kit-corpus2 manifest
+`0x29611f21f58e8f70389b1f81f7a98373a179464b4e11683b143fb4da7bd819b8`, bytes
+read `0x02538e884f25ba1304dd44d651ce7858e07778e6861131a3aacf9bd752c15ff4`).
+At seeds 2 to 6, the generators rerun in a copy of the tree, `compare2.py`
+reads zero divergences and zero disagreements at every seed, hand and code
+agreeing on every case (audit 792 to 795 cases; bytes read
+`0xa29c390aa2f1ff867998c95a2ff55189a88b7a1f8ee7e8cf5e54f9c0fa72cfcd`,
+`0x86d2538cf3c4ca3d7a2498e3955e43296b73efd799112c854ba6976cba434ae5`,
+`0xe1f2d79f4d847ed5d96261e867587d89ced71d32d8acc03f626df559d5d0a234`,
+`0xde8a45ce107e548ff2673787067eea0e9f8dbc6343bef6259d4432e36738f8c3`,
+`0x7d83179862a872546280e7263ab33bd820b0bd3ca5a8900634f64d682def5f94`).
+`bcov.py core2` at seed 1: 7925 cases, 893 branch arms, 59 not both-sided,
+the round-6 set with line numbers moved, every arm of the moved predicate
+that the measure sees taken on both sides; at seeds 2 to 6 the same 59 (7922
+to 7925 cases). `BOUNDARY-AUDIT.md` carries the revision's section.
+
+### Round 1: six seats, one load-bearing item, one fold
+
+Six seats read the checkpoint `2245f68a`: Rust, Node and Python implementers
+of `zk2` and `zkk2`, their round-6 programs first and unchanged, and three
+readers, A over the law's text, D over the corpora and comparators, E over
+the tooling and the records. The first measurement with the round-6 programs
+unchanged gave, for all three implementers and at every seed 1 to 6, 18
+divergences in `compare2.py`, the 18 moved cases in six classes (the ceding
+key's late twin anchored in the retirement's second by the key, on another
+chain, after its migration, beside its hash-only record, by the successor
+and by a stranger; its late succession anchored by the key and by the key it
+names; two handing offs at seq 2 and 3 in one second), each resting on the
+same-second clause of §7.4, with the two coverage disagreements that follow
+from them, and 2 in `compare-kit2.py`, the rebuilt pair; brought to the
+round-0 text from the diff alone, the programs read zero divergences and
+zero disagreements at every seed. Probes with the criterion as a black box:
+Rust 12,000 audits and 10,500 kit invocations; Node 12,000 audits, 12,000
+kit invocations and 5,640 determinism runs; Python 19,524 audits in 42,048
+invocations, 16,000 kit inputs and 1,500 audits under reshuffled inputs and
+two hash seeds; no disagreement, panic, hang or nondeterministic answer.
+Reader D scored nineteen predictor mutants against the criterion at seeds 1
+to 6 and built twenty inputs per seed; reader A ran ten core mutants and
+four kit mutants over the corpora; reader E reproduced every count and
+digest of the checkpoint and falsified five of its sentences.
+
+Five seats, A, D, Rust, Python and Node, found the same `[load-bearing]`
+item, which the comparators could not see because the predictor and the core
+shared it: the same-second clause was asked of the byte string the record
+anchors, and timeliness then ran along `prev` through byte strings of any
+author, so a record of the retirement's second anchoring another key's byte
+string, or the ceding key's own at or below its retiring seq, whose `prev`
+line reached the key's byte string above its retiring seq was a record at
+which the key had not retired, and that byte string was timely, a ledger
+entry, a certain `AUTHORITY_MISMATCH` and a fork. The corpus held it as
+`retired_twin_timely_through_stranger_anchored_in_time`, a stranger's seq-4
+entry over the root's seq-3 twin anchored by the stranger at the
+retirement's time, `BROKEN_CHAIN`, predicted and measured alike, and three
+sentences of the text said the opposite: §7.4's gloss "the second of the
+handing off included", its lineage paragraph "for a succession at or before
+the retiring seq alone", and §8.4's "the second of the handing off
+included". The harm falls on the seat and needs no custody failure beyond
+the one the revision addresses: whoever holds the ceding key's same-second
+twin, and any address a reader's basis scans, signs one entry naming it as
+`prev` and lands its record in the block second of the handing off, on any
+chain of the basis; the seat's ledger reads `BROKEN_CHAIN` where a second
+later it reads `COMPLETE`, every grant of the seat fails check 2 of
+`zikaron.kit/2`, and a late succession bridged the same way admits its `to`.
+The round-0 port of the `galeed/1` rule was literal, record by record, where
+that law's walk reads one key's entries and this law's timeliness reads
+lines of any author.
+
+Four forms were proposed. A: a line test, the line from the anchored byte
+string to `b` holding nothing `b`'s author signed above its retiring seq. D:
+the record predicate over the whole anchored line, a record of that second
+being one at which the key has retired if any byte string on the anchored
+line is the key's above its retiring seq, so that such records are discarded
+too. Rust and Node: timeliness at the retirement's second decided by the
+position of the byte string being judged, the record predicate unchanged for
+the trim. Python: the same position test conjoined with "at which the author
+has not retired". The fold takes the Rust and Node form, the ruling's
+letter: what the key signed at a position after its handing off counts for
+nothing in that second, whoever anchors it and however the line reaches it,
+and everything else of that second counts as it did; it is decided by the
+one number §7.4 already defines and closes every `prev` route at once. The
+forms differ at two built cases, each form run as a predictor mutant over
+seeds 1 to 6. At
+`retire_same_second_low_twin_reached_only_through_late_twin`, the root's
+seq-2 twin of its succession reachable only through its seq-3 entry, which
+the root anchors in that second, the position test reads the twin, at the
+retiring seq, as timely and forking the succession (`BROKEN_CHAIN`), while
+A's, D's and Python's forms read it as not timely (`COMPLETE`). At
+`retire_same_second_own_low_entry_naming_late_twin`, the root's seq-1 entry
+whose `prev` is its late twin, anchored by the root in that second, D's form
+alone differs: the line holds the root's byte string above its retiring seq,
+so under it the record bounds nothing of the root's, and a fork at seq 1 the
+root signed while it held the seat reads `COMPLETE`. The position test was
+kept because a byte string at or before the retiring seq is exactly what the
+ruling leaves counting, and whoever holds the key reaches the same fork by
+anchoring that twin directly, so the conjunction protects nobody and adds a
+second test to the sentence. Measured against the round-0 core over the
+folded corpus, the chosen form moves 14 cases at every seed 1 to 6, 10 with
+their label, the seven scenarios of the channel with their reversed twins:
+the low twin reached only through the late twin (`COMPLETE` to
+`BROKEN_CHAIN`), the fresh key's entry over the late twin anchored by the
+root (`BROKEN_CHAIN` to `GAPS`), the stranger's entry over the twin anchored
+in that second on the same chain and on another (`BROKEN_CHAIN` to
+`COMPLETE`), the named key's entry over the late succession anchored by the
+root (`BROKEN_CHAIN` to `GAPS`), and the successor's entry over the twin and
+the root's own low entry naming it, `BROKEN_CHAIN` under both with the twin
+`RETIRED` where it was a ledger entry; the 773 base cases and the 18 cases
+round 0 moved read alike under both.
+
+The text folded in one pass, every item drawn from the seats' proposals.
+§7.4's timeliness sentence reads "whose `blockTimestamp` is earlier than
+that `author`'s retirement, or equals it while `b` sits at a `seq` not
+greater than that `author`'s retiring seq"; its gloss says what a record
+bounds of a key's own byte strings before the retirement, in its second and
+after it; the has-retired gloss names "a byte string that passes §4.3 and
+that the key signed" (Python's item 2); the two-places sentence names both
+positions the section reads, the anchored byte string's for the records of
+§8.1 and each bounded byte string's for timeliness (Node's item 1); the
+lineage paragraph speaks of every record of that second anchoring a handing
+off at the retiring seq (Python's item 5) and gives a second succession's
+timeliness by time and position; §8.4's fork sentence gives the holder's
+deadline by position (Python's item 3, Node's item 2) and its custody
+sentence names the second; §7.6, §1's `blockTimestamp` bullet and §12.6's
+analogy follow; §8.5's `RETIRED` reason and §8.6 item 8 cite what no record
+makes timely (Python's item 6); the kit law's §9 bullet is retitled "counts
+for nothing at a record at which the key has retired", names migrations, and
+says that a stray anchor of that second counts (Python's item 4, Node's item
+3, D's item 7); the conformance README's two entries name the digest their
+law's section names, naming their digest script and the section that names
+the digest (E's item 6). Five notes of the corpus, ten files with their
+reversed twins, give the ground of their answer by position where they gave
+it by the record (D's item 5), and the rebuilt case's note follows its
+rebuild.
+
+The corpus gained sixteen scenarios with their reversed twins (32 cases;
+audit 827 at seed 1, from 795). D's eight witness the clauses its surviving
+mutants showed unwitnessed: the key's §4.3-failing bytes above its retiring
+seq anchored in that second (`GAPS`, the record counts and its hash is
+`MISSING`); its late twin anchored by its own `VOID` and `UNPROVEN` records
+of that second (`COMPLETE`, `DISCARDED`, no `VOID` or `UNPROVEN` row); the
+lower of two handing offs anchored in that second by a `VOID` record alone,
+by a stranger alone and on another chain alone (`COMPLETE`, the retiring seq
+2 each time); the low twin reached only through the late twin
+(`BROKEN_CHAIN`, above); a fresh key's entry over the late twin anchored by
+the root in that second (`GAPS`: the record counts, the twin stays
+`RETIRED`, the entry `EXCLUDED`, the hash `MISSING`). Eight more close the
+channel from every side:
+`retired_twin_timely_through_stranger_anchored_in_time` rebuilt with the
+stranger's record a second before the retirement (`BROKEN_CHAIN`, the twin
+timely through a record earlier than the retirement) and the same record in
+the retirement's second (`COMPLETE`); the successor's seq-4 entry over the
+twin anchored by the successor in that second (`BROKEN_CHAIN`: the entry is
+timely, the twin is not, and the entry's `prev` names no ledger entry); the
+named key's entry over the root's late succession anchored by the root in
+that second (`GAPS`); the root's own seq-1 entry whose `prev` is its late
+twin, anchored by the root in that second (`BROKEN_CHAIN`, a fork at 1, the
+twin `RETIRED`); the stranger's entry over the twin on another chain at the
+retirement's block time, and one second after it (`COMPLETE`); and E's pair,
+the root's record a second before its retirement anchoring the successor's
+seq-3 entry (`COMPLETE`) and a stranger's seq-3 entry (`GAPS`). The kit
+corpus gained two cases with twins (691 cases, checks 214; the kit law's
+record says which).
+
+`compare2.py` and `compare-kit2.py` at seed 1, the criterion as candidate:
+zero divergences, zero disagreements, hand and code agreeing on every case
+(corpus2 manifest sha256
+`0x80b001f8feddec900584faf0fb6019fb83faff14b9017ad60f4ebfbc5082e273`, bytes
+read `0x0a76de38ad3c131af2d436b11b22a63f4cf212f0e5964f149d4b537d2843e37d`;
+kit-corpus2 manifest
+`0x9103f91bd1a0fcb65c1049b9e6aee4aab3b9174c6ae7414231012f7faeb2e34b`, bytes
+read `0x1202790e9765e4480d55ff33a83a90b601e4a16ba0efec83179ba4ba2b41cd4b`).
+At seeds 2 to 6, the generators rerun in a copy of the tree: zero and zero
+at every seed for both comparators (audit 824, 827, 827, 827 and 825 cases;
+corpus2 bytes read
+`0x03b787310e601a25506fea21378f0c728d1158885a5130d5d5c7c124dd67792a`,
+`0x537ce0a516ec9572c7ba475b0eea0e56a96748e43b9ad3e094e0cbd83287f7df`,
+`0x65d97bd87e4cc63720f45c24b07398d8f331d5e8abd42213011c11b2797cdf3a`,
+`0xa252cabdcefd57c078604ef0c6ccef1c51d593d8f03d1035d100da5fe827a425`,
+`0xd8d7d800bdfe10ddda2e80ffc028f69af3dd1b35a1f1439a0508f5afc4ba6688`;
+kit-corpus2 bytes read
+`0x1c7b38f5955cabaf7ceee37ab3eb483540b08c1c76172e69b434312394e8f35d`,
+`0x8836ef86194d9bad31e2e8725d5191eefc61ba9e370d83ddf1859c3a93c34b06`,
+`0xdc47387a5284fbbec453d5769e636b56b5e6ea167b99edee166546b527123eb3`,
+`0x06d8bbc07165b033f0c6f1db359e392181d905174e4ca58ae24c0bcba76d7834`,
+`0x94f523902574b9c60794f127ea255ed352bef790c080cfbfd20aac6815803908`).
+`bcov.py core2` at seed 1: 7957 cases, 895 arms, 59 not both-sided, the
+round-6 set with line numbers moved, the two arms the new timeliness loop
+adds both-sided; at seeds 2 to 6 the same 59 (7954 to 7957 cases). `bcov.py
+kit2`: 691 cases, 1352 arms, 164 not both-sided at seed 1 and 166, 165, 165,
+166 and 165 at seeds 2 to 6, each seed's round-0 set, the `elif` alone
+beyond round 6. The core named on 2026-10-29 against the folded core over
+the regenerated corpus: 42 cases differ at every seed, 36 with their label,
+all of the retirement's second: the 18 of round 0; fourteen of D's sixteen
+(the §4.3-failing bytes read alike under both); and ten of the sixteen
+through-another-byte-string cases, those whose record sits in that second
+and reaches the late byte string, while the rebuilt case a second before,
+the one-second-after case and E's pair read alike. The kit named on
+2026-10-29 over the core named that day, against the folded tree at seed 1:
+6 divergences and zero disagreements, the rebuilt pair and the two added kit
+cases with their reversed twins.
+
+`BOUNDARY-AUDIT.md`'s section was rewritten with the new counts, its arms
+named by function and source text, the `elif`'s true side credited to the
+reversed twins that meet the higher handing off first, the third test of
+`retired_at` noted as a returned conjunction outside the measure, and blank
+lines around its table (E's items 2 to 5); this record's round-0 section
+counts 18 of 22 and carries the manifests' and the bytes-read digests (E's
+items 1 and 8, D's item 3, Node's item 4); `impl2-py/NOTES.md`'s retirement
+entry follows the fold. Not folded: D's item 6 (the comparators compare
+`retired`, `discarded` and `missing` by size and refuse no unknown word),
+E's inverted form for `bcov.py` (measure conditions, not arms) and D's
+mutation table are tooling, outside the law and open to change at any time;
+no round-1 case passes the comparators under a wrong reading, each being
+caught through its kin, and the tooling stays as it is in this revision. E's
+item 7, the package README's date, binds the package of this revision, which
+gives the dates the laws state; E's item 9, the naming form, binds the
+naming. A `[load-bearing]` item was folded, so the round does not close:
+round 2 measures the three implementers' round-1 programs unchanged over the
+folded corpora, expects the divergences on the moved and added cases alone,
+brings the programs to the folded text, reads zero at seeds 1 to 6, and
+re-reads the folded sentences.
+
+### Round 2: six seats over the fold, text alone, the closing round
+
+The same six seats read the fold `6aa5df9e`. The first measurement with the
+round-1 programs unchanged gave, for Rust, Node and Python alike and at
+every seed 1 to 6, 14 divergences in `compare2.py` with the two coverage
+disagreements that follow from them, and 4 in `compare-kit2.py`: exactly the
+seven channel scenarios round 1 added, with their reversed twins (the low
+twin reached only through the late twin, `COMPLETE` to `BROKEN_CHAIN`; the
+wrapper sent by the old key and the named key's entry over the late
+succession, `BROKEN_CHAIN` to `GAPS`; the stranger's entry over the twin in
+that second on the same chain and on another, `BROKEN_CHAIN` to `COMPLETE`;
+the successor's entry over the twin and the root's own low entry naming it,
+`BROKEN_CHAIN` under both with the twin `RETIRED`), and the two kit cases
+with theirs; the other 18 added core cases, the rebuilt case, the base cases
+and the other kit cases read alike, so the gate's expectation held. Brought
+to the folded text from the diff alone, the three programs read zero
+divergences and zero disagreements at every seed, each in one change to its
+timeliness: Rust by each byte string's earliest bounding time against its
+author's retirement and, at equality, its `seq` against the retiring seq;
+Node by a `bounds(b, r)` predicate of the same three cases; Python by two
+reaches along `prev`, from the records earlier than the retirement and from
+those of its second. Probes against the folded core with the criterion as a
+black box: Rust 11,304 distinct audits with 2,250 shuffled copies and 600
+reruns (14,154 criterion runs, each matched), 5,500 kit cases and 1,500 kit
+determinism runs; Node 9,000 core inputs and 6,000 kit inputs, each by both
+programs, and 10,032 determinism invocations under fresh hash seeds; Python
+12,000 audits in 39,000 invocations, 3,000 kit inputs in 12,000 invocations
+and 1,000 determinism inputs six times each; no disagreement, panic, hang or
+nondeterministic answer, the fold deciding the answer on 2,484 of Rust's,
+1,613 core and 1,407 kit of Node's and 1,801 of Python's inputs. Reader A
+read 36 sentences, built 28 ledgers and ran six core mutants over seeds 1 to
+6; reader D read the 100 cases of the revision's scenarios, ran 61 predictor
+mutants at six seeds and built seven scenarios and two kit scenarios for the
+seven that survived; reader E reproduced every count and digest of the fold
+and ran the two old cores at every seed.
+
+Twenty-three items came back, all `[text]`: on every corpus case at six
+seeds and every probe the folded §7.4 read as written gives the criterion's
+answer, and no implementation differs from it. One class carried most of
+them. Three sentences still described the record predicate as inert where
+timeliness reads a record's line whatever the trim does with the record:
+§8.4's fork sentence ("nor by a lineage key at a record at which it has
+retired"), the kit's §9 title ("counts for nothing at a record at which the
+key has retired") and §8.6's closing sentence ("asks nothing"), with §6.6's
+"its findings"; `retire_same_second_low_twin_reached_only_through_late_twin`
+is `BROKEN_CHAIN` on a `DISCARDED` record alone, and D's kit case of the
+same shape fails check 2 where the title promised nothing (A's item 1 and 2,
+D's item 1, Rust's item 1, Python's item 1, Node's item 1). D marked the
+class `[load-bearing]` because the law's sentences gave two answers to that
+case; the core, the predictors and the three implementations give one,
+§7.4's, and the sentences are glosses, so it folds as text. The second class
+spoke of the moment a key signed where the rule reads a position: §7.4's
+"signed after its seat had moved on … whenever it anchors" and "a key that
+handed off names nobody into the seat", §8.4's "after handing off", the
+kit's check 3 parenthetical, §8.6 item 8 (A's item 4, Python's item 2,
+Rust's item 2, Node's item 1). The third was the lineage paragraph stating
+the per-author rule for one key, "every entry on the line before it that the
+key did not sign above its retiring seq", whose literal reading (A's mutant
+L) passed every corpus at every seed while the criterion leaves an earlier
+key's late byte string on the successor's line `RETIRED`, and "the earliest
+record that sets the retirement among them" where two handing offs at
+different positions share the second (A's item 3, Python's item 3, Rust's
+item 4, Node's item 1); the two-places sentence's "the key" read the same
+way (A's mutant F, caught 24 times). Node's item 2 found that "has retired …
+whoever sends it" names a case no clause reads, the trim being the
+predicate's only consumer and asking it of the sender. The kit's §9 bullet
+drew three more: it dropped "passes §4.3" (Rust's item 3), it was stated
+against the world where the parent decides by the pile (Node's item 3), and
+it placed every stray anchor in `MISSING` where only a counted one stands
+there (Python's item 4, A's item 2). D's item 2 found two notes giving a
+ground the folded law does not use and the bridge case, now in the
+retirement's second, witnessing nothing; D's item 3, seven clauses witnessed
+on one side (L1, L5, H3, M4c, S5, Q9a, H7) and `BOUNDARY-AUDIT.md`'s
+"Reading" claiming more than the branch measure shows; D's item 4, the forms
+differing at two cases, not one. E's eight items corrected the kit2 range at
+seeds 2 to 6 (165 to 166), the hand-named witnesses and a line reference in
+`BOUNDARY-AUDIT.md`, the README's naming state ("candidate", "refuses
+until"), the revision traces in `impl2-py/NOTES.md`, "seven notes" (five,
+ten files), check 4 in one kit note, and the unnamed §10.4's silence on the
+form its digest script reads.
+
+The fold, in one pass. §7.4's has-retired sentence is stated over the
+records a key sent, the predicate asked of a record's `sender` alone (§8.1)
+and a record another key sent read under that key's retirement; its
+two-places sentence names the key's byte strings; its gloss says what a
+record makes timely of a key's own byte strings on the anchored line, all of
+them where the record is earlier than the retirement, those at or before the
+retiring seq where it is of the retirement's second, none where it is later,
+so that a byte string signed above the retiring seq is made timely only by a
+record earlier than the retirement and what is signed at or before it by
+every record of that second whose line reaches it; "names nobody into the
+seat by a succession above its retiring seq that no record earlier than its
+retirement bounds"; the handing-off clause speaks of every record of that
+second anchoring a handing off at the retiring seq and of the key's own byte
+strings at or before it, another key's byte string on the line being timely
+or not by that key's own retirement and retiring seq. §6.6 says that none of
+the migrating key's own byte strings is made timely by its later record
+while another key's on the anchored line are read under that key's
+retirement. §8.4's fork sentence is stated by timeliness alone: a fork
+cannot be manufactured out of what a lineage key signed above its retiring
+seq except through a record earlier than its retirement, and can always be
+manufactured out of what it signed at or before its retiring seq while some
+record earlier than its retirement or of its second reaches it along `prev`,
+whoever sends that record and whether or not §8.1 keeps it. §8.6 item 8 and
+its closing sentence follow. The kit's §9 bullet is retitled "A retired
+key's stray anchor enters no reconciliation at a record at which the key has
+retired", decides by the pile and §4.3, says that such a record of the
+retirement's second still reaches along `prev` the line it anchors so that a
+fork there fails check 2, and places every other anchor of that second where
+the parent's §8.5 and §8.6 place a kept record by its verdict; its check 3
+parenthetical reads "signing above its retiring seq with no record earlier
+than its retirement reaching it"; its unnamed §10.4 says the digest is
+written on a line of its own, in backticks. The conformance README and the
+two generators' README templates name the cores by role (reference
+implementation, criterion) and carry no naming state; `BOUNDARY-AUDIT.md`
+names its arms by function and source text, lists the witnesses the measure
+showed, gives the kit2 range measured and claims of the branch measure only
+what it shows; `impl2-py/NOTES.md` states the readings taken without the
+readings they replaced; this record's round-1 section counts five notes and
+two cases where the forms differ, and the kit record's note of its `PARTIAL`
+case names check 4. Six corpus notes were reworded with it (the successor's
+record of the late twin, the stranger's record of the late succession, and
+the rebuilt bridge case).
+
+The corpus gained D's seven scenarios, one rebuilt and six new, with their
+reversed twins: `retired_twin_not_reached_through_malformed_bridge` rebuilt
+with the stranger's record a second before the retirement (`COMPLETE`: a
+near-entry failing §4.3 bridges nothing);
+`retired_twin_not_reached_through_malformed_middle`, a passing entry over
+the failing bridge (`COMPLETE`);
+`retire_record_before_retirement_anchors_own_late_twin` (`BROKEN_CHAIN`: the
+record counts, the twin is anchored and a fork);
+`retire_lower_handoff_anchored_after_the_second_sets_no_retiring_seq` and
+`retire_same_second_malformed_lower_handoff_sets_no_retiring_seq`
+(`COMPLETE` and `GAPS`: the retiring seq reads the §4.3-passing byte strings
+of the retirement's second alone);
+`retire_successor_same_second_late_twin_by_its_key` (`COMPLETE`) and
+`retire_successor_same_second_low_twin_reached_only_through_late_twin`
+(`BROKEN_CHAIN`), the position test and the arm for the successor as for the
+root. Two more close the per-author reading:
+`retired_late_entry_of_earlier_key_on_successor_handoff_line`, the root's
+seq-2 entry above its retiring seq 1 on the line of the successor's handing
+off at seq 4, anchored at T+5 (`GAPS`: the successor's seq-3 entry is
+timely, the root's stays `RETIRED`), the shape of A's N2 and Rust's H2; and
+`retire_same_second_lower_rogue_handoff_genuine_entry_reached_through_genuine_handoff`,
+a rogue succession of the root at seq 1 anchored by the key it names in the
+second of the genuine handing off at seq 2, lowering the retiring seq to 1
+(`BROKEN_CHAIN`: the genuine history at seq 1, reached only through the
+genuine succession's record of that second, is timely by its position and
+forks the rogue, while the genuine succession above the retiring seq admits
+nobody), the shape Python's probes raised, which the conjoined forms read
+`COMPLETE` with the rogue's `to` in office. The kit corpus gained D's two
+cases with twins:
+`c2_grant_before_own_migration_low_twin_bounded_by_discarded_record` (the
+seat's grant at seq 1, its migration at seq 2 anchored at T0+2, its own
+seq-2 twin of the migration and a seq-3 entry over it anchored by the seat
+at T0+2: the record `DISCARDED`, the twin timely, a fork, check 2 `FAIL`)
+and `green_grant_before_own_migration_low_twin_record_a_second_after`
+(`GREEN`). Audit 843 at seed 1 (from 827; 840, 843, 843, 843, 841 at seeds 2
+to 6); kit 695 cases, checks 218.
+
+`compare2.py` and `compare-kit2.py` at seed 1, the criterion as candidate:
+zero divergences, zero disagreements, hand and code agreeing on every case
+(corpus2 manifest sha256
+`0xd815190b7388b7d71f049b519b26b678434cd11d116efa01ef54cf21ba8ad879`, bytes
+read `0xc6156347b65d3eb8f1d10c6e773afed15f4388725f6ab1104120952884de17d1`;
+kit-corpus2 manifest
+`0x5263fd1885fd2ccc347eb6a6fdd0b5de6649d0037b93cc8212df066c7fd1b79e`, bytes
+read `0x643465e1108eb9b627fa9a346b8906ef13fc0ecdfa6189f7a7b044402d3730c9`);
+at seeds 2 to 6 zero and zero for both (corpus2 bytes read
+`0xbd2733194700dfd0037d8253d808eff3fd4d8bfcd2ce43bb64254bfc9cb84a0e`,
+`0x2f908181af8460d46d51e83fa03fa5b7c31974495e74f8614c801d3c55835efb`,
+`0x9564ef5d5f7b4111304c3220a51487e59b863f99a9df04ed9dbab444e340efc4`,
+`0x38d338725f15df850a2326c575bb2964dacc46d0e7d0e14ac787c02402bce2b0`,
+`0xc527eb0150dfa02c2a97710bdc7ffda1e783ddc599efcf04fae6198d635cce91`;
+kit-corpus2 bytes read
+`0x2eb9e89727f4d98b2d971ded7a8caf5175f5b4cac9e428ff2af5282242516c46`,
+`0x8ab3a7218ffe896de23462a152946e73718cdf233320bac36acad23f2a570e39`,
+`0x70ed79feb509d292381a63c858ed6afb8fc95a235710d9e2ba16648e9cdfcdf8`,
+`0x5337b471c522ef030c7e2f3a404dcf7ed5de005709ae6214ba825490680e2fd3`,
+`0x2b1a40ca92e15be02cd79fc0e6af4f395aa75b97cd3e29c92a36adc8ada74c05`).
+`bcov.py core2`: 7973 cases, 895 arms, 59 not both-sided at seed 1, the
+round-6 set, and the same 59 at seeds 2 to 6 (7970, 7973, 7973, 7973, 7971
+cases); `bcov.py kit2`: 695 cases, 1352 arms, 164 not both-sided at seed 1
+and 166, 165, 165, 166, 165 at seeds 2 to 6. The core named on 2026-10-29
+against the folded core over the regenerated corpus: 48 cases differ at seed
+1 (38 with their label; 48/38, 48/38, 48/38, 48/38, 48/38 at seeds 2 to 6),
+the 42 of round 1 and 6 of the new scenarios
+(`retire_same_second_lower_rogue_handoff_genuine_entry_reached_through_genuine_handoff`
+(BROKEN_CHAIN to BROKEN_CHAIN);
+`retire_successor_same_second_late_twin_by_its_key` (BROKEN_CHAIN to
+COMPLETE);
+`retire_successor_same_second_low_twin_reached_only_through_late_twin`
+(BROKEN_CHAIN to BROKEN_CHAIN)); the round-0 core: 18 cases at seed 1 (14
+with their label), the fourteen of round 1 and
+`retire_same_second_lower_rogue_handoff_genuine_entry_reached_through_genuine_handoff`
+(COMPLETE to BROKEN_CHAIN);
+`retire_successor_same_second_low_twin_reached_only_through_late_twin`
+(COMPLETE to BROKEN_CHAIN). The kit named on 2026-10-29 over its core
+against the folded tree at seed 1: 6 divergences, the rebuilt pair, round
+1's two cases and round 2's two, with their twins. The closing measurement:
+the three implementers' round-2 programs, unchanged, over the folded corpora
+at seeds 1 to 6, each in its own regenerated copy of the tree: zero
+divergences and zero disagreements in both comparators at every seed for
+Rust, Node and Python, the bytes read equal to the criterion's; a text-only
+fold with corpus additions and the previous round's programs reading zero on
+first measurement, so the round closes.
+
+Not folded, as tooling outside the law: D's clause-level mutation table
+beside the branch measure (its harnesses stay in the seat's workspace;
+`BOUNDARY-AUDIT.md` now claims only what the branch measure shows), Node's
+proposal to define "bounds" as a named predicate and restate timeliness
+through it (the defining sentence keeps its form, its one reading
+established by A, and the word "bound" is used in one sense alone, a
+record's line reaching a byte string), and the comparators' list comparison
+by size (round 1). The §12.1 fuzzing against the core to be named: the
+probes of round 2 ran against the core at `6aa5df9e`, which the round-2 fold
+leaves byte for byte, Rust 14,154 audit and 7,000 kit runs, Node 15,000
+inputs by both programs and 10,032 determinism invocations, Python 51,000
+invocations, more than 100,000 agreeing invocations against the core named,
+beside round 1's 132,000 against the checkpoint core. The naming follows.
+
+### Naming (2026-10-31)
+
+On 2026-10-31 §12.5 named the release digest
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a`,
+computed by `zikaron-conformance/criterion-digest2.sh` over the three files
+of `zikaron-conformance/impl2-py/` (`zk2.py`
+`6349bbf21257103ddf600c4008a0fd630f5aa4cbbd49f375a6dba185285e280e`,
+`zk2entry.py`
+`dcbaec8d3971e98fed1b3d393a3ddeeb696cbe93c970a485242c840ea6bc11c8`,
+`zk2audit.py`
+`c04dc869b9f5749f97bc1c5de22cd29fbb711d214775a8fc41f76cdab30c8bde`) and the
+`zikaron/1` core digest of §12.6
+(`0xbecfb6f0d0f8b71c314f1b2efef414abfb6df74b711ca8f81efdef685d0132fc`), and
+the kit law's §10.4 took it as the digest of the core its own core embeds.
+The digest supersedes
+`0x42ade567a7697457c807ec30507f3c4b022841dc5cc1feaba63e226602a9350e`, named
+on 2026-10-29 and unnamed by the revision of 2026-10-30 at its round 0;
+`zk2.py` and `zk2entry.py` are the files of that naming byte for byte, and
+`zk2audit.py` moved in the predicate `retirements`, the predicate
+`retired_at`, the loop `timely_set` and the trim, as the rounds above say.
+The law's text at the naming has sha256
+`467d309d18d53fc91ab8b6ba8db03fa1eff29f35a49885d2426de01142da70f8`. How it
+converged: a round 0 (the judge's rule applied to §7.4, the core, the
+predictors and the corpora, Court `2245f68a`), a round 1 of six seats whose
+one `[load-bearing]` item moved the timeliness sentence to the position of
+the byte string judged (Court `6aa5df9e`), and a round 2 of the same six
+seats whose items were all text, folded once, after which the three
+implementers' round-2 programs, unchanged, read zero divergences and zero
+disagreements over the folded corpora at seeds 1 to 6; the comparators with
+the criterion as candidate read zero at every seed of both rounds, hand and
+code agreeing on every case. §12.1's fuzzing: against the core named, the
+probes of round 2, Rust 14,154 audit runs with 7,000 kit runs, Node 15,000
+inputs by both programs with 10,032 determinism invocations, Python 51,000
+invocations, zero disagreements, panics, hangs or nondeterministic answers;
+against the checkpoint core of round 0, the probes of round 1, Rust 22,500,
+Node 29,640 and Python 80,048 invocations, zero likewise; and the branch-arm
+witnessing of `BOUNDARY-AUDIT.md`, 59 arms not both-sided under `core2` at
+every seed, the round-6 set, none a decision of the law.

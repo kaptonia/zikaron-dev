@@ -278,7 +278,9 @@ pub const FORM_PAD_X: f32 = 20.0;
 pub const SET_ROW_H: f32 = 72.0;
 pub const SET_PAD_X: f32 = 22.0;
 
-/// Sheets: three widths.
+/// Sheets: four widths. The narrowest is one column as wide as the eight passcode cells, for the one sheet whose
+/// content is that column.
+pub const SHEET_NARROW: f32 = 392.0;
 pub const SHEET_W: f32 = 460.0;
 pub const SHEET_WIDE: f32 = 520.0;
 pub const SHEET_XWIDE: f32 = 640.0;
