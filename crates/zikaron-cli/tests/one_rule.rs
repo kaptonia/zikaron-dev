@@ -144,9 +144,11 @@ fn a_write_tools_home_is_named_by_the_table() {
         alone_more: &["--identity", "main"],
         told,
     };
-    let given = vec![("home".to_string(), Value::Str("/h".into())), ("note".to_string(), Value::Str("n".into()))];
+    // A home is a whole path from this system's root (on Windows one with its drive), as every path parameter must be.
+    let home = std::env::temp_dir().join("h");
+    let given = vec![("home".to_string(), Value::Str(home.display().to_string())), ("note".to_string(), Value::Str("n".into()))];
     let other = zikaron_cli::mcp::argv_of(&OTHER, "annotate", &given, true).expect("a tool").expect("an argv");
-    assert_eq!(other, ["annotate", "--data", "/h", "--identity", "main", "--note", "n"]);
+    assert_eq!(other, ["annotate", "--data", &home.display().to_string(), "--identity", "main", "--note", "n"]);
     let own = zikaron_cli::mcp::argv_of(&zikaron_cli::mcptools::TABLE, "annotate", &given, true).expect("a tool").expect("an argv");
-    assert_eq!(own, ["annotate", "--ledger", &std::path::Path::new("/h").join("ledger").display().to_string(), "--note", "n"]);
+    assert_eq!(own, ["annotate", "--ledger", &home.join("ledger").display().to_string(), "--note", "n"]);
 }
