@@ -105,6 +105,7 @@ static SETTINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 static WAKE: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = std::sync::Mutex::new(None);
 
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn ask(a: Act) {
     ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(a);
     if let Some(w) = WAKE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -124,6 +125,7 @@ pub fn set_settings_reachable(on: bool) {
     SETTINGS.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn enabled(a: Act) -> bool {
     match a {
         Act::Settings => SETTINGS.load(std::sync::atomic::Ordering::Relaxed),

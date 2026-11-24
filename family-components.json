@@ -6133,10 +6133,10 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 24
    },
    "home": [
     "crates/app/Cargo.toml",
