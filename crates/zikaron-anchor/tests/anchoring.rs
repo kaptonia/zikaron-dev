@@ -1,8 +1,3 @@
-//! Library tests of the anchoring crate against the anchoring section, §9, of `base/docs/zikaron-v2.md`.
-//!
-//! Fixture replay, anvil scenarios and kit tampering run end to end elsewhere; these tests check the
-//! library's own decisions and copy nothing from `base/`: every sample is built here.
-
 use zikaron::json::Value;
 use zikaron_anchor::rpc::{Endpoint, Replay, Trouble};
 use zikaron_anchor::wire::{self, W};
@@ -11,8 +6,6 @@ use zikaron_anchor::{rlp, scan, send, tx};
 fn w(json: &str) -> W {
     wire::parse(json.as_bytes()).expect("样本不是 JSON")
 }
-
-// ───────────────────────── RLP ─────────────────────────
 
 #[test]
 fn rlp_writes_and_reads_back_the_same_value() {
@@ -38,11 +31,8 @@ fn a_quantity_carries_no_leading_zero_and_zero_is_the_empty_string() {
 
 #[test]
 fn a_non_canonical_single_byte_encoding_is_refused() {
-    // 0x81 0x7f is a non-canonical spelling of 0x7f: a single byte below 0x80 has one spelling.
     assert!(rlp::decode_all(&[0x81, 0x7f]).is_none());
 }
-
-// Transactions and senders.
 
 fn a_signed_bare_tx(chain: u64, key: [u8; 32], words: &[[u8; 32]]) -> (Vec<u8>, [u8; 20]) {
     let from = zikaron::cryptox::address_of_privkey(&key).unwrap();
@@ -99,8 +89,6 @@ fn an_unknown_transaction_type_has_no_sender() {
     assert_eq!(tx::read(&w(object)).unwrap().sender, None);
 }
 
-// The calldata containment test (zikaron-v1 §9.1).
-
 #[test]
 fn containment_reads_only_the_two_aligned_families_of_offsets() {
     let word = [0xab; 32];
@@ -120,8 +108,6 @@ fn containment_reads_only_the_two_aligned_families_of_offsets() {
     cut.pop();
     assert!(!scan::calldata_carries(&cut, &word), "整字要整个落在里面");
 }
-
-// Deduplication and endpoint checks (zikaron-v1 §9.4).
 
 fn rec(chain: u64, bn: u64, tx_byte: u8, hash_byte: u8) -> scan::AnchorRec {
     scan::AnchorRec {
@@ -169,8 +155,6 @@ fn a_log_outside_the_registry_shape_is_no_anchor() {
     assert!(scan::anchored_log(&w(&two_topics), &t0).is_none(), "两个 topic 即不是锚");
 }
 
-// Recording and replay.
-
 #[test]
 fn a_question_the_recording_does_not_hold_is_an_error_and_never_a_guess() {
     let ex = vec![w("{\"method\":\"eth_chainId\",\"params\":[],\"result\":\"0x7a69\"}")];
@@ -207,8 +191,6 @@ fn a_node_error_is_carried_as_a_refusal_and_not_as_an_answer() {
     assert!(matches!(r.call("eth_getCode", &Value::Arr(vec![])), Err(Trouble::Node(_))));
 }
 
-// The transport reader.
-
 #[test]
 fn the_transport_reader_takes_what_the_law_does_not() {
     let v = wire::parse(b"{\"code\":-32000,\"ratio\":1.5}").unwrap();
@@ -225,8 +207,6 @@ fn a_value_keeps_the_bytes_it_was_written_as() {
     assert_eq!(v.member("basis").unwrap().raw(src), b"{\"b\":1,\"a\":2}", "原文照留:重写一遍会把形上的病治好");
 }
 
-// The endpoint rule.
-
 #[test]
 fn a_reading_stands_only_when_the_endpoints_agree() {
     use zikaron_anchor::endpoints::agree;
@@ -238,8 +218,6 @@ fn a_reading_stands_only_when_the_endpoints_agree() {
     assert!(single.single_source, "单源那一栏必须随读数走");
     assert!(agree(vec![("a".into(), one), ("b".into(), two)]).is_err(), "不一致不取多数");
 }
-
-// The anchoring form.
 
 #[test]
 fn the_registry_form_builds_the_calldata_the_law_reads() {
@@ -253,6 +231,17 @@ fn the_registry_form_builds_the_calldata_the_law_reads() {
 }
 
 #[test]
+fn the_call_data_that_carries_an_entry_is_anchor_and_the_entry() {
+    let entry = br#"{"author":"0x1111111111111111111111111111111111111111"}"#.to_vec();
+    let h = zikaron::cryptox::sha256(&entry);
+    let c = send::carried_calldata(&entry);
+    assert_eq!(&c[..36], &send::registry_calldata(&[h])[..]);
+    assert_eq!(&c[..4], &[0xee, 0xcd, 0xf9, 0x27], "anchor(bytes32)");
+    assert_eq!(&c[36..], &entry[..]);
+    assert!(scan::calldata_carries(&c, &h));
+}
+
+#[test]
 fn a_signed_anchor_hashes_to_what_the_signer_thinks_it_signed() {
     let key = [9u8; 32];
     let (raw, from) = a_signed_bare_tx(8453, key, &[[0xcd; 32]]);
@@ -261,8 +250,6 @@ fn a_signed_anchor_hashes_to_what_the_signer_thinks_it_signed() {
     assert_eq!(t.sender, Some(from));
     assert_eq!(t.chain_id, Some(8453));
 }
-
-// Audit-input assembly.
 
 #[test]
 fn the_audit_input_is_the_fragment_plus_the_two_the_ledger_side_holds() {
@@ -281,12 +268,8 @@ fn the_audit_input_is_the_fragment_plus_the_two_the_ledger_side_holds() {
     assert!(input::assemble(&missing, "0x11", &[]).is_none());
 }
 
-// Hostile inputs and edge cases.
-
 #[test]
 fn a_deeply_nested_rlp_is_refused_and_never_overflows_the_stack() {
-    // Fifty thousand nested empty lists: kit and recording bytes come from others, and decoding must survive
-    // them.
     let mut deep = rlp::list(&[]);
     for _ in 0..50_000 {
         deep = rlp::list(&[deep]);
@@ -312,10 +295,8 @@ fn a_log_missing_its_data_member_is_no_anchor() {
 
 #[test]
 fn an_unreadable_signature_field_is_the_endpoints_fault_and_says_so() {
-    // yParity is only 0 or 1; any other value is the endpoint's fault, not a transaction without a sender.
     let object = "{\"chainId\":\"0x7a69\",\"gas\":\"0x1\",\"hash\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"input\":\"0x\",\"maxFeePerGas\":\"0x2\",\"maxPriorityFeePerGas\":\"0x1\",\"nonce\":\"0x0\",\"r\":\"0x11\",\"s\":\"0x22\",\"to\":\"0x1111111111111111111111111111111111111111\",\"type\":\"0x2\",\"value\":\"0x0\",\"yParity\":\"0x5\"}";
     assert!(matches!(tx::read(&w(object)), Err(tx::Bad::Shape("yParity"))));
-    // A legacy v = 27 transaction, whose signature names no chain, is a valid case.
     let legacy = "{\"gas\":\"0x1\",\"gasPrice\":\"0x1\",\"hash\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"input\":\"0x\",\"nonce\":\"0x0\",\"r\":\"0x11\",\"s\":\"0x22\",\"to\":\"0x1111111111111111111111111111111111111111\",\"type\":\"0x0\",\"v\":\"0x1b\",\"value\":\"0x0\"}";
     assert!(matches!(tx::read(&w(legacy)), Err(tx::Bad::HashMismatch)), "它先过哈希那一关:这一份是手写的,哈希对不上");
 }
@@ -324,7 +305,6 @@ fn an_unreadable_signature_field_is_the_endpoints_fault_and_says_so() {
 fn one_endpoint_on_one_chain_is_a_single_source_however_many_rounds_ran() {
     use zikaron_anchor::endpoints::agree_over;
     let f = Value::Obj(vec![("anchors".into(), Value::Arr(vec![]))]);
-    // Two rounds, two source strings, one endpoint on chain 2: that chain has no corroboration.
     let r = agree_over(
         vec![("1=A,2=C".into(), f.clone()), ("1=B,2=C".into(), f.clone())],
         vec![2],
@@ -339,8 +319,6 @@ fn one_endpoint_on_one_chain_is_a_single_source_however_many_rounds_ran() {
 
 #[test]
 fn an_incomplete_receipt_is_an_answer_so_the_deadline_says_not_yet() {
-    // A node that answers with a receipt lacking its status or block answered: at the deadline that is "not
-    // yet", never "out of sight".
     struct Half;
     impl Endpoint for Half {
         fn call(&mut self, method: &str, _params: &Value) -> Result<W, Trouble> {
@@ -352,7 +330,6 @@ fn an_incomplete_receipt_is_an_answer_so_the_deadline_says_not_yet() {
         fn name(&self) -> String {
             "half".into()
         }
-        /// No address: the place is the name.
         fn place(&self) -> String {
             self.name()
         }
@@ -364,8 +341,6 @@ fn an_incomplete_receipt_is_an_answer_so_the_deadline_says_not_yet() {
 
 #[test]
 fn a_broadcast_transaction_keeps_its_hash_even_when_the_endpoint_goes_quiet() {
-    // An endpoint lost after broadcast is "out of sight", not a verdict, and the transaction hash must
-    // remain: the bytes are out.
     struct Flaky {
         sent: bool,
     }
@@ -375,8 +350,6 @@ fn a_broadcast_transaction_keeps_its_hash_even_when_the_endpoint_goes_quiet() {
                 "eth_getTransactionCount" => Ok(w("\"0x0\"")),
                 "eth_sendRawTransaction" => {
                     self.sent = true;
-                    // The echo is compared against the hash computed on the sending side; this returns a
-                    // placeholder, and the assertions below only check that the hash survives.
                     Ok(w("\"0x0000000000000000000000000000000000000000000000000000000000000000\""))
                 }
                 _ => Err(Trouble::Transport(zikaron_anchor::rpc::Broke::Said("the endpoint broke off".into()))),
@@ -385,7 +358,6 @@ fn a_broadcast_transaction_keeps_its_hash_even_when_the_endpoint_goes_quiet() {
         fn name(&self) -> String {
             "flaky".into()
         }
-        /// No address: the place is the name.
         fn place(&self) -> String {
             self.name()
         }
@@ -401,7 +373,6 @@ fn a_broadcast_transaction_keeps_its_hash_even_when_the_endpoint_goes_quiet() {
         None,
         std::time::Duration::from_millis(10),
     );
-    // A mismatched echo stops at once, before anything else is decided: this pins the echo check.
     assert!(out.is_err(), "节点回的哈希不是我们签的那一笔,当场停");
     assert!(ep.sent, "那一笔确实广播过");
 }
@@ -419,23 +390,17 @@ fn the_three_fates_of_a_broadcast_transaction_have_three_names() {
     assert!(!blind.anchored(), "看不到不是锚上了");
 }
 
-// Audit bytes pass through unchanged.
-
 #[test]
 fn the_core_reads_the_callers_own_bytes_and_not_a_rewritten_copy() {
     use zikaron_anchor::input;
-    // A leading zero in an ignored member: the core must refuse exactly these bytes. A rewrite in between
-    // would launder it.
     let dirty = br#"{"anchors":[],"basis":{"chains":[]},"ignored":01,"pile":[],"root":"0x0000000000000000000000000000000000000000"}"#;
     let answer = String::from_utf8(input::audit(dirty)).unwrap();
     assert_eq!(answer, "{\"ok\":false,\"reason\":\"NO_LABEL\"}", "法核自己读它该拒的那一份");
 
-    // The same input without that member still gets a report (no blanket refusal).
     let clean = br#"{"anchors":[],"basis":{"chains":[]},"pile":[],"root":"0x0000000000000000000000000000000000000000"}"#;
     let report = String::from_utf8(input::audit(clean)).unwrap();
     assert!(report.contains("\"label\""), "干净的输入照旧出报告:{report}");
 
-    // Unreadable bytes (non-UTF-8) likewise: no label, not misuse.
     let not_utf8 = [0x7b, 0xff, 0x7d];
     assert_eq!(
         String::from_utf8(input::audit(&not_utf8)).unwrap(),
@@ -445,7 +410,6 @@ fn the_core_reads_the_callers_own_bytes_and_not_a_rewritten_copy() {
 
 #[test]
 fn every_public_verb_of_this_crate_marks_the_trace() {
-    // Trace marks are diagnostics only; every public entry point's body starts with the `seam()` call.
     let src = |f: &str| std::fs::read_to_string(format!("{}/src/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     for (file, sig) in [
         ("scan.rs", "pub fn run("),

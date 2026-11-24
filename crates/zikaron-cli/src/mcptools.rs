@@ -1,6 +1,3 @@
-//! This product's MCP tools (CLI-SCHEMA §13): which verbs are tools and how their parameters go, handed to the
-//! engine (`crate::mcp`) as one table.
-
 use crate::mcp::Table;
 use crate::out;
 
@@ -14,46 +11,40 @@ pub static TABLE: Table = Table {
     paths: &PATHS,
     joined: &JOINED,
     sends: &SENDS,
+    door_reads: &DOOR_READS,
     alone_home: ALONE_HOME,
     alone_more: &[],
     told,
 };
 
-/// The verbs the desktop does under `--home` (`verbs::HOME`) that are no write tool: `init` (the home has its genesis
-/// already). Every other row of `HOME` is a write tool.
 const NOT_WRITES: [&str; 1] = ["init"];
 
-/// The read tools, each with the flags of its row it does not take.
 const READS: [(&str, &[&str]); 8] = [
     ("show", &[]),
     ("audit", &["out"]),
     ("scan", &["endpoint", "fixture", "basis", "proxy"]),
-    ("check-grant", &[]),
-    ("chain-check", &[]),
+    ("check-grant", &["proxy", "rest-keys"]),
+    ("chain-check", &["proxy", "rest-keys"]),
     ("badge", &["encode"]),
     ("kit-verify", &["ledger", "key"]),
     ("contract", &[]),
 ];
 
-/// The read tools that write: `kit-verify` takes the originals out into a folder (`originals-to`). A verb with a read
-/// tool (`kit-verify`) is offered once, as that tool, though the desktop does it under `--home` too.
+const DOOR_READS: [&str; 2] = ["face-table", "face-joined"];
+
 const WRITES_TOO: [&str; 1] = ["kit-verify"];
 
-/// The write tools whose `home` may be left out: `kit-verify` verifies a plain package, and takes its originals out,
-/// with no home (a package addressed to one key is opened through a home: the credential's, or the desktop's).
 const HOME_OPTIONAL: [&str; 1] = ["kit-verify"];
 
-/// A read tool's flag given as the home: `scan` reads with the home's chain settings and nodes (`--ledger
-/// <home>/ledger`).
 const AS_HOME: [(&str, &str); 1] = [("scan", "ledger")];
 
-/// The parameters whose values are paths (any tool when the tool is empty).
-const PATHS: [(&str, &str); 14] = [
+const PATHS: [(&str, &str); 15] = [
     ("", "home"),
     ("", "ledger"),
     ("", "input"),
     ("", "fragment"),
     ("", "book"),
+    ("", "notices"),
     ("history", "file"),
     ("kit-export", "out"),
     ("grant-package", "out"),
@@ -65,16 +56,12 @@ const PATHS: [(&str, &str); 14] = [
     ("badge", "decode"),
 ];
 
-/// A `hop` is one path or two joined by `=`.
 const JOINED: [&str; 1] = ["hop"];
 
-/// A write tool with the credential names its home's ledger folder (`--ledger <home>/ledger`, section 12).
 const ALONE_HOME: (&str, &str) = ("ledger", zikaron_seal::envelope::LEDGER_DIR);
 
-/// `anchor` sends this home's queue, spending this identity's gas when sending is automatic.
 const SENDS: [&str; 1] = ["anchor"];
 
-/// Each tool's one sentence, a closed constant in the system's language (`out::say`); never anything from a ledger.
 fn told(tool: &str) -> &'static str {
     let (zh, en) = match tool {
         "history" => ("为一个文件在本家账本里记一条存证", "Record a file in this home's ledger"),
@@ -100,6 +87,15 @@ fn told(tool: &str) -> &'static str {
         "contract" => ("读命令行的契约:动词、旗与退出码", "Read the command line's contract: verbs, flags and exit codes"),
         "grant-package" => ("把一份授权导出为授权包;给了根地址即加密给它", "Export a grant as a grant package; given a root, encrypt it to its key"),
         "clean" => ("列出或清理本机未加密的导出件", "List or clear this machine's plain exports"),
+        "face-table" => ("读本家身份的面表", "Read this home's face table"),
+        "face-home" => ("立链或换世系链:写一条 home 面条目", "Open or move the home chain: write a home face entry"),
+        "face-account" => ("关联一个平台账号", "Bind a platform account"),
+        "face-key" => ("关联一个地址:同意由那个地址的钥签出并给出,或沿用账本里已有的", "Bind an address: its consent given as that address's key signed it, or the one the ledger holds"),
+        "face-name" => ("设或改显示名", "Set or change the display name"),
+        "face-release" => ("解除一条关联", "Release a binding"),
+        "face-reroot" => ("换根:把面搬到另一个根,撤不回", "Move the faces to another root; it can't be undone"),
+        "face-origin" => ("承根:写明面从哪个根搬来", "Name the root the faces came from"),
+        "face-joined" => ("读两个根的面表是否相连", "Read whether two roots' face tables are joined"),
         _ => ("", ""),
     };
     out::say(zh, en)

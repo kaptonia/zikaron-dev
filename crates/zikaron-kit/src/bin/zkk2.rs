@@ -1,12 +1,3 @@
-//! `zkk2`: the conformance command surface of the `zikaron.kit/2` core, the commands of
-//! `base/zikaron-conformance/HARNESS-KIT2.md`.
-//!
-//! One call writes one canonical JSON value to stdout with no trailing newline. Any answer (a refusal is an
-//! answer) exits 0; harness misuse exits 2; there is no other exit code. Positional arguments come first, then
-//! options in any order, each option's value as the next token and no option repeated; any other token
-//! sequence is misuse.
-
-// `unsafe` code belongs only in the platform crate (`zikaron-os`); it is forbidden here.
 #![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
@@ -16,7 +7,7 @@ use zikaron::json::{self, Value};
 use zikaron_kit::tokens::BadgeDecodeToken;
 use zikaron_kit::v2::doc;
 use zikaron_kit::v2::kit::{self, Enumeration, KitVerdict};
-use zikaron_kit::v2::read::{self, View};
+use zikaron_kit::v2::read::{self, Notices, View};
 use zikaron_kit::v2::tokens::{Key, KitToken};
 
 fn die(msg: &str) -> ! {
@@ -42,13 +33,35 @@ fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 
-/// A path the command cannot read, whatever its file type, is misuse; one that opens and reads in full is its
-/// bytes.
+const CAP: u64 = 16 * 1024 * 1024;
+
 fn read(path: &OsStr) -> Vec<u8> {
-    std::fs::read(path).unwrap_or_else(|e| die(&format!("cannot read {}: {e}", path.to_string_lossy())))
+    use std::io::Read;
+    let cannot = |why: &dyn std::fmt::Display| -> ! { die(&format!("cannot read {}: {why}", path.to_string_lossy())) };
+    let kind = std::fs::metadata(path).unwrap_or_else(|e| cannot(&e)).file_type();
+    if !(kind.is_file() || char_device(&kind)) {
+        cannot(&"not a regular file or a character device");
+    }
+    let file = std::fs::File::open(path).unwrap_or_else(|e| cannot(&e));
+    let mut bytes = Vec::new();
+    file.take(CAP + 1).read_to_end(&mut bytes).unwrap_or_else(|e| cannot(&e));
+    if bytes.len() as u64 > CAP {
+        cannot(&"more than sixteen mebibytes");
+    }
+    bytes
 }
 
-/// `--now`: a `zikaron/2` §3.2 int (decimal digits, no sign, no leading zero, at most 2^53 − 1).
+#[cfg(unix)]
+fn char_device(kind: &std::fs::FileType) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    kind.is_char_device()
+}
+
+#[cfg(not(unix))]
+fn char_device(_: &std::fs::FileType) -> bool {
+    false
+}
+
 fn parse_now(x: &OsStr) -> u64 {
     let t = x.to_str().unwrap_or_else(|| die("--now takes a zikaron/2 int"));
     if t.is_empty() || !t.bytes().all(|c| c.is_ascii_digit()) || (t.len() > 1 && t.starts_with('0')) {
@@ -60,32 +73,40 @@ fn parse_now(x: &OsStr) -> u64 {
     }
 }
 
-/// The options after the positionals: `--audit <f>` (where allowed) and `--now <int>`, each at most once.
-fn options(rest: &[OsString], allow_audit: bool, usage: &str) -> (Option<OsString>, Option<u64>) {
-    let (mut audit, mut now) = (None, None);
+struct Options {
+    audit: Option<OsString>,
+    notices: Option<OsString>,
+    now: Option<u64>,
+}
+
+fn options(rest: &[OsString], allow_inputs: bool, usage: &str) -> Options {
+    let mut o = Options { audit: None, notices: None, now: None };
     let mut i = 0;
     while i < rest.len() {
         let has_value = i + 1 < rest.len();
         match rest[i].to_str() {
-            Some("--audit") if allow_audit && has_value && audit.is_none() => audit = Some(rest[i + 1].clone()),
-            Some("--now") if has_value && now.is_none() => now = Some(parse_now(&rest[i + 1])),
+            Some("--audit") if allow_inputs && has_value && o.audit.is_none() => o.audit = Some(rest[i + 1].clone()),
+            Some("--notices") if allow_inputs && has_value && o.notices.is_none() => o.notices = Some(rest[i + 1].clone()),
+            Some("--now") if has_value && o.now.is_none() => o.now = Some(parse_now(&rest[i + 1])),
             _ => die(usage),
         }
         i += 2;
     }
-    (audit, now)
+    o
 }
 
-/// `audit(I')` of an `--audit` file with `g` added to its pile; a readable file that is no audit input is an
-/// invalid input (`None`), an unreadable one misuse.
 fn view_of(path: &OsStr, g: &[u8]) -> Option<View> {
     let raw = read(path);
     let v = json::parse_tests_1_3(&raw).ok()?;
     read::load_view(&v, Some(g))
 }
 
-/// The enumeration of a `kit-verify` or `grant-package` path: a directory is walked (§4.1), a regular file read
-/// as a one-file kit (§4.1a); anything else is misuse. `Err` carries the `E_KIT_UNREADABLE` subject.
+fn notice_input_of(path: &OsStr) -> Option<Notices> {
+    let raw = read(path);
+    let v = json::parse_tests_1_3(&raw).ok()?;
+    read::load_notices(&v)
+}
+
 fn enumeration_of(path: &OsStr) -> Result<Enumeration, String> {
     let p = Path::new(path);
     match std::fs::metadata(p) {
@@ -167,43 +188,47 @@ fn main() {
             }
         }
         "grant-check" => {
-            let usage = "usage: zkk2 grant-check <grant-path> [--audit <f>] [--now <int>]";
+            let usage = "usage: zkk2 grant-check <grant-path> [--audit <f>] [--notices <f>] [--now <int>]";
             if rest.is_empty() {
                 die(usage);
             }
-            let (audit, now) = options(&rest[1..], true, usage);
+            let o = options(&rest[1..], true, usage);
             let g = read(&rest[0]);
-            let view = audit.as_deref().and_then(|a| view_of(a, &g));
-            emit(&read::grant_check(&g, view.as_ref(), now).result)
+            let view = o.audit.as_deref().and_then(|a| view_of(a, &g));
+            let notices = o.notices.as_deref().and_then(notice_input_of);
+            emit(&read::grant_check(&g, view.as_ref(), notices.as_ref(), o.now).result)
         }
         "chain-check" => {
             let usage = "usage: zkk2 chain-check <hops.json> [--now <int>]";
             if rest.is_empty() {
                 die(usage);
             }
-            let (_, now) = options(&rest[1..], false, usage);
+            let now = options(&rest[1..], false, usage).now;
             let raw = read(&rest[0]);
             let spec = json::parse_tests_1_3(&raw).unwrap_or_else(|_| die("<hops.json> is not readable JSON"));
             let items = spec.as_arr().unwrap_or_else(|| die("<hops.json> must be an array"));
-            let mut hops: Vec<(Vec<u8>, Option<View>)> = Vec::with_capacity(items.len());
+            let mut hops: Vec<read::Hop> = Vec::with_capacity(items.len());
             for h in items {
-                let shape = "each hop is {\"grant\":<path>,\"audit\":<path>|null}";
+                let shape = "each hop is {\"grant\":<path>,\"audit\":<path>|null,\"notices\":<path>|null}";
                 let Value::Obj(ms) = h else { die(shape) };
-                if ms.len() != 2 {
+                if ms.len() != 3 {
                     die(shape);
                 }
-                let grant = match h.member("grant") {
-                    Some(Value::Str(p)) => p.clone(),
-                    _ => die(shape),
-                };
-                let audit = match h.member("audit") {
+                let path_or_null = |k: &str| match h.member(k) {
                     Some(Value::Str(p)) => Some(p.clone()),
                     Some(Value::Null) => None,
                     _ => die(shape),
                 };
+                let grant = match h.member("grant") {
+                    Some(Value::Str(p)) => p.clone(),
+                    _ => die(shape),
+                };
+                let audit = path_or_null("audit");
+                let notices = path_or_null("notices");
                 let g = read(OsStr::new(&grant));
                 let view = audit.as_deref().and_then(|a| view_of(OsStr::new(a), &g));
-                hops.push((g, view));
+                let notices = notices.as_deref().and_then(|n| notice_input_of(OsStr::new(n)));
+                hops.push((g, view, notices));
             }
             emit(&read::chain_check(&hops, now))
         }

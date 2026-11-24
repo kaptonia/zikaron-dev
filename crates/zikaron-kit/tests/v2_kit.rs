@@ -1,6 +1,3 @@
-//! The `zikaron.kit/2` core and the read-by-spec entrance on the forms whose mishandling has a reader who pays
-//! for it. Each test names the form it guards and who is harmed when it goes wrong.
-
 use zikaron::cryptox;
 use zikaron::entry as v1;
 use zikaron::hexfmt;
@@ -75,7 +72,6 @@ fn anchor(hash: &str, block: u64, ts: u64, sender: u8) -> Value {
     ])
 }
 
-/// A covering basis (§7.2 check 4): one chain with a registry and the issuer as its sender.
 fn input(root: u8, pile: &[&Vec<u8>], anchors: Vec<Value>) -> Value {
     obj(vec![
         ("root", s(&addr(root))),
@@ -122,9 +118,6 @@ fn enumeration(pairs: Vec<(&str, Vec<u8>)>) -> Enumeration {
     pairs.into_iter().map(|(p, b)| (p.to_string(), b)).collect()
 }
 
-/// §7.2 over a ledger the issuer upgraded: a `zikaron/1` grant made before the upgrade stands in the old segment
-/// and is anchored there, so it checks `GREEN`. Victim: everyone holding a grant from before their issuer's
-/// upgrade (client requirement 3).
 #[test]
 fn an_old_grant_checks_green_after_its_issuer_upgrades() {
     let g1 = entry("zikaron/1", 1, "genesis", 0, None, obj(vec![("statement_md", s(""))]));
@@ -154,25 +147,20 @@ fn an_old_grant_checks_green_after_its_issuer_upgrades() {
     let inp = input(1, &[&g1, &close, &genesis], anchors);
     let view = read::load_view(&inp, Some(&grant)).expect("valid input");
     assert!(view.continued);
-    let r = read::grant_check(&grant, Some(&view), None).result;
+    let r = read::grant_check(&grant, Some(&view), None, None).result;
     assert_eq!(verdict(&r), "GREEN", "{:?}", states(&r));
 }
 
-/// §7.2 check 3 and §9: a `zikaron/1` grant under an audit that shows no continuation is `UNKNOWN`, never
-/// `GREEN` and never `FAIL`; the reader of an old ledger that never moved reads it under `zikaron.kit/1`.
-/// Victim: a holder of an old grant shown a verdict this law cannot give.
 #[test]
 fn an_old_grant_without_a_continuation_is_partial() {
     let g1 = entry("zikaron/1", 1, "genesis", 0, None, obj(vec![("statement_md", s(""))]));
     let grant = entry("zikaron/1", 1, "grant", 1, Some(&id(&g1)), grant_body(7));
     let view = read::load_view(&input(1, &[&g1], vec![anchor(&id(&grant), 1, 100, 1)]), Some(&grant)).expect("valid");
-    let r = read::grant_check(&grant, Some(&view), None).result;
+    let r = read::grant_check(&grant, Some(&view), None, None).result;
     assert_eq!(verdict(&r), "PARTIAL");
     assert_eq!(states(&r)[2], "UNKNOWN");
 }
 
-/// §5.2: a grant package whose manifest names no root and whose first hop carries no `ledger` is `E_GP_ROOT`; with
-/// a root it is `GP_OK` carrying that root. Victim: a recipient who would audit the issuer under a guessed root.
 #[test]
 fn a_grant_package_needs_a_root() {
     let g = entry("zikaron/2", 1, "grant", 1, Some(&h32("00")), grant_body(7));
@@ -204,7 +192,6 @@ fn a_grant_package_needs_a_root() {
     assert_eq!(ok.member("root").and_then(Value::as_str), Some(addr(1).as_str()));
 }
 
-/// A kit holding one directory original `dir` of one file, its `contents` row given by `row` over `(content, path)`.
 fn directory_kit(row: impl Fn(&str) -> Vec<Value>) -> Enumeration {
     let bytes = b"inside".to_vec();
     let file = kit::FileRow { path: "dir/a.txt".into(), sha256: id(&bytes), size: bytes.len() as u64, name_md: None };
@@ -229,9 +216,6 @@ fn contents_row(content: &str, name_md: Option<Value>) -> Value {
     obj(ms)
 }
 
-/// §4.3: a directory original's row carries its name, read by no predicate: any string passes, a slash, an empty
-/// name and `..` among them, and the digest still judges the bytes. Victim: whoever receives a kit whose folder
-/// name a reader refused, or restored as a path.
 #[test]
 fn a_directory_originals_row_carries_any_string_as_its_name() {
     for name in ["季度报告", "", ".", "..", "a/b"] {
@@ -244,9 +228,6 @@ fn a_directory_originals_row_carries_any_string_as_its_name() {
     assert_eq!(manifest.contents[0].name_md, None);
 }
 
-/// §4.3: the row is a closed form: a `name_md` that is no string, a foreign member beside it, or two rows of one
-/// `content` and `path`, whatever their names, fail `contents`. Victim: a reader handed one directory under two
-/// names.
 #[test]
 fn a_contents_row_outside_its_form_fails_contents() {
     let shapes: Vec<(&str, Box<dyn Fn(&str) -> Vec<Value>>)> = vec![
@@ -270,8 +251,6 @@ fn a_contents_row_outside_its_form_fails_contents() {
     }
 }
 
-/// §5.2 step 8, §5.3: a `GP_OK` result's row carries `content` and `path` and never the row's name; the name is in
-/// the manifest the reader holds. Victim: a reader of the verdict whose rows change members from row to row.
 #[test]
 fn a_grant_package_result_row_has_two_members() {
     let original = b"the work".to_vec();
@@ -305,9 +284,6 @@ fn a_grant_package_result_row_has_two_members() {
     assert_eq!(r.member("contents"), Some(&Value::Arr(vec![want])));
 }
 
-/// §10.3: a `zikaron.kit/1` manifest is refused by this law at `members` (it carries `proofs`), and the entrance
-/// sends it to the `zikaron.kit/1` core, which reads it. Victim: everyone who received a `0.1.x` record kit
-/// (client requirement 3).
 #[test]
 fn a_kit1_kit_is_read_by_kit1_and_refused_by_kit2() {
     let m1 = manifest("zikaron.kit/1", vec![("proofs", Value::Arr(vec![]))]);
@@ -320,8 +296,6 @@ fn a_kit1_kit_is_read_by_kit1_and_refused_by_kit2() {
     assert!(matches!(dispatch::read_kit(&en2), KitReading::Kit2(KitVerdict::Ok { .. })));
 }
 
-/// The entrance on a one-file kit: the layout is read once, and the manifest inside names the law (a `0.1.x`
-/// grant file is such a file with a `zikaron.kit/1` manifest). Victim: a holder of an old grant file.
 #[test]
 fn a_one_file_kit_is_read_under_the_law_its_manifest_names() {
     let one_file = |m: &[u8]| {
@@ -342,8 +316,6 @@ fn a_one_file_kit_is_read_under_the_law_its_manifest_names() {
     ));
 }
 
-/// The entrance on single documents: a fingerprint manifest or an acknowledgement goes to `zikaron.kit/1`'s
-/// check (read only); anything else is none of them. Victim: the holder of a `0.1.x` fingerprint manifest.
 #[test]
 fn old_documents_go_to_kit1() {
     let fpm = json::canon_bytes(&obj(vec![("spec", s("zikaron.fpm/1"))]));
@@ -353,9 +325,6 @@ fn old_documents_go_to_kit1() {
     assert!(dispatch::read_old_document(&manifest("zikaron.kit/2", vec![])).is_none());
 }
 
-/// §4.1a: items after the manifest in strictly ascending order; a repeat or a step back is unreadable at that
-/// item, a layout with no item at `.`. Victim: a recipient of a one-file kit whose items could otherwise be
-/// shadowed by a later copy.
 #[test]
 fn one_file_order_and_subjects() {
     let item = |p: &str, b: &[u8]| {
@@ -377,8 +346,6 @@ fn one_file_order_and_subjects() {
     assert_eq!(kit::parse_one_file(b"zikaron-kit-file/1\n"), Err(".".to_string()));
 }
 
-/// §1 `accept` by spec: a `zikaron/1` grant is accepted and a badge of it decodes (§3.2), so old badges still
-/// scan. Victim: a customer scanning a badge issued before the upgrade.
 #[test]
 fn an_old_badge_still_decodes() {
     let g = entry("zikaron/1", 1, "grant", 1, Some(&h32("00")), grant_body(7));

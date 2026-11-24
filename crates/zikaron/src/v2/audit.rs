@@ -1,11 +1,3 @@
-//! The audit of `zikaron/2` (law §7, §8, §9.4, §12.6): retirement, timeliness and lineage (§7.4), the input and
-//! its trim (§8.1), the walk closed by a migration (§8.2), equivocation (§8.4), the two-way reconciliation
-//! (§8.5), the report and label (§8.6), the basis (§9.4), and the continuation of a `zikaron/1` ledger
-//! (§12.6), whose old segment is handed whole to the frozen `zikaron/1` core ([`crate::audit`]) and read back
-//! from its report.
-//!
-//! Input and report shapes follow `zk2 audit` in `base/zikaron-conformance/HARNESS2.md`.
-
 use super::entry::{self as e2, Entry};
 use super::tokens::{self as t2, EntryType, Key, Label};
 use crate::audit as v1audit;
@@ -16,7 +8,6 @@ use crate::tokens::{EntryType as V1Type, FindingName, Token, Verdict};
 use crate::trace;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// An anchor record of law §9.2, its seven members in their stated forms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchorRec {
     pub chain_id: u64,
@@ -29,13 +20,11 @@ pub struct AnchorRec {
 }
 
 impl AnchorRec {
-    /// §9.4: the anchor set holds at most one record per `(chainId, blockNumber, tx, hash)`.
     fn key(&self) -> (u64, u64, String, String) {
         (self.chain_id, self.block_number, self.tx.clone(), self.hash.clone())
     }
 }
 
-/// One `chains` object of a §9.4 basis.
 struct ChainWindow {
     chain_id: u64,
     from: u64,
@@ -44,7 +33,6 @@ struct ChainWindow {
     senders: Vec<String>,
 }
 
-/// The three inputs of law §8 (root, pile, anchor set) with the basis that produced the anchor set.
 pub struct Inputs {
     pub root: String,
     pub pile: Vec<Vec<u8>>,
@@ -52,7 +40,6 @@ pub struct Inputs {
     pub basis: Value,
 }
 
-/// Every report object is built here: keys come only from [`Key`].
 fn obj(members: Vec<(Key, Value)>) -> Value {
     Value::Obj(members.into_iter().map(|(k, v)| (k.as_str().to_string(), v)).collect())
 }
@@ -61,7 +48,6 @@ fn s(v: &str) -> Value {
     Value::Str(v.to_string())
 }
 
-/// The no-label object of law §8.6: the inputs are not a `zikaron/2` audit input under §9.4.
 pub fn no_label() -> Value {
     obj(vec![(Key::Ok, Value::Bool(false)), (Key::Reason, s(t2::NO_LABEL))])
 }
@@ -74,7 +60,6 @@ fn hex32_of(v: Option<&Value>) -> Option<String> {
     v?.as_str().filter(|x| hexfmt::is_hex32(x)).map(str::to_string)
 }
 
-/// An object whose member set is exactly `keys` (§9.4 arity closure); its members in `keys` order.
 fn exact<'a>(v: &'a Value, keys: &[&str]) -> Option<Vec<&'a Value>> {
     let ms = match v {
         Value::Obj(ms) => ms,
@@ -86,7 +71,6 @@ fn exact<'a>(v: &'a Value, keys: &[&str]) -> Option<Vec<&'a Value>> {
     keys.iter().map(|k| v.member(k)).collect()
 }
 
-/// A hex20 table of §9.4: every element hex20, bytewise strictly ascending (so no repeat).
 fn hex20_table(v: &Value) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for a in v.as_arr()? {
@@ -99,9 +83,6 @@ fn hex20_table(v: &Value) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Law §9.4 [C]: a basis is an object with exactly `chains`, each element an object with exactly its five
-/// members in their forms, `fromBlock` ≤ `toBlock`, ordered by `(chainId, fromBlock)` strictly ascending, one
-/// chain's windows not overlapping, adjacent windows of one chain differing in `registries` or `senders`.
 fn check_basis(b: &Value) -> Option<Vec<ChainWindow>> {
     let [chains] = exact(b, &["chains"])?[..] else { return None };
     let mut out: Vec<ChainWindow> = Vec::new();
@@ -138,8 +119,6 @@ fn check_basis(b: &Value) -> Option<Vec<ChainWindow>> {
     Some(out)
 }
 
-/// Law §9.4: some one `chains` object of the record's chain holds its block in range and its sender in
-/// `senders`.
 fn reaches(chains: &[ChainWindow], a: &AnchorRec) -> bool {
     chains.iter().any(|w| {
         w.chain_id == a.chain_id
@@ -149,8 +128,6 @@ fn reaches(chains: &[ChainWindow], a: &AnchorRec) -> bool {
     })
 }
 
-/// The audit input of HARNESS2 read under §9.4: an object carrying `root`, `pile`, `anchors` and `basis` (open:
-/// other members are not read); `None` is no label. Records agreeing on all seven members are one record.
 pub fn read_inputs(v: &Value) -> Option<Inputs> {
     if !v.is_obj() {
         return None;
@@ -204,8 +181,6 @@ fn eid_hex(b: &[u8]) -> String {
     hexfmt::encode(&v1entry::entry_id(b))
 }
 
-/// What one law's §4.3 makes of a pile (§8.1): byte-identical copies collapse to one; the byte strings that
-/// pass, in pile order, and the `entry_id`s of those that fail with their tokens.
 struct Parsed<E> {
     entries: Vec<E>,
     malformed: BTreeMap<String, Token>,
@@ -229,8 +204,6 @@ fn parse_pile<E>(pile: &[Vec<u8>], check: impl Fn(&[u8]) -> Result<E, Token>) ->
     Parsed { entries, malformed }
 }
 
-/// The ids on `start`'s line: `start`, then along `prev` through the held entries `by_id`, stopping where no
-/// held entry matches (§7.4, §12.6).
 fn line<'a, E>(start: &'a E, by_id: &HashMap<&str, &'a E>, id: impl Fn(&E) -> &str, prev: impl Fn(&E) -> Option<&str>) -> Vec<&'a E> {
     let mut out: Vec<&'a E> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -253,19 +226,12 @@ fn succession_to(e: &Entry) -> Option<&str> {
     e.body.member("to").and_then(Value::as_str)
 }
 
-// ───────────────────────── §7.4 ─────────────────────────
-
-/// A key's handing off as §7.4 reads it: its retirement and, at that second, its retiring seq.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Retirement {
-    /// The smallest `blockTimestamp` of the records, any sender and any verdict, whose `hash` is the `entry_id` of
-    /// a byte string of the segment's pile passing §4.3 that is a `succession` or a `migration` signed by the key.
     pub at: u64,
-    /// The smallest `seq` among those byte strings that a record of the second `at` anchors.
     pub seq: u64,
 }
 
-/// The retirement of every key the anchor set retires (§7.4), on any chain.
 pub fn retirements(entries: &[Entry], anchors: &[AnchorRec]) -> HashMap<String, Retirement> {
     let by_id: HashMap<&str, &Entry> = entries.iter().map(|e| (e.id_hex.as_str(), e)).collect();
     let mut ret: HashMap<String, Retirement> = HashMap::new();
@@ -281,18 +247,13 @@ pub fn retirements(entries: &[Entry], anchors: &[AnchorRec]) -> HashMap<String, 
 }
 
 impl Retirement {
-    /// The earlier second and, within one second, the lower seq.
     fn min_by_key_pair(self, o: Retirement) -> Retirement {
         if (o.at, o.seq) < (self.at, self.seq) { o } else { self }
     }
 }
 
-/// The timely entries (§7.4): an entry whose author has no retirement, or one reachable along `prev` (through
-/// the pile's entries, whatever their author) from an entry some record, any sender and verdict, anchors earlier
-/// than that retirement, or in its own second while the entry sits at or below the retiring seq.
 pub fn timely_set(entries: &[Entry], anchors: &[AnchorRec], ret: &HashMap<String, Retirement>) -> HashSet<String> {
     let by_id: HashMap<&str, &Entry> = entries.iter().map(|e| (e.id_hex.as_str(), e)).collect();
-    // The earliest record of each anchored entry, then that bound carried down its line.
     let mut first: HashMap<&str, u64> = HashMap::new();
     for a in anchors {
         if let Some((k, _)) = by_id.get_key_value(a.hash.as_str()) {
@@ -317,8 +278,6 @@ pub fn timely_set(entries: &[Entry], anchors: &[AnchorRec], ret: &HashMap<String
         .collect()
 }
 
-/// The lineage (§7.4): the least fixpoint seeded with `seed` and extended by the `to` of every timely
-/// succession whose author is already in it.
 pub fn lineage(seed: &str, entries: &[Entry], timely: &HashSet<String>) -> BTreeSet<String> {
     let mut lin: BTreeSet<String> = BTreeSet::new();
     lin.insert(seed.to_string());
@@ -337,17 +296,12 @@ pub fn lineage(seed: &str, entries: &[Entry], timely: &HashSet<String>) -> BTree
     }
 }
 
-/// §7.4, asked of a record's `sender` (§8.1): the sender has retired at a record later than its retirement, and at
-/// a record of that second anchoring a byte string passing §4.3 that it signed above its retiring seq.
 fn has_retired(a: &AnchorRec, ret: &HashMap<String, Retirement>, by_id: &HashMap<&str, &Entry>) -> bool {
     let Some(r) = ret.get(&a.sender) else { return false };
     a.block_timestamp > r.at
         || (a.block_timestamp == r.at && by_id.get(a.hash.as_str()).is_some_and(|e| e.author == a.sender && e.seq > r.seq))
 }
 
-// ───────────────────────── §8.2, §8.4 ─────────────────────────
-
-/// One finding of §8.2 or §8.4 with its four sort keys (§8.6 item 3).
 struct Finding {
     position: u64,
     name: FindingName,
@@ -374,10 +328,6 @@ impl Finding {
     }
 }
 
-/// The walk of §8.2 over the ledger in `(seq, entry_id)` order, from `auth(0)` = `seed`: `SEQ_GAP`,
-/// `PREV_MISMATCH`, `AUTHORITY_MISMATCH`, `ROOT_MISMATCH` in that order per visit; after each position, a
-/// migration by the key in office closes the ledger, else the bytewise-smallest succession by it moves the
-/// seat. Returns the findings and whether any gap was recorded.
 fn walk(seed: &str, order: &[&Entry]) -> (Vec<Finding>, bool) {
     let mut by_seq: HashMap<u64, Vec<&str>> = HashMap::new();
     for e in order {
@@ -469,8 +419,6 @@ fn walk(seed: &str, order: &[&Entry]) -> (Vec<Finding>, bool) {
     (findings, gap)
 }
 
-/// §8.4: one hard finding per unordered pair of ledger entries with different ids sharing a `seq` or a non-null
-/// `prev`.
 fn equivocations(order: &[&Entry]) -> Vec<Finding> {
     let mut out = Vec::new();
     for a in 0..order.len() {
@@ -497,18 +445,10 @@ fn equivocations(order: &[&Entry]) -> Vec<Finding> {
     out
 }
 
-// ───────────────────────── §8.1 to §8.6 over one segment ─────────────────────────
-
-/// What the audit of the segment this law reads decided, kept for a client law that reads beside the report
-/// (`zikaron.kit/2` §1 `audit(I)`, §6).
 pub struct Segment {
-    /// `auth(0)`: the root, or the continuation's `author` (§7.3).
     pub seed: String,
-    /// The ledger entries of §8.1, in `(seq, entry_id)` order.
     pub ledger: Vec<Entry>,
-    /// The lineage of §7.4.
     pub lineage: BTreeSet<String>,
-    /// The anchor records the trim of §8.1 keeps (every verdict).
     pub kept: Vec<AnchorRec>,
     pub label: Label,
 }
@@ -517,8 +457,6 @@ fn by_block(a: &&AnchorRec, b: &&AnchorRec) -> std::cmp::Ordering {
     (a.chain_id, a.block_number, a.tx.as_bytes()).cmp(&(b.chain_id, b.block_number, b.tx.as_bytes()))
 }
 
-/// §8.1 to §8.6 over one segment's pile and records, read from `seed`; `whole_pile_ids` are the ids of the
-/// whole pile as received, which §8.6 item 15 rule 2 reads (§12.6).
 fn audit_segment(
     root: &str,
     seed: &str,
@@ -578,7 +516,6 @@ fn audit_segment(
                 .collect(),
         )
     };
-    // §8.5 forward (item 4) and the entries it found (item 5); backward (item 6).
     let missing: Vec<Value> = counted_hashes
         .iter()
         .filter(|h| !have.contains(*h))
@@ -651,7 +588,6 @@ fn audit_segment(
         })
         .collect();
 
-    // §8.6 item 15.
     let unproven_open = unproven.iter().any(|a| !whole_pile_ids.contains(&a.hash) && !counted_hashes.contains(a.hash.as_str()));
     let label = if any_hard {
         Label::BrokenChain
@@ -691,26 +627,15 @@ fn audit_segment(
     (report, seg)
 }
 
-// ───────────────────────── §12.6 ─────────────────────────
-
-/// The old segment of §12.6 as the audit decided it for one candidate.
 pub struct OldSegment {
-    /// The old byte strings.
     pub bytes: BTreeSet<Vec<u8>>,
-    /// The old records.
     pub records: Vec<AnchorRec>,
-    /// The `zikaron/1` report of the old segment, as the frozen core wrote it.
     pub report: Value,
-    /// The old byte strings passing `zikaron/1` §4.3, in byte order.
     pub entries: Vec<v1entry::Entry>,
-    /// The `zikaron/1` lineage of the old byte strings (`zikaron/1` §7.4, decided by the bytes alone).
     pub lineage: BTreeSet<String>,
-    /// The old ledger (`zikaron/1` §8.1 over the old byte strings, reading no record): its ids.
     pub ledger: BTreeSet<String>,
 }
 
-/// The continuation of §12.6: the selected genesis, the closing `zikaron/1` succession it names, the cut, and
-/// the old segment.
 pub struct Continuation {
     pub genesis: Entry,
     pub succession: v1entry::Entry,
@@ -730,9 +655,6 @@ fn rec_value(a: &AnchorRec) -> Value {
     ])
 }
 
-/// The old segment handed to the frozen `zikaron/1` core as its audit input (HARNESS `zk1 audit`): the root,
-/// the old byte strings, the given records, the empty unavailable and evidence sets, and the basis spelled with
-/// empty `bareTx` and `adoptionChains` (§12.6). `None` is that core's no label.
 fn v1_audit(root: &str, old: &BTreeSet<Vec<u8>>, recs: &[AnchorRec], basis: &Value) -> Option<v1audit::Outcome> {
     let chains = basis.member("chains")?.clone();
     let input = Value::Obj(vec![
@@ -753,7 +675,6 @@ fn v1_audit(root: &str, old: &BTreeSet<Vec<u8>>, recs: &[AnchorRec], basis: &Val
     v1audit::audit_full(&input)
 }
 
-/// The `zikaron/1` entries on `start`'s line along `prev` through the held `zikaron/1` entries.
 fn v1_line<'a>(start: &'a v1entry::Entry, by_id: &HashMap<String, &'a v1entry::Entry>) -> Vec<&'a v1entry::Entry> {
     let mut out = Vec::new();
     let mut seen: HashSet<[u8; 32]> = HashSet::new();
@@ -768,7 +689,6 @@ fn v1_line<'a>(start: &'a v1entry::Entry, by_id: &HashMap<String, &'a v1entry::E
     out
 }
 
-/// The `zikaron/1` entries of the whole pile: by bytes and by id.
 struct V1Pile<'a> {
     by_raw: HashMap<&'a [u8], v1entry::Entry>,
     by_id: HashMap<String, &'a [u8]>,
@@ -798,10 +718,6 @@ impl<'a> V1Pile<'a> {
     }
 }
 
-/// The old segment of §12.6 for a candidate's succession `sx` and cut: the old byte strings (`sx`'s line, every
-/// pile byte string some record at or before the cut anchors, and the `zikaron/1` lines of those that pass
-/// that law), the old ledger the frozen core draws from them (bytes alone), the old records (at or before the
-/// cut, or anchoring an old ledger entry whatever their time), and that core's report over them.
 fn old_segment(
     root: &str,
     pile: &[Vec<u8>],
@@ -844,8 +760,6 @@ fn old_segment(
     })
 }
 
-/// §12.6: the continuation of `root` among its candidates (smallest cut, then bytewise-smallest genesis id),
-/// or `Ok(None)` where the root has no candidate; `Err(())` where the frozen core returns no label.
 fn find_continuation(
     inp: &Inputs,
     v2_entries: &[Entry],
@@ -875,7 +789,6 @@ fn find_continuation(
         }
         let Some(recs) = by_hash.get(sx.id_hex().as_str()) else { continue };
         let Some(cut) = recs.iter().map(|a| a.block_timestamp).min() else { continue };
-        // A key whose handing off under `zikaron/1` a record earlier than the cut anchors closes nothing.
         let handed_off = v1.by_raw.values().any(|e| {
             e.kind == V1Type::Succession
                 && e.author == sx.author
@@ -886,7 +799,6 @@ fn find_continuation(
             continue;
         }
         let old = old_segment(&inp.root, &inp.pile, &inp.anchors, &inp.basis, sx, cut, v1).ok_or(())?;
-        // `s` is in the candidate's old ledger.
         if !old.ledger.contains(&sx.id_hex()) {
             continue;
         }
@@ -901,21 +813,15 @@ fn find_continuation(
     Ok(best)
 }
 
-// ───────────────────────── the audit ─────────────────────────
-
-/// Everything the audit produced: the report, and what a client law reads beside it (`zikaron.kit/2` §1).
 pub struct Outcome {
     pub report: Value,
     pub root: String,
     pub basis: Value,
-    /// The label of item 15, over both reports for a continued ledger.
     pub label: Label,
-    /// The segment this law reads: the whole input, or the new segment of §12.6.
     pub new: Segment,
     pub continuation: Option<Continuation>,
 }
 
-/// The audit (§8): three inputs in, report out. An input outside §9.4 gets no label.
 pub fn audit(input: &Value) -> Value {
     match audit_full(input) {
         Some(o) => o.report,
@@ -923,7 +829,6 @@ pub fn audit(input: &Value) -> Value {
     }
 }
 
-/// The audit, returning what a client law reads beside the report; `None` is no label.
 pub fn audit_full(input: &Value) -> Option<Outcome> {
     trace::mark(t2::K3);
     let inp = read_inputs(input)?;
@@ -935,8 +840,6 @@ pub fn audit_full(input: &Value) -> Option<Outcome> {
         let (report, new) = audit_segment(&inp.root, &inp.root, &inp.pile, &inp.anchors, &inp.basis, Value::Null, &whole_ids);
         return Some(Outcome { label: new.label, report, root: inp.root, basis: inp.basis, new, continuation: None });
     };
-    // The new segment: every byte string that is not an old byte string passing `zikaron/1` §4.3, and every
-    // record that is no old record.
     let new_pile: Vec<Vec<u8>> = inp
         .pile
         .iter()

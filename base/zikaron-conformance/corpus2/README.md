@@ -22,7 +22,7 @@ and sec 4.3 decision order and this law's sec 8 walk are implemented inside
 
 ## Layout
 
-- `canon/` (3531 files, one per case) - byte strings for `zk2 check <path>` and
+- `canon/` (3550 files, one per case) - byte strings for `zk2 check <path>` and
   `zk2 canon <path>`. Every file is raw bytes; many are not valid UTF-8 and
   most are not valid JSON, which is the point.
 - `sign/` (38 cases, two files each) - `sNNN_*.bin` holds an object for
@@ -32,7 +32,7 @@ and sec 4.3 decision order and this law's sec 8 walk are implemented inside
   signed as HARNESS2.md says. The sibling `sNNN_*.meta.json` names the
   private key and, where the case passes one, the domain, for `zk2 sign
   <privkey-hex> <path> [domain]`.
-- `audit/` (843 cases, two files each) - `aNNN_*.json` is one `zk2 audit
+- `audit/` (867 cases, two files each) - `aNNN_*.json` is one `zk2 audit
   <path>` input in the HARNESS2.md format; the sibling `aNNN_*.note` says
   what the scenario probes.
 - misuse cases (category `misuse`, no files of their own) - argument vectors

@@ -1,6 +1,3 @@
-//! The exit gate's question and its count of what a home lacks, and the key in office of a ledger this
-//! machine holds: each laid here once, for the desktop and the command line alike.
-
 use zikaron::json::Value;
 use zikaron_glue::book::{self, Law};
 
@@ -19,7 +16,6 @@ fn genesis(key: &[u8; 32]) -> Vec<u8> {
     genesis_under(Law::Two, key)
 }
 
-/// A `zikaron/1` entry of this key: bytes the new law lists as `MALFORMED`.
 fn old_entry(key: &[u8; 32]) -> Vec<u8> {
     genesis_under(Law::One, key)
 }
@@ -66,8 +62,6 @@ fn bare(x: &str) -> String {
     x.trim_start_matches("0x").to_ascii_lowercase()
 }
 
-/// What a home lacks is what the audit counts: an anchor of the lineage with no entry here is missing; one the lineage
-/// trim discards (a stranger's) is not, unless it is the identity's own key outside this ledger's lineage.
 #[test]
 fn the_gate_counts_missing_as_the_audit_does() {
     let g = genesis(&A);
@@ -84,18 +78,11 @@ fn the_gate_counts_missing_as_the_audit_does() {
     assert_eq!(missing, vec![bare(&lost)], "the lineage's anchor without an entry, never the stranger's");
     let own = zikaron_send::gate::missing_of(&[g.clone()], &frag, &[&addr(&S)], &anchored, &verified);
     assert_eq!(own, vec![bare(&lost), bare(&stray)], "the identity's own key outside the lineage counts");
-    // A copy from before the key changed: the key the book names in this key's place, outside this copy's lineage, says
-    // the ledger went on elsewhere (a backup restored, a second machine). The identity's own key, in the lineage, says
-    // nothing more. Victim: whoever writes on that copy and sees a clean ledger, while every reader discards it.
     let moved = zikaron_send::gate::missing_of(&[g], &frag, &[&addr(&A), &addr(&S)], &anchored, &verified);
     assert_eq!(moved, vec![bare(&lost), bare(&stray)], "the book's key outside the lineage counts");
     assert_eq!(zikaron_send::gate::missing_of(&[], &frag, &[&addr(&A)], &anchored, &[]), anchored, "no ledger yet: every anchor read");
 }
 
-/// An anchor whose bytes this home holds is nothing to fetch, whatever the audit makes of them: a `zikaron/1` entry a second
-/// machine still on 0.1.x wrote and anchored stands in `MISSING` for good, and its bytes fetched change nothing. An anchor
-/// with no bytes here is still missing. Victim: whoever upgraded a ledger another machine still writes, its home read-only
-/// for good and told to fetch what it holds.
 #[test]
 fn an_anchor_whose_bytes_are_here_is_not_missing() {
     let g = genesis(&A);
@@ -110,8 +97,6 @@ fn an_anchor_whose_bytes_are_here_is_not_missing() {
     assert_eq!(zikaron_send::gate::missing_of(&[g], &frag, &[], &anchored, &[]), anchored, "without its bytes it is missing");
 }
 
-/// The gate's question is every chain of the basis, each with the registry and start block the home reads it with; the
-/// anchoring chain must have a node, an earlier one may have none (it is named unread when read).
 #[test]
 fn the_gate_asks_every_chain_of_the_basis() {
     use zikaron_seal::ground::{Earlier, Ground};
@@ -120,11 +105,11 @@ fn the_gate_asks_every_chain_of_the_basis() {
     let ask = zikaron_send::gate::ask("/h".into(), &ground, &eps, None).expect("asked");
     let lanes: Vec<(u64, [u8; 20], u64, usize)> = ask.lanes.iter().map(|l| (l.chain, l.registry, l.from_block, l.eps.len())).collect();
     assert_eq!(lanes, vec![(2, [0x22; 20], 50, 1), (1, [0x11; 20], 5, 0)]);
-    assert_eq!((ask.from_block_of(1), ask.from_block_of(2), ask.from_block_of(9)), (5, 50, 50), "a batch's chain is asked from that chain's start");
+    assert_eq!((ask.from_block_of(1), ask.from_block_of(2)), (Some(5), Some(50)), "a batch's chain is asked from that chain's start");
+    assert_eq!(ask.from_block_of(9), None, "a chain the basis does not name has no start, never another chain's");
     assert!(zikaron_send::gate::ask("/h".into(), &ground, &[], None).is_err(), "no node of the anchoring chain");
 }
 
-/// The key in office of a ledger this machine holds: a seat's, else a kept ledger's as the one reading reads it; none.
 #[test]
 fn a_held_ledger_names_its_key_in_office() {
     let root = zikaron::cryptox::address_of_privkey(&A).expect("root");
@@ -132,4 +117,21 @@ fn a_held_ledger_names_its_key_in_office() {
     assert_eq!(zikaron_send::recipient::held(&root, &[(root, other)], &[]), Some(other), "a seat's key in office");
     assert_eq!(zikaron_send::recipient::held(&root, &[], &[vec![genesis(&A)]]), Some(root), "a kept ledger's");
     assert_eq!(zikaron_send::recipient::held(&other, &[], &[vec![genesis(&A)]]), None, "none held");
+}
+
+#[test]
+fn an_anchor_of_the_identitys_key_outside_the_lineage_is_missing_for_the_gate_alone() {
+    let g = genesis(&A);
+    let mine = book::entry_id(&g);
+    let stray = format!("0x{}", "88".repeat(32));
+    let mut senders = vec![addr(&A), addr(&S)];
+    senders.sort();
+    let frag = fragment(vec![record(&zikaron::hexfmt::encode(&mine), 1, &addr(&A)), record(&stray, 3, &addr(&S))], &senders);
+    let read = book::read(&[g.clone()], &frag).expect("reads");
+    assert!(read.rows("missing").is_empty() && read.rows("unproven").is_empty(), "the ledger reading misses nothing");
+    let mut anchored = vec![bare(&zikaron::hexfmt::encode(&mine)), bare(&stray)];
+    anchored.sort();
+    let verified = vec![bare(&zikaron::hexfmt::encode(&mine))];
+    assert!(zikaron_send::gate::missing_of(&[g.clone()], &frag, &[], &anchored, &verified).is_empty(), "no owner outside: nothing lacked");
+    assert_eq!(zikaron_send::gate::missing_of(&[g], &frag, &[&addr(&S)], &anchored, &verified), vec![bare(&stray)], "the gate names it");
 }

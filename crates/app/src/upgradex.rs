@@ -1,45 +1,19 @@
-//! Moving a seat's `zikaron/1` ledger to `zikaron/2` (law §12.6, §5.7), one step at a time, each step judged from
-//! the ledger and the chain as they stand and never from a note of how far it got: a run cut short anywhere is
-//! taken up from the same reading, and nothing is signed or sent twice.
-//!
-//! 1. Every old ledger entry anchored (queued and sent; the queue takes them in ledger order).
-//! 2. The `zikaron/1` succession that closes the ledger, written by the key in office to itself
-//!    (`book::next_move`, the reading `migrate` takes too), anchored alone, and read on chain.
-//! 3. The `zikaron/2` genesis continuing it, anchored only once the chain's head is later in time than the
-//!    closing succession's record (the sender's fence), and read on chain: the ledger reads continued.
-//! 4. Continued: every write is `zikaron/2` from then on.
-//!
-//! A key in office that handed the seat to another key under `zikaron/1`, or that is not the key in office, closes
-//! nothing (law §12.6): the upgrade is refused with the way out.
-
 use zikaron::json::Value;
 use zikaron_glue::book::{self, Form, Kind, Law};
 
-/// Where a seat's upgrade stands. Closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// Nothing to move: a `zikaron/2` ledger from its genesis, or no ledger, or no key here.
     Nothing,
-    /// The key here cannot close the ledger: it handed the seat to another key under `zikaron/1` (or is not the
-    /// key in office). Refused; the way out is to hand the seat, under `zikaron/1`, to a key that never held it and
-    /// move from that key.
     Handed,
-    /// Step 1: this many old ledger entries are not anchored yet.
     Anchor { owed: usize },
-    /// Step 2: the closing succession is to be written.
     Close,
-    /// Step 2: the closing succession (its id) is written and not yet read on chain.
     Closing { id: String },
-    /// Step 3: the genesis continuing it is to be written.
     Genesis,
-    /// Step 3: the genesis (its id) is written and not yet on chain.
     Continuing { id: String },
-    /// Step 4: the ledger reads continued and its genesis is on chain.
     Done,
 }
 
 impl Stage {
-    /// The step it is at (1 to 4); `None` with nothing to move or refused.
     pub fn step(&self) -> Option<usize> {
         match self {
             Stage::Nothing | Stage::Handed => None,
@@ -50,12 +24,10 @@ impl Stage {
         }
     }
 
-    /// Whether the seat still has an upgrade before it (the wizard comes up for it).
     pub fn pending(&self) -> bool {
         !matches!(self, Stage::Nothing | Stage::Done)
     }
 
-    /// The machine name, as the door hands it on.
     pub fn as_str(&self) -> &'static str {
         match self {
             Stage::Nothing => "nothing",
@@ -70,11 +42,57 @@ impl Stage {
     }
 }
 
-/// Where the upgrade of the ledger `items` stands for `me` (the key in office here), under the chain records of
-/// `fragment` (the last self-audit's; none read: no record). An entry counts as anchored only where a counted
-/// record of the reading anchors it.
-pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>) -> Stage {
-    // A ledger with no `zikaron/1` entry has nothing to move: answered without reading it through both laws.
+fn on_chain(read: &book::Ledger, queue: &crate::queue::Queue) -> crate::chainx::OnChain {
+    crate::chainx::OnChain::of(read.anchored_ids().into_iter().map(|id| (None, id)), queue)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leg {
+    Unsent,
+    Out,
+}
+
+pub fn leg(stage: &Stage, queue: &crate::queue::Queue) -> Option<Leg> {
+    let (Stage::Closing { id } | Stage::Continuing { id }) = stage else { return None };
+    let rows: Vec<&crate::queue::Queued> = queue.items.iter().filter(|q| q.id.eq_ignore_ascii_case(id)).collect();
+    let out = !rows.is_empty() && rows.iter().all(|q| matches!(q.step, crate::queue::Step::Submitted { .. } | crate::queue::Step::Resent { .. }));
+    Some(if out { Leg::Out } else { Leg::Unsent })
+}
+
+pub fn sends_from(stage: &Stage, chains: usize, leg: Option<Leg>) -> Vec<(usize, usize)> {
+    let out = leg == Some(Leg::Out);
+    match stage {
+        Stage::Anchor { owed } => vec![(*owed, 1), (1, chains), (1, 1)],
+        Stage::Close => vec![(1, chains), (1, 1)],
+        Stage::Closing { .. } if out => vec![(1, 1)],
+        Stage::Closing { .. } => vec![(1, chains), (1, 1)],
+        Stage::Genesis => vec![(1, 1)],
+        Stage::Continuing { .. } if out => Vec::new(),
+        Stage::Continuing { .. } => vec![(1, 1)],
+        Stage::Nothing | Stage::Handed | Stage::Done => Vec::new(),
+    }
+}
+
+pub fn known(read: bool, leg: Option<Leg>) -> bool {
+    read || leg == Some(Leg::Unsent)
+}
+
+pub fn cost_now(stage: &Stage, known: bool, leg: Option<Leg>, cost: Option<&(Stage, usize, u128)>) -> Option<(usize, u128)> {
+    if leg == Some(Leg::Out) && matches!(stage, Stage::Continuing { .. }) {
+        return Some((0, 0));
+    }
+    cost.filter(|(s, _, _)| known && s == stage).map(|(_, txs, wei)| (*txs, *wei))
+}
+
+pub fn leg_words(leg: Leg, early: bool) -> crate::lang::Key {
+    match (leg, early) {
+        (_, true) => crate::lang::Key::UpWaitBlock,
+        (Leg::Unsent, false) => crate::lang::Key::UpUnsent,
+        (Leg::Out, false) => crate::lang::Key::UpWaiting,
+    }
+}
+
+pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>, queue: &crate::queue::Queue) -> Stage {
     if !items.iter().any(|b| book::check(b).is_ok_and(|e| e.law == Law::One)) {
         return Stage::Nothing;
     }
@@ -82,13 +100,11 @@ pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>) -> S
     let Ok(read) = book::read(items, fragment.unwrap_or(&empty)) else { return Stage::Nothing };
     match read.form {
         Form::New => return Stage::Nothing,
-        // Continued once the closing succession is on chain; done once the genesis is too (its record, later than
-        // the cut, is the new segment's).
         Form::Continued => {
-            let anchored = read.anchored_ids();
+            let on = on_chain(&read, queue);
             let genesis = read.entries[read.old_len..].iter().find(|e| e.seq == 0 && e.kind == Kind::Genesis).map(|e| e.id_hex());
             return match genesis {
-                Some(id) if !anchored.contains(&id.to_ascii_lowercase()) => Stage::Continuing { id },
+                Some(id) if !on.anywhere(&id) => Stage::Continuing { id },
                 _ => Stage::Done,
             };
         }
@@ -99,8 +115,8 @@ pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>) -> S
     if read.handed_off_old(me) || !in_office {
         return Stage::Handed;
     }
-    let anchored = read.anchored_ids();
-    let on_chain = |id: &str| anchored.contains(&id.to_ascii_lowercase());
+    let on = on_chain(&read, queue);
+    let on_chain = |id: &str| on.anywhere(id);
     let closing = read.closing_by(me).map(|e| e.id_hex());
     let owed = read.entries[..read.old_len].iter().filter(|e| Some(e.id_hex()) != closing && !on_chain(&e.id_hex())).count();
     if owed > 0 {
@@ -116,7 +132,6 @@ pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>) -> S
     }
 }
 
-/// The key in office over the old segment: the `zikaron/1` lineage's last `to`, its root without a succession.
 fn office_of_old(read: &book::Ledger) -> Option<String> {
     let old = &read.entries[..read.old_len];
     let mut at = old.iter().find(|e| e.seq == 0 && e.kind == Kind::Genesis)?.author.clone();
@@ -132,7 +147,6 @@ fn office_of_old(read: &book::Ledger) -> Option<String> {
     Some(at)
 }
 
-/// The id of the `zikaron/2` genesis in `items` that continues `root` from `closing`, when one is there.
 pub fn genesis_of(items: &[Vec<u8>], root: &str, closing: &str) -> Option<String> {
     items
         .iter()
@@ -142,19 +156,101 @@ pub fn genesis_of(items: &[Vec<u8>], root: &str, closing: &str) -> Option<String
         .map(|e| e.id_hex())
 }
 
-/// The ids of the old ledger entries not anchored yet (step 1's queue), the closing succession apart.
-pub fn owed(items: &[Vec<u8>], fragment: Option<&Value>, me: &str) -> Vec<String> {
+pub fn owed(items: &[Vec<u8>], fragment: Option<&Value>, me: &str, queue: &crate::queue::Queue) -> Vec<String> {
     let empty = book::empty_fragment();
     let Ok(read) = book::read(items, fragment.unwrap_or(&empty)) else { return Vec::new() };
-    let anchored = read.anchored_ids();
+    let on = on_chain(&read, queue);
     let closing = read.closing_by(me).map(|e| e.id_hex());
     read.entries[..read.old_len]
         .iter()
         .map(|e| e.id_hex())
-        .filter(|id| Some(id) != closing.as_ref() && !anchored.contains(&id.to_ascii_lowercase()))
+        .filter(|id| Some(id) != closing.as_ref() && !on.anywhere(id))
         .collect()
 }
 
-/// The kinds of work the confirmed upgrade starts by itself (`Win::upgrade_walk`): an estimate, a send, a read of the
-/// chain. A refusal of any of them stops the walk, a fence not yet passed alone excepted.
 pub const WALKED: [crate::task::Kind; 3] = [crate::task::Kind::Gas, crate::task::Kind::Anchor, crate::task::Kind::Audit];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_upgrade_still_sends_is_its_stages_own() {
+        let id = || "0xab".to_string();
+        let count = |s: &Stage, leg: Option<Leg>| sends_from(s, 2, leg).iter().map(|(_, n)| n).sum::<usize>();
+        assert_eq!(sends_from(&Stage::Anchor { owed: 4 }, 2, None), [(4, 1), (1, 2), (1, 1)]);
+        assert_eq!(count(&Stage::Anchor { owed: 4 }, None), 4);
+        assert_eq!(count(&Stage::Close, None), 3);
+        assert_eq!(count(&Stage::Closing { id: id() }, Some(Leg::Unsent)), 3, "the closing succession not sent: it and the genesis");
+        assert_eq!(count(&Stage::Closing { id: id() }, Some(Leg::Out)), 1, "the closing succession sent: only the genesis");
+        assert_eq!(count(&Stage::Genesis, None), 1);
+        assert_eq!(count(&Stage::Continuing { id: id() }, Some(Leg::Unsent)), 1, "the genesis not sent: still to send");
+        assert_eq!(count(&Stage::Continuing { id: id() }, Some(Leg::Out)), 0, "the genesis sent: nothing more");
+        for s in [Stage::Done, Stage::Handed, Stage::Nothing] {
+            assert_eq!(count(&s, None), 0, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_card_says_the_cost_of_its_own_stage_alone() {
+        let stale = (Stage::Anchor { owed: 4 }, 3, 63);
+        let now = Stage::Continuing { id: "0xab".into() };
+        assert_eq!(cost_now(&now, true, Some(Leg::Unsent), Some(&stale)), None, "another stage's estimate");
+        assert_eq!(cost_now(&stale.0, known(false, None), None, Some(&stale)), None, "not read on chain");
+        assert_eq!(cost_now(&now, true, Some(Leg::Unsent), None), None);
+        let own = (now.clone(), 1, 9);
+        assert_eq!(cost_now(&now, known(false, Some(Leg::Unsent)), Some(Leg::Unsent), Some(&own)), Some((1, 9)), "not sent: known from the queue, before the chain is read");
+        assert_eq!(cost_now(&now, known(false, Some(Leg::Out)), Some(Leg::Out), None), Some((0, 0)), "sent and waiting: nothing more");
+        assert!(!known(false, Some(Leg::Out)) && known(true, Some(Leg::Out)));
+    }
+
+    #[test]
+    fn a_written_steps_place_is_the_queues() {
+        use crate::queue::{Queue, Queued, Step};
+        let id = "0xab".to_string();
+        let at = |step: Step| Queue { chain: 7, items: vec![Queued { id: id.clone(), at: 0, step, chain: 7 }], ..Default::default() };
+        let continuing = Stage::Continuing { id: id.clone() };
+        assert_eq!(leg(&continuing, &Queue::default()), Some(Leg::Unsent), "in no row");
+        assert_eq!(leg(&continuing, &at(Step::Queued)), Some(Leg::Unsent));
+        assert_eq!(leg(&continuing, &at(Step::Refused { said: "x".into() })), Some(Leg::Unsent));
+        assert_eq!(leg(&continuing, &at(Step::Submitted { tx: "0x1".into(), chain: 7, nonce: Some(6) })), Some(Leg::Out));
+        assert_eq!(leg(&Stage::Closing { id: id.clone() }, &at(Step::Resent { txs: vec!["0x1".into()], chain: 7, nonce: Some(6) })), Some(Leg::Out));
+        assert_eq!(leg(&Stage::Genesis, &at(Step::Queued)), None);
+        assert_eq!(leg_words(Leg::Unsent, false), crate::lang::Key::UpUnsent);
+        assert_eq!(leg_words(Leg::Out, false), crate::lang::Key::UpWaiting);
+        assert_eq!(leg_words(Leg::Unsent, true), crate::lang::Key::UpWaitBlock);
+    }
+
+    fn genesis_one(key: &[u8; 32]) -> (Vec<u8>, String) {
+        let addr = zikaron::hexfmt::encode(&zikaron::cryptox::address_of_privkey(key).expect("an address"));
+        let sealed = book::seal::<()>(Law::One, &addr, "genesis", 0, None, Value::Obj(vec![("statement_md".into(), Value::Str("开端".into()))]), |pre, domain| {
+            let (_, digest) = zikaron::entry::presig_and_digest(pre, domain);
+            let (r, s, v) = zikaron::cryptox::sign_digest(key, &digest).ok_or(())?;
+            let mut raw = r.to_vec();
+            raw.extend_from_slice(&s);
+            raw.push(v);
+            Ok(zikaron::hexfmt::encode(&raw))
+        });
+        match sealed {
+            book::Sealed::Done(e) => (e.bytes, addr),
+            _ => panic!("sealed"),
+        }
+    }
+
+    #[test]
+    fn an_entry_with_this_homes_receipt_is_not_owed_again() {
+        let (g, me) = genesis_one(&[0x21; 32]);
+        let id = zikaron::hexfmt::encode(&book::entry_id(&g));
+        let items = vec![g];
+        let empty = crate::queue::Queue { chain: 7, ..Default::default() };
+        assert_eq!(stage(&items, None, Some(&me), &empty), Stage::Anchor { owed: 1 });
+        assert_eq!(owed(&items, None, &me, &empty), vec![id.clone()]);
+        let mut held = empty.clone();
+        held.blocks.push(crate::queue::Block { id: id.to_ascii_uppercase().replace("0X", "0x"), tx: id.clone(), chain: 7, block: 9 });
+        assert_eq!(stage(&items, None, Some(&me), &held), Stage::Close);
+        assert!(owed(&items, None, &me, &held).is_empty());
+        let mut recorded = empty.clone();
+        recorded.anchored.push((id.clone(), 7));
+        assert_eq!(stage(&items, None, Some(&me), &recorded), Stage::Close);
+    }
+}

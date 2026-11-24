@@ -1,15 +1,3 @@
-//! Lay out, self-verify and write a record kit (`zikaron.kit/2` §4): every kit this program writes is a
-//! `zikaron.kit/2` kit; `zikaron.kit/1` kits are read only (`crate::book::kit_verdict`).
-//!
-//! A kit is laid out in a temporary directory beside the target and moved into place only after the kit core's
-//! `verify_kit` returns KIT_OK. No partial or unverified kit ever appears on disk; on failure the temporary
-//! directory is cleared and the caller's path is untouched. Writing first and checking afterwards would let
-//! someone take the kit before the check.
-//!
-//! This module does not judge kit validity (manifest members, path character sets, table order): `verify_kit`
-//! does. It lays out, computes digests (through the kit core's `doc::doc_id`, kit law §1) and asks
-//! before writing.
-
 use crate::landing;
 use crate::names::{Field, Key, Slot, ENTRIES_DIR, ENTRY_SUFFIX, FILES_DIR, MANIFEST};
 use crate::tidy::{self, Fate};
@@ -19,7 +7,6 @@ use zikaron_kit::v2::doc;
 use zikaron_kit::v2::kit::{self as kit2, Enumeration, FileRow, KitVerdict};
 use zikaron_kit::v2::tokens::SPEC_KIT;
 
-/// One row of a manifest's `anchors` (kit/2 §4.3): an entry and a transaction that anchors it on a chain.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Anchor {
     pub entry_id: String,
@@ -27,57 +14,34 @@ pub struct Anchor {
     pub tx: String,
 }
 
-/// Everything a kit needs.
 #[derive(Default)]
 pub struct Bundle {
-    /// Entry bytes (ids are computed by the kit core, never claimed by the caller).
     pub entries: Vec<Vec<u8>>,
-    /// (kit path, bytes).
     pub files: Vec<(String, Vec<u8>)>,
-    /// The originals the kit delivers (`contents`, kit/2 §4.3), each by its kit path: a path in `files` is a file
-    /// original, its content that file's digest; a path that is a folder of listed files is a directory original,
-    /// its content the directory manifest of §4.5 recomputed from those files under the names `names` restores.
     pub contents: Vec<String>,
     pub root: Option<String>,
     pub note: String,
-    /// The names files had before they were made kit paths (`name_md`, kit/2 §4.3): (kit path, name). A file
-    /// under a directory original carries its path relative to that directory; any other file its one name.
     pub names: Vec<(String, String)>,
-    /// The names directory originals had before they were made kit paths (a `contents` row's `name_md`, kit/2 §4.3,
-    /// §4.5): (kit path, name), one name each, as the file system gave it.
     pub dir_names: Vec<(String, String)>,
-    /// What each directory original delivers: (its kit path, the kit paths of its files, as put). A folder of the kit
-    /// holding anything else is no directory that was recorded ([`directories_stand`]).
     pub dir_members: Vec<(String, Vec<String>)>,
-    /// A grant package (kit/2 §5.1): its `contents` rows name the work delivered and nothing else (§5.2 step 6).
     pub one_work: bool,
-    /// Where the kit's author says its entries are anchored (`anchoredOn`, kit/2 §4.3).
     pub anchored_on: Option<crate::anchoredon::AnchoredOn>,
-    /// The transactions the author says anchor its entries (`anchors`, kit/2 §4.3); rows naming an entry the kit
-    /// does not carry are left out.
     pub anchors: Vec<Anchor>,
 }
 
-/// The outcome of writing a kit.
 pub struct Landed {
     pub entries: usize,
     pub files: usize,
     pub kit_id: String,
-    /// Platform junk dropped before output (the count is reported).
     pub dropped: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trouble {
-    /// A disk operation failed: the subject, and the system's message (operation, path, OS text).
     Io(String, String),
-    /// Something already exists at the target path; it is never overwritten.
     Occupied(String),
-    /// A path fails kit law §7.2 and is not platform junk: refused, subject named.
     BadPath(String),
-    /// Two things at the same kit path.
     Duplicate(String),
-    /// Self-verification failed: the kit verdict and its subject.
     Refused(String, Option<String>),
 }
 
@@ -101,7 +65,6 @@ impl Trouble {
         }
     }
 
-    /// The system's message for a failed disk operation (`None` for every other refusal).
     pub fn said(&self) -> Option<&str> {
         match self {
             Trouble::Io(_, w) => Some(w.as_str()),
@@ -109,7 +72,6 @@ impl Trouble {
         }
     }
 
-    /// The kit verdict; only a failed self-verification has one.
     pub fn verdict(&self) -> Option<&str> {
         match self {
             Trouble::Refused(v, _) => Some(v.as_str()),
@@ -117,7 +79,6 @@ impl Trouble {
         }
     }
 
-    /// The path involved; only disk failures have one.
     pub fn path(&self) -> Option<&str> {
         match self {
             Trouble::Io(p, _) | Trouble::Occupied(p) | Trouble::BadPath(p) | Trouble::Duplicate(p) => Some(p.as_str()),
@@ -125,7 +86,6 @@ impl Trouble {
         }
     }
 
-    /// The subject of the refusal.
     pub fn subject(&self) -> String {
         match self {
             Trouble::Io(p, _) | Trouble::Occupied(p) | Trouble::BadPath(p) | Trouble::Duplicate(p) => p.clone(),
@@ -137,7 +97,6 @@ impl Trouble {
     }
 }
 
-/// kit law §1: `doc_id(b) = sha256(b)`. Digests come only from the kit core.
 fn digest(b: &[u8]) -> String {
     doc::doc_id(b)
 }
@@ -151,8 +110,6 @@ fn row(members: Vec<(Field, Value)>) -> Value {
     )
 }
 
-/// Clean paths before output: platform junk is dropped and named, anything else malformed is refused. Runs
-/// before layout, so nothing that must not enter the kit touches the staging area either.
 pub fn tidy(b: &mut Bundle) -> Result<Vec<String>, Trouble> {
     crate::seam_v2();
     let mut dropped: Vec<String> = Vec::new();
@@ -167,13 +124,11 @@ pub fn tidy(b: &mut Bundle) -> Result<Vec<String>, Trouble> {
         }
         *list = keep;
     }
-    // Dropped items are no longer `contents` candidates.
     b.contents.retain(|p| !dropped.contains(p));
     dropped.sort();
     Ok(dropped)
 }
 
-/// The rows of `files` as the kit/2 core reads them (path, digest, size, `name_md`), sorted by path.
 fn file_rows(b: &Bundle) -> Vec<FileRow> {
     let mut rows: Vec<FileRow> = b
         .files
@@ -189,14 +144,10 @@ fn file_rows(b: &Bundle) -> Vec<FileRow> {
     rows
 }
 
-/// The last segment of a kit path.
 fn last_segment(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
 }
 
-/// Every directory original delivers exactly the files put under it: two directories of one kit name, or a file of
-/// another's (the terms room under a directory named `terms`), would make one row whose digest is no record's, a
-/// package that verifies with originals that match nothing. Refused by that name.
 fn directories_stand(b: &Bundle) -> Result<(), Trouble> {
     for (top, members) in &b.dir_members {
         let prefix = format!("{top}/");
@@ -208,7 +159,6 @@ fn directories_stand(b: &Bundle) -> Result<(), Trouble> {
     Ok(())
 }
 
-/// The `zikaron.kit/2` §4.3 manifest. Each table follows its own order; the kit core judges it.
 pub fn manifest(b: &Bundle) -> Value {
     crate::seam_v2();
     let mut ids: Vec<String> = b.entries.iter().map(|x| digest(x)).collect();
@@ -216,9 +166,6 @@ pub fn manifest(b: &Bundle) -> Value {
     ids.dedup();
 
     let files = file_rows(b);
-    // A file original's content is its digest; a directory original's the directory manifest the core recomputes
-    // (§4.4 step 5, §4.5) from the rows under it, so the two can never differ.
-    // Only a directory original's row carries a name: a file original's is its `files` row's (§4.3).
     let dir_name = |p: &str| b.dir_names.iter().find(|(k, n)| k == p && n != last_segment(p)).map(|(_, n)| n.clone());
     let mut contents: Vec<(String, String, Option<String>)> = b
         .contents
@@ -229,8 +176,6 @@ pub fn manifest(b: &Bundle) -> Value {
             None => None,
         })
         .collect();
-    // A file a directory original delivers that a record of the kit names alone is tied to that record by its own
-    // file-original row (the reader joins a record to an original through a `contents` row only, §4.5).
     let recorded: Vec<String> = b
         .entries
         .iter()
@@ -311,18 +256,12 @@ pub fn manifest(b: &Bundle) -> Value {
     Value::Obj(m)
 }
 
-/// The `zikaron.kit/1` companion of a package (`zikaron.kit/1` §7.3, read by 0.1.x): the entries of the ledger's
-/// old segment among `b`'s (`zikaron/1` entries), every file of `b` delivering an original one of those entries records
-/// under its kit path, each a `contents` row, and the names those files had as that law's name table (`files/zikaron-names.json`; a file of a directory original named under
-/// the directory's kit name). `None` when `b` carries no `zikaron/1` entry: there is nothing for a 0.1.x reader.
 pub fn companion_v1(b: &Bundle) -> Option<Bundle> {
     crate::seam_v2();
     let entries: Vec<Vec<u8>> = b.entries.iter().filter(|x| crate::book::check(x).is_ok_and(|e| e.law == crate::book::Law::One)).cloned().collect();
     if entries.is_empty() {
         return None;
     }
-    // The originals of that segment's records only: a `contents` row (a file, or a directory with the files under
-    // it) whose content a `zikaron/1` record names.
     let recorded: Vec<String> = entries.iter().filter_map(|x| crate::book::check(x).ok()).filter_map(|e| crate::recordcheck::work_of(e.kind, &e.body).map(|c| c.to_ascii_lowercase())).collect();
     let rows = file_rows(b);
     let kept: Vec<String> = b
@@ -330,7 +269,6 @@ pub fn companion_v1(b: &Bundle) -> Option<Bundle> {
         .iter()
         .filter(|p| match rows.iter().find(|f| f.path == **p) {
             Some(f) => recorded.contains(&f.sha256.to_ascii_lowercase()),
-            // A directory, by either spelling a `zikaron/1` record of it may have (`recording::dir_contents`).
             None => {
                 let pre = format!("{p}/");
                 let dir_rows: Vec<crate::recording::DirRow> = rows.iter().filter(|f| f.path.starts_with(&pre)).map(|f| (f.name_md.clone().unwrap_or_else(|| f.path[pre.len()..].to_string()), f.sha256.clone())).collect();
@@ -346,8 +284,6 @@ pub fn companion_v1(b: &Bundle) -> Option<Bundle> {
         .iter()
         .filter(|(path, _)| under(path))
         .map(|(path, name)| {
-            // A file under a directory original carries its path in the directory; the table names it from the
-            // directory's kit name down.
             let from = match path.split_once('/') {
                 Some((top, _)) if b.contents.iter().any(|c| c == top) => format!("{top}/{name}"),
                 _ => name.clone(),
@@ -362,7 +298,6 @@ pub fn companion_v1(b: &Bundle) -> Option<Bundle> {
     Some(Bundle { entries, files, contents, root: None, note: b.note.clone(), ..Default::default() })
 }
 
-/// A `zikaron.kit/1` manifest (`zikaron.kit/1` §7.3), for a companion ([`companion_v1`]) alone.
 fn manifest_v1(b: &Bundle) -> Value {
     let mut ids: Vec<String> = b.entries.iter().map(|x| digest(x)).collect();
     ids.sort_by(|x, y| x.as_bytes().cmp(y.as_bytes()));
@@ -388,8 +323,6 @@ fn manifest_v1(b: &Bundle) -> Value {
     ])
 }
 
-/// A companion laid out as one file's bytes and self-verified under `zikaron.kit/1` (`kitdir::verify_enumeration`):
-/// only on KIT_OK. Nothing else in this program writes that law.
 pub fn companion_bytes(b: &Bundle) -> Result<Vec<u8>, Trouble> {
     crate::seam_v2();
     let mut pairs: Vec<(String, Vec<u8>)> = Vec::new();
@@ -408,9 +341,6 @@ pub fn companion_bytes(b: &Bundle) -> Result<Vec<u8>, Trouble> {
     }
 }
 
-/// The verification note included in every kit, for whoever receives it: the same steps and the same counts in
-/// Chinese and in English, one section each (the exporting side cannot know which the reader reads). It is itself
-/// a manifest row: a kit may hold nothing outside the manifest (`E_KIT_EXTRA`, kit law §7.4).
 pub fn verification_note(b: &Bundle) -> Vec<u8> {
     crate::seam_v2();
     let (entries, files) = (b.entries.len(), b.files.len() + 1);
@@ -432,22 +362,14 @@ pub fn verification_note(b: &Bundle) -> Vec<u8> {
     t.into_bytes()
 }
 
-/// Prepare before output: clean paths, add the verification note, check duplicate paths. Directory and
-/// single-file kits both go through here, so they carry the same content.
 fn prepare(b: &mut Bundle) -> Result<Vec<String>, Trouble> {
     directories_stand(b)?;
     let dropped = tidy(b)?;
     b.files.push((Slot::Verify.path().to_string(), verification_note(b)));
-    // Refuse duplicate kit paths here by name. Otherwise a duplicate would surface as an opaque
-    // `E_KIT_MANIFEST:files` (the table must be strictly increasing), or a caller's own `verify.md` would be
-    // replaced by the generated one.
     duplicates(b)?;
     Ok(dropped)
 }
 
-/// A kit's enumeration (kit law §7.1): kit path to bytes. Kit paths are built only here; directory kits
-/// lay it out on disk ([`export`]) and single-file kits pack it ([`crate::container`]). Order is kit-path byte
-/// order (the §7.1 walk).
 pub fn enumeration(b: &Bundle) -> Vec<(String, Vec<u8>)> {
     crate::seam_v2();
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
@@ -464,8 +386,6 @@ pub fn enumeration(b: &Bundle) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// Lay out and self-verify in memory. Returns the enumeration only on KIT_OK, so a failing kit leaves nothing
-/// to write.
 pub fn enumerate(mut b: Bundle) -> Result<(Vec<(String, Vec<u8>)>, Landed), Trouble> {
     crate::seam_v2();
     let dropped = prepare(&mut b)?;
@@ -476,7 +396,6 @@ pub fn enumerate(mut b: Bundle) -> Result<(Vec<(String, Vec<u8>)>, Landed), Trou
     }
 }
 
-/// Lay out, self-verify and write to `out`, only on KIT_OK.
 pub fn export(out: &Path, mut b: Bundle) -> Result<Landed, Trouble> {
     crate::seam_v2();
     if out.exists() {
@@ -486,12 +405,9 @@ pub fn export(out: &Path, mut b: Bundle) -> Result<Landed, Trouble> {
 
     let staging = landing::staging_beside(out)?;
     let _ = std::fs::remove_dir_all(&staging);
-    // Once the staging area exists, every failure path clears it (single exit).
     let landed = lay_and_verify(&staging, &b);
     match landed {
         Ok((entries, files, kit_id)) => {
-            // The only move into place (`landing::land_tree`): an existing target is refused; on failure the
-            // temporary tree is cleared.
             if let Err(t) = landing::land_tree(out, &staging) {
                 let _ = std::fs::remove_dir_all(&staging);
                 return Err(Trouble::from(t));
@@ -510,7 +426,6 @@ pub fn export(out: &Path, mut b: Bundle) -> Result<Landed, Trouble> {
     }
 }
 
-/// The two forms a kit is written in: one file (`.zkit`, [`crate::container`]) or a folder. Closed set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     File,
@@ -518,7 +433,6 @@ pub enum Form {
 }
 
 impl Form {
-    /// The form's word (the command line's `--as` value).
     pub fn word(self) -> &'static str {
         match self {
             Form::File => "file",
@@ -526,15 +440,11 @@ impl Form {
         }
     }
 
-    /// The form a word names; any other word is none.
     pub fn of(word: &str) -> Option<Form> {
         [Form::File, Form::Folder].into_iter().find(|f| f.word() == word)
     }
 }
 
-/// Lay out, self-verify and write to `out` in `form`, only on KIT_OK: a folder as [`export`] writes it; one file
-/// laid out from the same verified folder, streamed into place (`container::pack_dir`), the folder then cleared.
-/// An existing `out` is refused either way and never overwritten.
 pub fn export_as(out: &Path, b: Bundle, form: Form) -> Result<Landed, Trouble> {
     crate::seam_v2();
     if form == Form::Folder {
@@ -556,7 +466,6 @@ pub fn export_as(out: &Path, b: Bundle, form: Form) -> Result<Landed, Trouble> {
     packed
 }
 
-/// Two items at one kit path are refused, with that path as subject.
 fn duplicates(b: &Bundle) -> Result<(), Trouble> {
     for list in [b.files.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()] {
         let mut seen = list.clone();
@@ -570,8 +479,6 @@ fn duplicates(b: &Bundle) -> Result<(), Trouble> {
     Ok(())
 }
 
-/// Lay out in the staging area and self-verify. The target is not touched here; only [`export`] moves the
-/// kit into place.
 fn lay_and_verify(staging: &Path, b: &Bundle) -> Result<(usize, usize, String), Trouble> {
     mkdir(staging)?;
     for (rel, bytes) in enumeration(b) {
@@ -583,7 +490,6 @@ fn lay_and_verify(staging: &Path, b: &Bundle) -> Result<(usize, usize, String), 
     }
 }
 
-/// The kit/2 core's §4.4 verdict over an enumeration given as pairs: the counts and the kit's id on KIT_OK.
 fn verify_pairs(pairs: &[(String, Vec<u8>)]) -> Result<(usize, usize, String), Trouble> {
     let en: Enumeration = pairs.iter().cloned().collect();
     verdict_of(kit2::verify_kit(&en))
@@ -596,7 +502,6 @@ fn verdict_of(v: KitVerdict) -> Result<(usize, usize, String), Trouble> {
     }
 }
 
-/// The JSON answer for one kit output.
 pub fn answer(l: &Landed, out: &str) -> Value {
     Value::Obj(vec![
         (Key::Dropped.as_str().to_string(), Value::Arr(l.dropped.iter().map(|x| Value::Str(x.clone())).collect())),
@@ -621,15 +526,10 @@ fn mkdir(p: &Path) -> Result<(), Trouble> {
     landing::mkdir(p).map_err(Trouble::from)
 }
 
-/// Write an item into our own staging area (the move to the caller's path goes through `landing::land_tree`).
 fn write(p: &Path, bytes: &[u8]) -> Result<(), Trouble> {
     landing::put(p, bytes).map_err(Trouble::from)
 }
 
-/// Add a directory on disk to the kit (under `files/`), paths joined to the caller's prefix.
-///
-/// The walk follows kit law §7.1: each directory in name byte order, stopping with an error at a
-/// symlink. Symlinks are not followed because they could pull outside content into the kit.
 pub fn gather(root: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), Trouble> {
     crate::seam_v2();
     let read_dir = |e: std::io::Error| Trouble::Io(root.to_string_lossy().into_owned(), format!("read directory {}: {e}", root.display()));

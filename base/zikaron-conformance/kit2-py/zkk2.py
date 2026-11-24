@@ -7,7 +7,8 @@ The command-line contract of zikaron-conformance/HARNESS-KIT2.md:
     zkk2 badge-decode  <path>
     zkk2 kit-verify    <path>
     zkk2 grant-package <path>
-    zkk2 grant-check   <grant-path> [--audit <audit-input.json>] [--now <int>]
+    zkk2 grant-check   <grant-path> [--audit <audit-input.json>]
+                       [--notices <notice-input.json>] [--now <int>]
     zkk2 chain-check   <hops.json> [--now <int>]
 
 All output is one canonical JSON value (zikaron/2 s3.4) on stdout with no
@@ -16,8 +17,8 @@ misuse.  The zikaron/2 core of ../impl2-py (over the zikaron/1 core of
 ../impl-py) is embedded and decides every parent predicate.
 """
 
-import json
 import os
+import stat
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,10 +28,11 @@ sys.path.insert(0, os.path.join(_UP, "impl2-py"))
 sys.path.insert(0, os.path.join(_UP, "impl-py"))
 
 from zkcanon import Obj, canon                                       # noqa: E402
+import zk2audit                                                      # noqa: E402
 import zkk2doc                                                       # noqa: E402
 import zkk2kit                                                       # noqa: E402
 import zkk2read                                                      # noqa: E402
-from zkk2read import NoLabel                                         # noqa: E402
+from zkk2read import NoLabel, NoNotice                               # noqa: E402
 
 MAX_INT = (1 << 53) - 1
 
@@ -46,10 +48,15 @@ def die(msg):
 
 
 def read_file(path):
+    """HARNESS-KIT2.md: a regular file or a character device is read in full; anything
+    else the path resolves to, or no file at all, is a path the command cannot read."""
     try:
+        st = os.stat(path)
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISCHR(st.st_mode)):
+            die("zkk2: cannot read %s: not a regular file" % path)
         with open(path, "rb") as fh:
             return fh.read()
-    except OSError as exc:
+    except (OSError, ValueError, UnicodeError) as exc:
         die("zkk2: cannot read %s: %s" % (path, exc))
 
 
@@ -58,6 +65,14 @@ def load_view_or_none(path, extra_pile=None):
     try:
         return zkk2read.load_view(raw, extra_pile=extra_pile)
     except NoLabel:
+        return None
+
+
+def load_notices_or_none(path):
+    raw = read_file(path)
+    try:
+        return zkk2read.load_notices(raw)
+    except NoNotice:
         return None
 
 
@@ -154,26 +169,34 @@ def _parse_now(s):
 
 
 def cmd_grant_check(argv):
+    usage = "usage: zkk2 grant-check <grant-path> [--audit <f>] [--notices <f>] [--now <int>]"
     if len(argv) < 1:
-        die("usage: zkk2 grant-check <grant-path> [--audit <f>] [--now <int>]")
+        die(usage)
     path = argv[0]
     audit_path = None
+    notices_path = None
     now = None
     i = 1
     while i < len(argv):
         if argv[i] == "--audit" and i + 1 < len(argv) and audit_path is None:
             audit_path = argv[i + 1]
             i += 2
+        elif argv[i] == "--notices" and i + 1 < len(argv) and notices_path is None:
+            notices_path = argv[i + 1]
+            i += 2
         elif argv[i] == "--now" and i + 1 < len(argv) and now is None:
             now = _parse_now(argv[i + 1])
             i += 2
         else:
-            die("usage: zkk2 grant-check <grant-path> [--audit <f>] [--now <int>]")
+            die(usage)
     g = read_file(path)
     view = None
     if audit_path is not None:
         view = load_view_or_none(audit_path, extra_pile=g)
-    result, _entry = zkk2read.grant_check(g, view, now)
+    notices = None
+    if notices_path is not None:
+        notices = load_notices_or_none(notices_path)
+    result, _entry = zkk2read.grant_check(g, view, notices, now)
     emit(result)
 
 
@@ -190,27 +213,23 @@ def cmd_chain_check(argv):
             die("usage: zkk2 chain-check <hops.json> [--now <int>]")
     raw = read_file(argv[0])
     try:
-        def _no_dup(pairs):
-            d = {}
-            for k, v in pairs:
-                if k in d:
-                    raise ValueError("repeated member name")
-                d[k] = v
-            return d
-        spec = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dup)
-    except Exception:
+        spec = zk2audit.load_input(raw)   # the audit-input reader (HARNESS-KIT2.md), lone surrogates refused
+    except NoLabel:
         die("zkk2: %s is not readable JSON" % argv[0])
     if not isinstance(spec, list):
         die("zkk2: <hops.json> must be an array")
     hops = []
     for h in spec:
-        if (not isinstance(h, dict) or set(h.keys()) != {"grant", "audit"}
-                or not isinstance(h["grant"], str)
-                or not (h["audit"] is None or isinstance(h["audit"], str))):
-            die("zkk2: each hop is {\"grant\":<path>,\"audit\":<path>|null}")
-        g = read_file(h["grant"])
-        view = None if h["audit"] is None else load_view_or_none(h["audit"], extra_pile=g)
-        hops.append((g, view))
+        hd = h.dict() if isinstance(h, Obj) else None
+        if (hd is None or set(hd.keys()) != {"grant", "audit", "notices"}
+                or not isinstance(hd["grant"], str)
+                or not (hd["audit"] is None or isinstance(hd["audit"], str))
+                or not (hd["notices"] is None or isinstance(hd["notices"], str))):
+            die("zkk2: each hop is {\"grant\":<path>,\"audit\":<path>|null,\"notices\":<path>|null}")
+        g = read_file(hd["grant"])
+        view = None if hd["audit"] is None else load_view_or_none(hd["audit"], extra_pile=g)
+        notices = None if hd["notices"] is None else load_notices_or_none(hd["notices"])
+        hops.append((g, view, notices))
     emit(zkk2read.chain_check(hops, now))
 
 

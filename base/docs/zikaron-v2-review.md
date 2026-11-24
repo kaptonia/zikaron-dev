@@ -1289,3 +1289,204 @@ against the checkpoint core of round 0, the probes of round 1, Rust 22,500,
 Node 29,640 and Python 80,048 invocations, zero likewise; and the branch-arm
 witnessing of `BOUNDARY-AUDIT.md`, 59 arms not both-sided under `core2` at
 every seed, the round-6 set, none a decision of the law.
+
+## Textbook revision of 2026-11-09: §9.3's consequence sentences
+
+The kit law's revision of 2026-11-09 left one item for this text (its
+record, round 1, SEC I-3): §9.3's consequence sentence said that an author
+who authorizes a delegation "voids every anchor sent from that key in that
+block and in every block until the designator is gone", which overstates the
+case of a designator installed and cleared within one block, where the rule
+of the same section finds the sender codeless at both block ends and the
+anchor counts. The judge allowed wording that leaves the criterion as it is
+to move with that revision's package. Two sentences of §9.3 moved, neither
+stating a predicate, to the words `galeed/1` §9.3 carries for the same rule,
+so that the two ledger laws state the consequence in the rule's own terms,
+the two block ends:
+
+- "a transaction that installs a designator on its own sender carries no
+  anchor, and an author who authorizes a delegation voids every anchor sent
+  from that key in that block and in every block until the designator is
+  gone, and voids none sent before" reads "a transaction that installs a
+  designator on its own sender carries no anchor that counts while the
+  designator stands at the end of its block, its record then being `VOID`,
+  and an author who authorizes a delegation voids every anchor sent from
+  that key in every block at whose end the designator stands and in the
+  block after each such block, and voids none sent before";
+
+- "while a designator that stands voids every anchor that key sends on that
+  chain until it is gone" reads "while a designator that stands voids every
+  anchor that key sends on that chain until the block after the one in which
+  it is gone".
+
+The rule itself, §9.3's first sentence, is as it was, and so is every other
+sentence of the law; §5's obligation keeps its words, which are
+`galeed/1`'s. The core is the one §12.5 names: `criterion-digest2.sh`
+recomputes
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a` over
+`impl2-py/` unchanged in every byte and the `zikaron/1` core digest, and
+`criterion-digest-kit2.sh` recomputes the kit law's
+`0x5905333068c04ec2c4b096269f8baa0f2864925dc31910ae4e528e0c0899125d`.
+`corpus2/gen.py --seed 1` rebuilds the committed corpus byte for byte
+(manifest sha256
+`0xd815190b7388b7d71f049b519b26b678434cd11d116efa01ef54cf21ba8ad879`) and
+`kit-corpus2/gen.py --seed 1` the kit corpus of the kit law's naming
+(manifest sha256
+`0xb21486526aac54361ab8c105ea312435661d46d3b9ecd029c7dea6882535831d`);
+`compare2.py` and `compare-kit2.py`, the criterion as candidate, read zero
+divergences and zero disagreements at seeds 1 to 6, the bytes read pinned at
+every seed to the digests the revision of 2026-10-30 (round 2) and the kit
+law's revision of 2026-11-09 (round 4) recorded; the 69 recordings of
+`zikaron-core/fixtures` replay through `scan-py/scan_replay.py` to their
+expected outputs; the forge suite passes, 71 tests, the two codeHashes as
+`CODEHASH.md` carries them. No corpus input, prediction or answer moved. The
+text's own sha256 after this revision is
+`349f8b82ea5be546fb8ebe20215e72ab3a5034ffcef4a136584fdc1b4e525bf6` (before
+it, `467d309d18d53fc91ab8b6ba8db03fa1eff29f35a49885d2426de01142da70f8`).
+`zikaron/1` §9.3 carries the earlier words of the first sentence and is not
+touched by this revision.
+
+## Corpus growth of 2026-11-11: other readings
+
+An issue from outside (kaptonia/zikaron issue 5, opened 2026-11-10) named
+three places where a wrong reading of `zikaron/1` passes that law's corpus.
+The reporter holds an implementation of `zikaron/1` in Haskell, written from
+the text and the harness contract alone and at zero divergences from that
+law's core over the corpora of seeds 1 to 5, and put the opposite question to
+the corpus: a program that takes the other reading of one contested point and
+reads every other point as the core does, is it told from the core by any
+case? Ten such programs were run. The corpus told seven from the core at every
+seed, two at no seed, and one at seed 4 alone, through two random ledgers. The
+text decides each of the three points and the core reads each as the text
+does, so the law and the criterion stand as they were. The gap is the
+corpus's, and it lies where the criterion passes without a branch, which is
+why `bcov.py`, a count of the criterion's own branch arms, showed it nowhere.
+
+`corpus2/`, the corpus of this law, carried the same three:
+
+- §3.5 test 2. A bracket the grammar refuses, standing inside 128 containers,
+  answers `E_JSON`; a parser that tests depth at every bracket byte answers
+  `E_DEPTH`. No case stood there at any seed.
+- §8.1. The pile collapses by bytes; a reader that collapses it by the
+  transport's spelling keeps two copies of a byte string written once in each
+  case of the hexadecimal digits. No case spelled a byte string twice at any
+  seed.
+- §8.2. A succession by the key in office moves the seat after a gap as it
+  does before one; a reader that stops moving it records an
+  `AUTHORITY_MISMATCH` the law does not. Random ledgers reached the point at
+  seeds 2 and 4 (4 and 2 cases) and at no other seed.
+
+The growth is in the instruments alone (standard, general rule 2): a measure,
+43 corpus cases, and the section of `BOUNDARY-AUDIT.md` that reads the
+measure.
+
+**The measure.** `zikaron-conformance/readings2.py` holds a table of the
+points of this law that have been read two ways: by the reporter's notes, by
+`impl2-py/NOTES.md` and by the reading contests this record carries. A row is
+one variant of the criterion, its sources with one reading replaced and every
+other byte kept, the replacement anchored on a text that must occur exactly
+once, so that a row the criterion has moved away from stops the run. For each
+seed the measure generates the corpus in a temporary directory, answers every
+canon, sign and audit case with the criterion and with every variant, and
+exits 1 unless each variant differs from the criterion on at least one case at
+every seed. The table holds 81 rows: one under §3.1, three under §3.3, eight
+under §3.5, twelve under §4.3, four under §5.4, one under §6, one under §6.3,
+nine under §7.4, two under §8.1, eleven under §8.2, two under §8.4, two under
+§8.5, six under §8.6, six under §9.4 and thirteen under §12.6.
+
+Over the corpus Court `9e3670b4` generates, seeds 1 to 6 (4409 to 4412 canon,
+sign and audit cases a seed), the measure exits 1: 68 rows caught at every
+seed, thirteen missed at one seed or more. Seven of the thirteen are the three
+reported points: the depth test at each of the four places the grammar refuses
+a bracket, the pile by spelling, the seat frozen after a gap, and the same
+seat in the old segment of a continued ledger. Six are of the same class and
+were found by the table: four orders of §4.3's steps (3 against 4, 7 against
+8, the form of step 8 against its relation, 8 against 9), §5.4's first bullet
+against its second, and the old segment's comparison of authority after a gap.
+Twelve of the thirteen were caught at no seed, the frozen seat at seeds 2 and
+4 alone. `BOUNDARY-AUDIT.md` carries the thirteen rows and the method.
+
+**The cases.** `corpus2/gen.py` gained `build_readings`: 19 canon cases
+(thirteen brackets at depth 129, ten of them refused by the grammar and
+answering `E_JSON`, three admitted at a value position and answering
+`E_DEPTH`; four orders of §4.3's steps; `E_SIG_V` ahead of `E_SIG_RANGE` and
+of `E_SIG_HIGH_S`) and 24 audit cases, twelve ledgers each with its reversed
+twin (five piles that spell one byte string in two cases, four successions at
+or after a gap, three continued ledgers that put the same points to the old
+segment). They draw nothing from the seed's stream and are registered after
+every other canon and audit case, so every seed carries all 43 and every case
+the corpus held keeps its name, its bytes and its prediction. Seed 1 holds
+4485 cases (audit 867, canon 3550, misuse 30, sign 38) where it held 4442,
+manifest sha256
+`0xba45ec02852fbae42ae52688eb35969b4ee067a641ffe93076a0d71097cb1582` where it
+was `0xd815190b7388b7d71f049b519b26b678434cd11d116efa01ef54cf21ba8ad879`.
+
+**Where the expectations come from.** The generator's predictions are a third
+opinion beside the criterion and the candidate, and every other part of
+`gen.py` was written from the text with no implementation consulted.
+`build_readings` was drafted in a clone of Court `9e3670b4` by an author who
+had read `impl2-py/`. Before it entered this tree each of the 43 expectations
+was read again from the text alone, clause by clause: §3.5 test 2 for the
+brackets; §4.3's written order and its closing paragraph for the step orders;
+§4.3 step 13 with the bullet order of §5.4 for the signature tokens; §8, §8.1,
+§8.4 and §8.6 items 7 to 10 with `HARNESS2.md`'s pile encoding for the piles;
+§8.2 for the seat; §12.6 with `zikaron/1` §8.1 and §8.2 for the continued
+ledgers. All 43 stand as drafted, each on the clause named, and the
+generator's docstring now names the clause under each family of cases and says
+that this one part of the file has this history.
+
+**Measured in this tree.** `gen.py --seed 1` rebuilds the committed corpus
+byte for byte, under Python 3.12 and under 3.9. `compare2.py`, the criterion
+as candidate, reads zero divergences and zero disagreements with the
+generator's predictions at seeds 1 to 6 (bytes read
+`0x1af87e8891f21fb04116c1233e9e06e67024730490932858e9b898af9ddc5ca6`,
+`0xe204a8a73a578cae7920220e3146cd4e40ea4bd1b4349a98d31c9ae6a7bd2e84`,
+`0x22664b9b55220769452a9e6c412b74bf1e3107364dfdfe88815f334e69e69088`,
+`0xcb6e499bd36d4b2ce08c3f6d74e9dc4807b5060da540da749f9ef5b03c8196b4`,
+`0xe450dc89b08805534e24247dab40e4c36ae8bb84de103b8a3ad412c7542562dd` and
+`0x38acbac3e0f5603e7457b2fbb26c5dcd6539b60443e53056dd2bf8b039e29771`).
+`readings2.py --seeds 1-6` exits 0, each of the 81 rows caught at every seed
+(4452 to 4455 cases a seed), the thirteen by the cases built for them.
+`criterion-digest2.sh` recomputes
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a` and
+`criterion-digest.sh`
+`0xbecfb6f0d0f8b71c314f1b2efef414abfb6df74b711ca8f81efdef685d0132fc`;
+`impl2-py/`, `impl-py/`, `compare2.py` and both law texts are the bytes of
+`9e3670b4`. `bcov.py core2` at seed 1 counts 8035 cases, 895 arms and 59 not
+both-sided, the 59 the same list, line for line, as over the earlier corpus
+(7973 cases): the new cases stand where the criterion has no branch to take.
+
+**The three implementations.** The fold adds corpus cases and moves no answer
+of the criterion, so the standard (§5.1 item 7) asks for the three
+implementers' programs, unchanged, over the grown corpus at seeds 1 to 6. They
+are the round-2 programs that closed the revision of 2026-10-30, and they live
+outside the tree. They were recovered from the seats' own session records and
+identified before use: the Python program by the sha256 the seat recorded for
+each of its eight files; the Rust program by building it and finding the
+binary's sha256 the one the seat recorded,
+`b4acbca75761142b652ee89c3ce7aa538860ce0f200813808cd5ee709bded135`; the Node
+program, for which the seat recorded no digest, by the byte sizes of its eight
+source files in the seat's round-1 listing and by the round-2 difference the
+seat printed, both reproduced exactly. Each was then run over the corpus
+`9e3670b4` generates: zero divergences and zero disagreements at seeds 1 to 6,
+the bytes read equal to the digests this record carries for that corpus (the
+revision of 2026-10-30, round 2), which is the reading those programs closed
+that revision with. Over the grown corpus, unchanged, Rust, Node and Python
+each read zero divergences and zero disagreements at every seed 1 to 6, the
+bytes read equal to the six digests above: the three read all 43 new cases as
+the law does, and the fold closes by item 7.
+
+**What did not move.** The law's text, the criterion, the comparator and the
+kit corpora are untouched. `corpus/`, the corpus of `zikaron/1` against which
+the report was made, is retired and grows no more; `readings2.py` measures
+`corpus2/` alone.
+
+**The package.** The replacement package of 2026-11-11 carries this growth;
+its lock takes the counts and the manifest of `corpus2/` as they stand here.
+
+**Before the judge.** Whether the standard should count this measure among the
+closing conditions of §5.1, as a proposed item 10, is undecided, and the
+sentence is in no tree until the judge rules. Until then `readings2.py` runs
+as an instrument: when a new implementation's notes, a reader or an issue
+names a point read two ways, a row is added, and the corpus grows where the
+new row goes uncaught.

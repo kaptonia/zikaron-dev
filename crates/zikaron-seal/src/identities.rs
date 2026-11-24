@@ -1,39 +1,19 @@
-//! The identity register's bytes, one reading for both ends: its rows with seats as their roots, generations and
-//! keys in office, homes as written, and the network cell carried as it stands. The desktop turns this into its
-//! typed register (keys, roles, the network choice it can resolve); the command line reads it to find which slot
-//! signs for a home.
-//!
-//! A seat is known to the world by its root, the address its ledger was opened with, for as long as it lives; the
-//! key that signs and anchors for it is the one in office, of some generation (0: the root itself). The register
-//! names all three per seat. The earlier register (`identities/1`, seats as bare addresses) is read as roots of
-//! generation 0 in office themselves, and written back once in this shape ([`Book::upgraded`]).
-
 use crate::envelope::SEATS;
 use zikaron::json::{self, Value};
 
-/// Registry shape name, defined once: what this version writes.
 pub const SHAPE: &str = "zikaron-desk/identities/2";
-/// The shape an earlier version wrote (seats as bare addresses): read once and written back as [`SHAPE`].
 pub const SHAPE_V1: &str = "zikaron-desk/identities/1";
 
-/// The slot member every row writes: one slot per key, by address. Any other value is refused by name.
 pub const SLOT_OWN: &str = "own";
 
-/// An empty seat: its address and home fields hold this (read back as "unoccupied").
 pub const UNSEATED: &str = "";
-/// The name field of an unnamed identity (the screen falls back to its kind).
 pub const NO_LABEL: &str = "";
-/// The "created" field when no time is recorded (the screen says "not recorded").
 pub const NO_CREATED: &str = "";
-/// The backup location field of rows with no backup file yet.
 pub const NO_BACKUP_AT: &str = "";
 
-/// The two kinds of identity. Closed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Two seat keys derived from recovery words.
     Words,
-    /// An adopted existing key (no recovery words; backed up only as a file).
     Existing,
 }
 
@@ -50,12 +30,10 @@ impl Kind {
     }
 }
 
-/// A seat word as the register spells it (one of `envelope::SEATS`).
 pub fn seat_word(s: &str) -> Option<&'static str> {
     SEATS.into_iter().find(|w| *w == s)
 }
 
-/// An address as written: `0x` plus forty hex digits, case ignored.
 pub fn address(s: &str) -> Option<[u8; 20]> {
     let low = s.trim().to_ascii_lowercase();
     if !zikaron::hexfmt::is_hex20(&low) {
@@ -64,55 +42,39 @@ pub fn address(s: &str) -> Option<[u8; 20]> {
     zikaron::hexfmt::decode(&low)?.try_into().ok()
 }
 
-/// A seat's key in office: its generation (0 for the root itself) and its address. The root signs at
-/// generation 0; a later generation's key signs and anchors in its place while the root stays the seat's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Office {
     pub generation: u64,
     pub current: [u8; 20],
-    /// The key a rotation under way has made ready to take office next (in the vault, not yet named in the ledger);
-    /// `None` when no rotation is under way. It signs nothing until the succession naming it is written.
     pub next: Option<[u8; 20]>,
-    /// The keys that held the seat before the one in office, the root apart, oldest first: kept in the vault to open
-    /// what was sealed to them, and never signing or sending again.
     pub former: Vec<[u8; 20]>,
 }
 
 impl Office {
-    /// The root in office itself (generation 0).
     pub fn root(root: [u8; 20]) -> Office {
         Office { generation: 0, current: root, next: None, former: Vec::new() }
     }
 }
 
-/// One register row as written. At least one seat holds an address, and two seats never hold the same one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
-    /// The root of an occupied seat: the author seat's when both are occupied.
     pub id: String,
-    /// Each seat's root (`None`: the seat is empty).
     pub author: Option<[u8; 20]>,
     pub grantee: Option<[u8; 20]>,
-    /// Each occupied seat's key in office (`None` on an occupied seat: its root, generation 0).
     pub author_office: Option<Office>,
     pub grantee_office: Option<Office>,
-    /// The seats' homes; [`UNSEATED`] when empty.
     pub author_home: String,
     pub grantee_home: String,
     pub backed_words: bool,
     pub backed_file: bool,
-    /// [`NO_BACKUP_AT`] if never.
     pub backup_at: String,
-    /// [`NO_LABEL`] when unnamed.
     pub label: String,
-    /// [`NO_CREATED`] when not recorded.
     pub created: String,
-    /// The network cell as it stands (`None` without one). Reading it is the desktop's business.
     pub network: Option<Value>,
+    pub reroot_of: Option<[u8; 20]>,
 }
 
 impl Line {
-    /// The kind follows the seats: both is recovery words, one is an existing key.
     pub fn kind(&self) -> Kind {
         if self.author.is_some() && self.grantee.is_some() {
             Kind::Words
@@ -121,7 +83,6 @@ impl Line {
         }
     }
 
-    /// This seat's root, the address it is known by (`seat` one of `envelope::SEATS`).
     pub fn address(&self, seat: &str) -> Option<[u8; 20]> {
         match seat {
             s if s == SEATS[0] => self.author,
@@ -130,8 +91,6 @@ impl Line {
         }
     }
 
-    /// This seat's key in office (`seat` one of `envelope::SEATS`): its office as written, or its root at
-    /// generation 0; `None` for an empty seat.
     pub fn office(&self, seat: &str) -> Option<Office> {
         let root = self.address(seat)?;
         let written = match seat {
@@ -142,21 +101,15 @@ impl Line {
     }
 }
 
-/// The register as written: the current identity and seat, the rows, and the homes deleted identities left
-/// (identity id, seat, home).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Book {
     pub current: Option<(String, &'static str)>,
     pub lines: Vec<Line>,
     pub left: Vec<(String, &'static str, String)>,
-    /// Read from the earlier shape ([`SHAPE_V1`]): the reader writes it back once in this one's.
     pub upgraded: bool,
 }
 
 impl Book {
-    /// Canonical bytes (member order and spelling from the core's canonicalizer). Empty seats write
-    /// [`UNSEATED`] in address and home; `kind` and `slot` are computed and checked field by field when read
-    /// back.
     pub fn to_bytes(&self) -> Vec<u8> {
         let s = |x: &str| Value::Str(x.to_string());
         let obj = |m: Vec<(&str, Value)>| Value::Obj(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
@@ -193,6 +146,9 @@ impl Book {
                 if let Some(n) = &r.network {
                     m.push(("network", n.clone()));
                 }
+                if let Some(o) = &r.reroot_of {
+                    m.push(("rerootOf", s(&zikaron::hexfmt::encode(o))));
+                }
                 obj(m)
             })
             .collect();
@@ -209,12 +165,6 @@ impl Book {
         json::canon_bytes(&obj(top))
     }
 
-    /// Read back, naming the field that is wrong. Every member this version writes is required (an empty
-    /// `label`, `created` or `backup.at` is written as such: [`NO_LABEL`], [`NO_CREATED`], [`NO_BACKUP_AT`]). A seat
-    /// is [`UNSEATED`] or its root, generation and key in office; in the earlier shape ([`SHAPE_V1`]) it is
-    /// [`UNSEATED`] or a bare address, read as its root in office at generation 0 ([`Book::upgraded`]).
-    /// A row with one key on both seats, with no seat, whose kind or id does not follow its seats, or with a
-    /// slot other than [`SLOT_OWN`], is no shape this version writes and is refused by name.
     pub fn parse(bytes: &[u8]) -> Result<Book, String> {
         let v = json::parse(bytes).map_err(|t| format!("{t:?}"))?;
         let field = |v: &Value, k: &str| -> Option<Value> {
@@ -245,8 +195,6 @@ impl Book {
         };
         let mut lines: Vec<Line> = Vec::new();
         for it in &items {
-            // A seat field: [`UNSEATED`] means the seat is empty; otherwise its root, generation and key in office
-            // (in the earlier shape, a bare address: its root in office at generation 0), or refused by name.
             let seat_of = |k: &str| -> Result<Option<([u8; 20], Office)>, String> {
                 match field(it, k) {
                     Some(Value::Str(raw)) if raw == UNSEATED => Ok(None),
@@ -259,16 +207,13 @@ impl Book {
                             Some(Value::Int(n)) => n,
                             _ => return Err(format!("{k}.generation")),
                         };
-                        // Generation 0 is the root itself; a later one's key is another.
                         if (generation == 0) != (current == root) {
                             return Err(format!("{k}.current"));
                         }
-                        // A key made ready to take office next is neither the root nor the key in office.
                         let next = match field(&o, "next") {
                             None => None,
                             Some(_) => Some(at("next")?).filter(|n| *n != root && *n != current).map(Some).ok_or_else(|| format!("{k}.next"))?,
                         };
-                        // The keys before the one in office: addresses, none the root or the key in office.
                         let former = match field(&o, "former") {
                             None => Vec::new(),
                             Some(Value::Arr(xs)) => xs
@@ -295,13 +240,10 @@ impl Book {
             let (author, author_office) = seat_of("author")?.map_or((None, None), |(r, o)| (Some(r), Some(o)));
             let (grantee, grantee_office) = seat_of("grantee")?.map_or((None, None), |(r, o)| (Some(r), Some(o)));
             match (author, grantee) {
-                // One key on both seats: no shape this version writes.
                 (Some(a), Some(g)) if a == g => return Err("grantee".into()),
-                // Both seats empty: no reading.
                 (None, None) => return Err("author".into()),
                 _ => {}
             }
-            // The kind field is computed from the seats; a stored value that differs is refused by name.
             let computed = if author.is_some() && grantee.is_some() { Kind::Words } else { Kind::Existing };
             if computed != kind {
                 return Err("kind".into());
@@ -320,9 +262,12 @@ impl Book {
                 label: text(it, "label")?,
                 created: text(it, "created")?,
                 network: field(it, "network"),
+                reroot_of: match field(it, "rerootOf") {
+                    None => None,
+                    Some(Value::Str(x)) => Some(address(&x).ok_or("rerootOf")?),
+                    Some(_) => return Err("rerootOf".into()),
+                },
             };
-            // The name is the address of an occupied seat: the author seat's when both are occupied,
-            // otherwise the one seat's.
             let named = author.or(grantee).map(|a| zikaron::hexfmt::encode(&a)).unwrap_or_default();
             if line.id != named {
                 return Err("id".into());
@@ -377,16 +322,25 @@ mod tests {
             label: NO_LABEL.into(),
             created: NO_CREATED.into(),
             network: None,
+            reroot_of: None,
         }
     }
 
-    /// Every seat of the register names its root, its generation and its key in office, the address it is known
-    /// by kept apart from the key that signs: written so and read back alike; the earlier register (seats as bare
-    /// addresses) reads as roots in office themselves at generation 0, marked to be written back once, and written
-    /// back it is this shape, byte for byte what a second reading writes. A generation 0 whose key is not its root,
-    /// a later one whose key is, a missing member, and a bare address in this shape are each refused by name.
-    /// Guards: every person whose address others hold (grantees, verifiers), who must keep one address after a key
-    /// changes, and every upgrading user, whose register must open.
+    #[test]
+    fn a_row_made_for_a_reroot_names_its_old_root() {
+        let plain = Book { current: None, lines: vec![line(Some([0x11; 20]), None)], left: Vec::new(), upgraded: false };
+        let before = plain.to_bytes();
+        assert!(!String::from_utf8(before.clone()).expect("text").contains("rerootOf"));
+        assert_eq!(Book::parse(&before).expect("reads").to_bytes(), before);
+        let mut made = line(Some([0x22; 20]), None);
+        made.reroot_of = Some([0x11; 20]);
+        let book = Book { current: None, lines: vec![made], left: Vec::new(), upgraded: false };
+        let bytes = book.to_bytes();
+        assert_eq!(Book::parse(&bytes).expect("reads").lines[0].reroot_of, Some([0x11; 20]));
+        let bad = String::from_utf8(bytes).expect("text").replace("\"rerootOf\":\"0x1111111111111111111111111111111111111111\"", "\"rerootOf\":7");
+        assert_eq!(Book::parse(bad.as_bytes()).err(), Some("rerootOf".to_string()));
+    }
+
     #[test]
     fn a_seat_names_its_root_generation_and_key_in_office() {
         let (a, g, k) = ([0x11; 20], [0x22; 20], [0x33; 20]);
@@ -403,7 +357,6 @@ mod tests {
         assert_eq!(back.lines[0].office(SEATS[1]), Some(Office::root(g)));
         assert_eq!(back.lines[1].office(SEATS[0]), None, "an empty seat has no office");
         assert_eq!(back.to_bytes(), bytes, "read and written alike");
-        // The earlier register: bare addresses, read as roots in office, written back in this shape once.
         let v1 = text
             .replace(SHAPE, SHAPE_V1)
             .replace(&format!("{{\"current\":\"0x{}\",\"generation\":2,\"root\":\"0x{}\"}}", "33".repeat(20), "11".repeat(20)), &format!("\"0x{}\"", "11".repeat(20)))
@@ -416,7 +369,6 @@ mod tests {
         let again = Book::parse(&once).expect("reads");
         assert!(!again.upgraded);
         assert_eq!(again.to_bytes(), once, "the second reading writes the same bytes");
-        // Refused by name.
         let zero_other = text.replace("\"generation\":2", "\"generation\":0");
         assert_eq!(Book::parse(zero_other.as_bytes()).unwrap_err(), "author.current");
         let later_root = text.replace(&format!("\"current\":\"0x{}\"", "33".repeat(20)), &format!("\"current\":\"0x{}\"", "11".repeat(20)));
@@ -427,10 +379,6 @@ mod tests {
         assert_eq!(Book::parse(text.replace(SHAPE, "zikaron-desk/identities/3").as_bytes()).unwrap_err(), "shape");
     }
 
-    /// A seat in the middle of a key change names the key made ready next, and a seat moved on names the keys that held
-    /// it before: written and read back alike; a next key or a former key that is the root or the key in office is
-    /// refused by name, and so is a former list of another shape. Guards: whoever changes a key (the next key must
-    /// survive a restart; the keys before must stay to open what was sealed to them).
     #[test]
     fn a_seat_names_its_next_and_former_keys() {
         let (a, g, k1, k2) = ([0x11; 20], [0x22; 20], [0x33; 20], [0x55; 20]);

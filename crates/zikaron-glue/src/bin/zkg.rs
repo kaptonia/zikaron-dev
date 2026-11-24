@@ -1,7 +1,3 @@
-//! `zkg`: a small driver binary for disclosure kit output. Two verbs: `pack` (write a kit) and `verify` (ask the
-//! kit core whether a kit is valid). Entry selection lives in `select`, layout and self-verification in `pack`.
-
-// `unsafe` code belongs only in the platform crate (`zikaron-os`); it is forbidden here.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
@@ -20,7 +16,6 @@ fn unreadable(p: &str) -> ! {
     std::process::exit(2)
 }
 
-/// stdout carries one canonical JSON value with no trailing newline, as in the main CLI.
 fn say(v: &Value, code: u8) -> ExitCode {
     use std::io::Write;
     let mut out = std::io::stdout();
@@ -60,7 +55,6 @@ impl Flags {
         }
         Flags { pairs }
     }
-    /// A repeated flag is misuse; silently taking the first could pack something other than what was meant.
     fn one(&self, k: &str) -> Option<String> {
         let mut hit = self.pairs.iter().filter(|(n, _)| n == k);
         let first = hit.next()?;
@@ -72,7 +66,6 @@ impl Flags {
     fn need(&self, k: &str) -> String {
         self.one(k).unwrap_or_else(|| misuse(&format!("缺 --{k}")))
     }
-    /// Each verb's flag list is closed: any other flag is misuse, so a removed flag fails loudly in old scripts.
     fn close(&self, allowed: &[&str]) {
         for (k, _) in &self.pairs {
             if !allowed.contains(&k.as_str()) {
@@ -93,13 +86,10 @@ fn slurp(p: &str) -> Vec<u8> {
     std::fs::read(p).unwrap_or_else(|_| unreadable(p))
 }
 
-/// `<kit path>=<disk path>` (kit paths contain no `=`, so the split is at the first one).
 fn pair_at<'a>(spec: &'a str, shape: &str) -> (&'a str, &'a str) {
     spec.split_once('=').unwrap_or_else(|| misuse(shape))
 }
 
-/// Collect files and directories. An unreadable file fails like a malformed `--file` path (code 1), whether
-/// or not it came from walking a directory.
 fn gather_into(b: &mut Bundle, f: &Flags) -> Result<(), (String, String)> {
     for spec in f.many("file") {
         let (kit, src) = pair_at(&spec, "--file 的形是 <包内路径>=<盘上的路>");
@@ -173,11 +163,9 @@ fn main() -> ExitCode {
                 }
             }
         }
-        // Recipient side: ask the kit core whether the kit is valid (each tampered part has its own refusal).
         "verify" => {
             f.close(&["kit"]);
             let dir = f.need("kit");
-            // Under the law its manifest names (`zikaron_kit::v2::dispatch`).
             match zikaron_glue::book::kit_counts(std::path::Path::new(&dir)) {
                 Ok(v) => say(
                     &Value::Obj(vec![

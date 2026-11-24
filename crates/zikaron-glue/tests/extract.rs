@@ -1,7 +1,3 @@
-//! Taking a record package's originals out (`zikaron_glue::extract`), on packages laid out by the crate's own
-//! export: which originals go (a file by its bytes, a signed directory by its recomputed manifest), under which
-//! names, and the chosen folder either holding all of them or left as it was.
-
 use std::path::{Path, PathBuf};
 use zikaron::json::Value;
 use zikaron_glue::extract::{self, Kept, Refused, Why};
@@ -11,14 +7,11 @@ const KEY: [u8; 32] = [
     0xf4, 0x60, 0x3b, 0x6b, 0x78, 0x69, 0x0d,
 ];
 
-/// One test at a time: placing failing on purpose (`extract::pretend_place_fails_after`) holds for the whole process,
-/// and the tests here run on threads of one process.
 fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A per-test temporary directory, removed on drop.
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
@@ -27,8 +20,6 @@ impl Drop for Scratch {
     }
 }
 
-/// A symbolic link at `at` to `to`, made by the system's own tool (the platform calls live in the platform crate
-/// only); `false` where there is no such tool, and the test that needs one has nothing to stand on.
 fn link(to: &Path, at: &Path) -> bool {
     std::process::Command::new("ln").arg("-s").arg(to).arg(at).status().map(|s| s.success()).unwrap_or(false)
 }
@@ -40,7 +31,6 @@ fn scratch(tag: &str) -> Scratch {
     Scratch(p)
 }
 
-/// A signed entry of this ledger.
 fn seal(kind: &str, seq: u64, prev: Option<&str>, body: Value) -> Vec<u8> {
     let author = zikaron::hexfmt::encode(&zikaron::cryptox::address_of_privkey(&KEY).expect("a key"));
     let six = Value::Obj(vec![
@@ -61,7 +51,6 @@ fn seal(kind: &str, seq: u64, prev: Option<&str>, body: Value) -> Vec<u8> {
     zikaron::json::canon_bytes(&Value::Obj(ms))
 }
 
-/// A genesis and one record per content, in a line.
 fn entries(contents: &[String]) -> Vec<Vec<u8>> {
     let mut out = vec![seal("genesis", 0, None, Value::Obj(vec![("statement_md".into(), Value::Str("start".into()))]))];
     for (i, c) in contents.iter().enumerate() {
@@ -79,15 +68,11 @@ fn hex(b: &[u8]) -> String {
     zikaron::hexfmt::encode(&zikaron_glue::recording::content_of(b))
 }
 
-/// A directory's content as signing it computes it.
 fn dir_content(dir: &Path) -> String {
     let (rows, _) = zikaron_glue::recording::dir_rows(dir).expect("walks");
     zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&rows).0)
 }
 
-/// A package at `out` (a folder, or one file) carrying `entries`, the originals given (each original's name and
-/// its files, (name inside it, bytes); one file with no inside name for a file original) put in as the desktop puts
-/// them (`kitnames::put_original` for a file, `kitnames::put_directory` for a folder, each name kept as `name_md`).
 fn package(out: &Path, form: zikaron_glue::pack::Form, entries: Vec<Vec<u8>>, originals: &[(&str, Vec<(&str, Vec<u8>)>)]) {
     let mut b = zikaron_glue::pack::Bundle { entries, note: String::new(), ..Default::default() };
     for (name, files) in originals {
@@ -104,7 +89,6 @@ fn package(out: &Path, form: zikaron_glue::pack::Form, entries: Vec<Vec<u8>>, or
     zikaron_glue::pack::export_as(out, b, form).expect("exports");
 }
 
-/// What a folder holds, path by path with bytes (empty folders by name).
 fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) {
@@ -125,9 +109,6 @@ fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// A file original under a name the kit cannot carry is taken out under that name again, its bytes the ones
-/// recorded, from a folder package and from one file alike. Victim: whoever receives a package and wants the
-/// original by the name it had, not `1-91-xxxx.pdf`.
 #[test]
 fn a_file_original_is_taken_out_under_its_own_name_from_either_form() {
     let _one = one_at_a_time();
@@ -146,9 +127,6 @@ fn a_file_original_is_taken_out_under_its_own_name_from_either_form() {
     }
 }
 
-/// A signed directory is kept file by file; it is judged by its manifest recomputed from those files under the
-/// names they were signed with (the function signing a directory uses), so the record check calls it a match and
-/// it is taken out whole, recomputing to the content recorded. Victim: whoever signed a folder and got "missing".
 #[test]
 fn a_directory_original_is_judged_by_its_recomputed_manifest_and_taken_out_whole() {
     let _one = one_at_a_time();
@@ -165,16 +143,12 @@ fn a_directory_original_is_judged_by_its_recomputed_manifest_and_taken_out_whole
     let to = w.0.join("out");
     std::fs::create_dir_all(&to).expect("a folder");
     let (plan, landed) = extract::take(&kit, &to).expect("taken");
-    // The directory lands under the name it had (its `contents` row's `name_md`, kit/2 §9), the files inside under the
-    // names they were signed with.
     let top = "Sound Archive".to_string();
     assert_eq!((plan.take[0].kept, landed.names.clone()), (Kept::Dir, vec![top.clone()]));
     assert_eq!(dir_content(&to.join(&top)), content, "taken out, it recomputes to the content recorded");
     assert!(to.join(&top).join("Night Takes").join("take 03.wav").is_file(), "names inside restored segment by segment");
 }
 
-/// A name already in the chosen folder refuses the whole batch by name, and nothing is written. Victim: whoever
-/// would have a file of the same name overwritten, or half the batch landed.
 #[test]
 fn a_name_already_there_refuses_the_whole_batch_and_writes_nothing() {
     let _one = one_at_a_time();
@@ -190,8 +164,6 @@ fn a_name_already_there_refuses_the_whole_batch_and_writes_nothing() {
     assert_eq!(tree(&to), before, "zero bytes written");
 }
 
-/// A link at a name in the chosen folder is refused by name and never followed: nothing lands where it points.
-/// Victim: whoever is led to write outside the folder they chose.
 #[test]
 fn a_link_in_the_folder_is_refused_and_nothing_lands_outside() {
     let _one = one_at_a_time();
@@ -211,8 +183,6 @@ fn a_link_in_the_folder_is_refused_and_nothing_lands_outside() {
     assert_eq!(tree(&to).len(), 1, "the link alone");
 }
 
-/// Placing failing midway takes back what was placed and clears the staging folder: the chosen folder is as it
-/// was. Victim: whoever is left with half a batch.
 #[test]
 fn a_failure_midway_leaves_the_folder_as_it_was() {
     let _one = one_at_a_time();
@@ -231,8 +201,6 @@ fn a_failure_midway_leaves_the_folder_as_it_was() {
     assert_eq!(tree(&to), before, "the one placed is taken back, the staging folder gone");
 }
 
-/// Only originals that match their records go; a record whose original the package lacks is left and named.
-/// Victim: whoever would take a stray file for an original.
 #[test]
 fn a_record_without_its_original_is_left_and_named() {
     let _one = one_at_a_time();
@@ -247,8 +215,6 @@ fn a_record_without_its_original_is_left_and_named() {
     assert_eq!(plan.left.iter().map(|l| (l.entry_id.clone(), l.why)).collect::<Vec<_>>(), vec![(missing_id, Why::Missing)]);
 }
 
-/// A package the kit law refuses gives nothing, judged when it is read again; a package holding no matching
-/// original gives nothing, by name; a place that is not a folder is refused by name.
 #[test]
 fn what_cannot_be_taken_is_refused_by_name_and_writes_nothing() {
     let _one = one_at_a_time();
@@ -267,10 +233,6 @@ fn what_cannot_be_taken_is_refused_by_name_and_writes_nothing() {
     assert!(tree(&to).is_empty(), "zero bytes");
 }
 
-/// `plain_name` still judges the names a `zikaron.kit/1` package restores (they give way to the package name). A
-/// `zikaron.kit/2` original's names are restored as written and never rewritten (§9 "Restoring names"): a name the
-/// system holds lands as is, here a device-looking file name and a folder member with a reserved character, each
-/// file the bytes recorded. Victim: whoever signed `CON` and found `con-a3dbc4b6` taken out instead.
 #[test]
 fn a_kit2_name_is_restored_as_written_never_rewritten() {
     let _one = one_at_a_time();
@@ -298,8 +260,6 @@ fn a_kit2_name_is_restored_as_written_never_rewritten() {
     assert_eq!(std::fs::read(to.join(dir.landing_name()).join("a:b.txt")).expect("there"), b"inner".to_vec(), "its bytes the ones recorded");
 }
 
-/// Two originals landing under one name in any case are refused by name before anything is written (a
-/// case-folding file system takes them as one).
 #[test]
 fn two_originals_under_one_name_in_any_case_are_refused() {
     let _one = one_at_a_time();
@@ -313,9 +273,6 @@ fn two_originals_under_one_name_in_any_case_are_refused() {
     assert!(tree(&to).is_empty());
 }
 
-/// Each original is checked against its record after it is laid out and before anything is placed: a package whose
-/// file changed after it was judged is refused by name and the folder is as it was. Victim: whoever would be handed
-/// bytes that are not the original recorded.
 #[test]
 fn an_original_changed_after_it_was_judged_is_not_placed() {
     let _one = one_at_a_time();
@@ -331,11 +288,6 @@ fn an_original_changed_after_it_was_judged_is_not_placed() {
     assert!(tree(&to).is_empty(), "nothing placed, the staging folder gone");
 }
 
-/// A file signed alone that the package keeps only inside a signed folder it also carries (the folder attached, the
-/// file not) is delivered by the folder: the folder is taken out whole, the file inside it with the bytes recorded,
-/// and nothing is placed again beside it; its record is not left. Victim: whoever signed a file and later the folder
-/// holding it, and sends the folder: a stray copy beside the folder, or (two such folders holding files of one name)
-/// the whole take-out refused as a clash.
 #[test]
 fn a_file_kept_inside_a_signed_folder_is_delivered_by_the_folder() {
     let _one = one_at_a_time();
@@ -358,9 +310,6 @@ fn a_file_kept_inside_a_signed_folder_is_delivered_by_the_folder() {
     assert_eq!(dir_content(&to.join(&top)), folder, "the folder whole");
 }
 
-/// Two signed folders that each hold a file of one name, each file also signed alone, only the folders attached:
-/// each file goes with its folder, no clash. Victim: whoever signed two such folders and their files: the whole
-/// take-out refused.
 #[test]
 fn files_of_one_name_in_two_signed_folders_go_with_their_folders() {
     let _one = one_at_a_time();
@@ -383,17 +332,12 @@ fn files_of_one_name_in_two_signed_folders_go_with_their_folders() {
     assert_eq!(std::fs::read(to.join(&two).join("note.txt")).expect("second"), b"second".to_vec());
 }
 
-/// The same bytes attached alone and also inside a folder attached beside them: the file lands under the name it was
-/// signed with alone, not the folder's copy's. Victim: whoever attached `z.pdf` and a folder holding the same bytes as
-/// `final.pdf`: the file taken out under the folder's name.
 #[test]
 fn a_file_attached_alone_lands_under_its_own_name_before_a_folders_copy() {
     let _one = one_at_a_time();
     let w = scratch("alone-first");
     let bytes = b"the contract".to_vec();
     let kit = w.0.join("k");
-    // The folder itself is not signed: only the file is, and the package carries it twice, the folder's copy first in
-    // the package's order (`a-docs/…` before `z.pdf`).
     package(&kit, zikaron_glue::pack::Form::Folder, entries(&[hex(&bytes)]), &[("z.pdf", vec![("", bytes.clone())]), ("a-docs", vec![("final.pdf", bytes.clone())])]);
     let to = w.0.join("out");
     std::fs::create_dir_all(&to).expect("a folder");
@@ -402,18 +346,12 @@ fn a_file_attached_alone_lands_under_its_own_name_before_a_folders_copy() {
     assert_eq!(std::fs::read(to.join("z.pdf")).expect("there"), bytes);
 }
 
-/// A file kept inside a folder the package carries, signed alone while the folder is not: it lands under the last name
-/// it was signed with, which holds; its names hold judged on that name, not the whole path. Victim: whoever sends a
-/// file of a folder whose name the kit cannot carry (a Chinese, capital or spaced name): the file taken out under
-/// the package's transliterated name.
 #[test]
 fn a_file_inside_a_folder_lands_under_its_own_last_name() {
     let _one = one_at_a_time();
     let w = scratch("last-name");
     let bytes = b"chapter one".to_vec();
     let kit = w.0.join("k");
-    // The file is a file original kept inside a folder that is not itself an original: its kit path two names
-    // deep, its `name_md` the one name it was signed with.
     let mut b = zikaron_glue::pack::Bundle { entries: entries(&[hex(&bytes)]), ..Default::default() };
     let path = format!("{}/{}", zikaron_glue::kitnames::kit_segment("手稿").expect("k"), zikaron_glue::kitnames::kit_segment("第一章 草稿.txt").expect("k"));
     b.names.push((path.clone(), "第一章 草稿.txt".to_string()));
@@ -431,8 +369,6 @@ fn a_file_inside_a_folder_lands_under_its_own_last_name() {
     assert_eq!(std::fs::read(to.join("第一章 草稿.txt")).expect("there"), bytes);
 }
 
-/// A tree of four files, two of them below folders, one beside a folder whose name sorts between the two
-/// spellings (`sub0.txt`): its rows as signing walks them.
 fn spelled_tree(w: &Scratch) -> (PathBuf, Vec<zikaron_glue::recording::DirRow>) {
     let src = w.0.join("tree");
     std::fs::create_dir_all(src.join("sub").join("deeper")).expect("a tree");
@@ -444,16 +380,9 @@ fn spelled_tree(w: &Scratch) -> (PathBuf, Vec<zikaron_glue::recording::DirRow>) 
     (src, rows)
 }
 
-/// The content a directory's rows give now (`/` between names, on every system) and in the spelling directories
-/// signed on Windows had before (`\`), each worked out apart from the code under test: the sha256 of the canonical
-/// manifest, rows sorted by their spelled path.
 const SLASH_CONTENT: &str = "0x8fe7b9e3a4101514c152dc6f373e62419c5ae0612c1b74cae09bffc418433f0a";
 const BACKSLASH_CONTENT: &str = "0x24374221625602543896b8d26a071b47a11cdb2ca555183dfd5eabde3d0dfe51";
 
-/// A directory's manifest spells its paths with `/` on every system, so a tree signed on macOS or Linux keeps the
-/// content it had, and the same tree signed on Windows now gets that content too; the old Windows spelling is
-/// another content, reordered by its own spelling. Victim: whoever signs a folder on one system and verifies or takes
-/// it out on another.
 #[test]
 fn a_directorys_rows_are_spelled_with_a_slash_on_every_system() {
     let w = scratch("slash");
@@ -465,17 +394,11 @@ fn a_directorys_rows_are_spelled_with_a_slash_on_every_system() {
     assert_eq!(spelled, vec![SLASH_CONTENT.to_string(), BACKSLASH_CONTENT.to_string()], "signed now, then the old Windows spelling");
     assert_eq!(zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&rows).0), SLASH_CONTENT, "signing writes the slash spelling only");
     assert!(zikaron_glue::recording::dir_holds(&rows, BACKSLASH_CONTENT) && zikaron_glue::recording::dir_holds(&rows, SLASH_CONTENT));
-    // A folder with no folder inside spells alike either way: one content.
     let flat = vec![("a.txt".to_string(), hex(b"a"))];
     assert_eq!(zikaron_glue::recording::dir_contents(&flat).len(), 1);
     assert!(zikaron_glue::recording::old_dir_content(&flat).is_none());
 }
 
-/// A `zikaron.kit/2` package joins a record to an original by the `contents` row's value alone (§4.5): a record of a
-/// directory in the old Windows spelling is not that directory's row (the core recomputes the slash spelling), so it
-/// reads missing and nothing is taken for it. The old spelling is matched on this machine only, where a local folder
-/// is matched to a record (attaching, recording). Victim of the opposite: whoever is told a package proves a record
-/// the kit law does not tie to it.
 #[test]
 fn a_kit2_package_does_not_join_an_old_spelling_record() {
     let _one = one_at_a_time();
@@ -489,8 +412,6 @@ fn a_kit2_package_does_not_join_an_old_spelling_record() {
     assert!(plan.take.is_empty() && plan.left.len() == 1, "{plan:?}");
 }
 
-/// The same folder recorded twice, once in each spelling, in one package: taken out once by the record its row
-/// names, the other record left (missing).
 #[test]
 fn a_directory_recorded_in_both_spellings_is_taken_out_once() {
     let _one = one_at_a_time();
@@ -504,7 +425,6 @@ fn a_directory_recorded_in_both_spellings_is_taken_out_once() {
     assert_eq!((plan.take.len(), landed.names.clone(), plan.left.len()), (1, vec!["tree".to_string()], 1));
 }
 
-/// `package`'s manifest in `kit` (a folder) with every `contents` row changed by `change` (the row's path, its members).
 fn rows_changed(kit: &Path, change: &dyn Fn(&str, &mut Vec<(String, Value)>)) {
     let at = kit.join("manifest.json");
     let mut v = zikaron::json::parse(&std::fs::read(&at).expect("a manifest")).expect("reads");
@@ -523,9 +443,6 @@ fn manifest_rows(kit: &Path) -> Vec<(String, Option<String>)> {
     zikaron_glue::recordcheck::contents_named(&m).into_iter().map(|(_, p, n)| (p, n)).collect()
 }
 
-/// A signed folder's `contents` row carries the name it had, its kit path being transliterated; a folder whose kit path
-/// spells its name, and a file original, carry none (kit/2 §4.3). Taken out, each lands under its name. Victim: whoever
-/// receives a package holding a folder, who otherwise gets a transliterated hash for its top name.
 #[test]
 fn a_directory_original_carries_its_name_in_its_row_and_lands_under_it() {
     let _one = one_at_a_time();
@@ -551,9 +468,6 @@ fn a_directory_original_carries_its_name_in_its_row_and_lands_under_it() {
     assert_eq!(std::fs::read(to.join("報告.pdf")).expect("there"), file);
 }
 
-/// A row with no `name_md` lands under the last segment of its path, a package of another writer's or one written before
-/// the member existed; a `name_md` on a file original's row names nothing: the file keeps its `files` row's name
-/// (kit/2 §9). Victim: whoever receives such a package from another tool.
 #[test]
 fn a_row_without_a_name_lands_under_its_path_and_a_file_rows_name_is_not_read() {
     let _one = one_at_a_time();
@@ -577,9 +491,6 @@ fn a_row_without_a_name_lands_under_its_path_and_a_file_rows_name_is_not_read() 
     assert!(to.join("報告.pdf").is_file() && !to.join("别的名字.pdf").exists() && !to.join(&file_path).exists());
 }
 
-/// A directory name this system cannot create as one name refuses the taking by name and is never rewritten, one the
-/// law leaves untested (empty, `.`, `..`, a path); two folders under one name in any case are a clash. Nothing lands.
-/// Victim: whoever takes out a package a hostile writer named to climb out of the chosen folder.
 #[test]
 fn a_directory_name_that_is_no_one_name_is_refused_and_two_alike_clash() {
     let _one = one_at_a_time();
@@ -600,8 +511,6 @@ fn a_directory_name_that_is_no_one_name_is_refused_and_two_alike_clash() {
         assert_eq!(extract::take(&kit, &to).err(), Some(extract::Refused::Name(vec![bad.to_string()])), "{bad:?}");
         assert_eq!(std::fs::read_dir(&to).expect("reads").count(), 0, "{bad:?}: nothing landed");
     }
-    // A name longer than the system holds is a name it refuses, said as that (the contract's `NAME`), never a disk failure.
-    // Victim: whoever takes a folder named long on another system, told the disk failed.
     let long = "n".repeat(300);
     let kit = w.0.join("long");
     package(&kit, zikaron_glue::pack::Form::Folder, entries(&[c.clone()]), &[("Named Folder", vec![("x.txt", b"x".to_vec())])]);
@@ -627,8 +536,6 @@ fn a_directory_name_that_is_no_one_name_is_refused_and_two_alike_clash() {
     assert_eq!(std::fs::read_dir(&to).expect("reads").count(), 0);
 }
 
-/// `name_md` that is not text fails the kit law on its `contents` rule, and the package is refused before anything is
-/// read of it. Victim: a reader that took a number for a name.
 #[test]
 fn a_directory_name_that_is_not_text_fails_the_kit_law() {
     let _one = one_at_a_time();
@@ -645,10 +552,6 @@ fn a_directory_name_that_is_not_text_fails_the_kit_law() {
     assert!(matches!(extract::take(&kit, &to), Err(extract::Refused::Kit { .. })));
 }
 
-/// Every directory original of a package delivers the files put under it, or the package is not written: two folders of
-/// one kit name (`v1/src`, `v2/src`), or a folder named as a room another file of the kit lands in (`terms`), would make
-/// one row whose digest is no record's, a package that verifies with originals that match nothing. Victim: whoever
-/// exports two folders of one name, told it is done, and the one who receives it, who can take neither out.
 #[test]
 fn a_directory_original_delivers_what_was_put_under_it() {
     use zikaron_glue::kitnames::put_directory;
@@ -668,7 +571,6 @@ fn a_directory_original_delivers_what_was_put_under_it() {
     assert!(enumerate(one).is_ok(), "two folders of two names");
 }
 
-/// Whether this place's file system takes two spellings in another case as one name.
 fn folds_case(at: &Path) -> bool {
     let probe = at.join("Case-Probe");
     std::fs::create_dir(&probe).expect("a probe");
@@ -677,9 +579,6 @@ fn folds_case(at: &Path) -> bool {
     folds
 }
 
-/// Folders inside a directory that differ only in case, `Data/x` and `data/y`: where the file system holds them apart both
-/// land as signed; where it folds them they are two names it cannot hold apart, refused as a clash naming the second,
-/// nothing written. Victim: whoever takes a folder signed on Linux on a Mac, told the package may have changed.
 #[test]
 fn folders_differing_in_case_clash_only_where_the_system_folds_them() {
     let _one = one_at_a_time();
@@ -704,4 +603,34 @@ fn folders_differing_in_case_clash_only_where_the_system_folds_them() {
         }
         Err(other) => panic!("neither: {other:?}"),
     }
+}
+
+#[test]
+fn each_record_carries_its_withdrawal_and_its_notes() {
+    let (c1, c2) = (format!("0x{}", "11".repeat(32)), format!("0x{}", "22".repeat(32)));
+    let mut items = entries(&[c1, c2]);
+    let id = |b: &[u8]| zikaron::hexfmt::encode(&zikaron::entry::entry_id(b));
+    let (g, h1, h2) = (id(&items[0]), id(&items[1]), id(&items[2]));
+    let push = |items: &mut Vec<Vec<u8>>, kind: &str, body: Value| {
+        let prev = id(items.last().expect("one"));
+        let seq = items.len() as u64;
+        items.push(seal(kind, seq, Some(&prev), body));
+    };
+    let subject = |s: &str| ("subject".to_string(), Value::Str(s.to_string()));
+    push(&mut items, "retraction", Value::Obj(vec![subject(&h1)]));
+    push(&mut items, "retraction", Value::Obj(vec![subject(&h1)]));
+    push(&mut items, "retraction", Value::Obj(vec![subject(&g)]));
+    push(&mut items, "annotation", Value::Obj(vec![("note_md".into(), Value::Str("看这一件".into())), subject(&h2)]));
+    let rows = zikaron_glue::recordcheck::records(&items, &[], None);
+    let first = rows.iter().find(|r| r.id == h1).expect("the first record");
+    let second = rows.iter().find(|r| r.id == h2).expect("the second record");
+    assert_eq!(first.deleted.as_ref().map(|d| (d.by.clone(), d.seq)), Some((id(&items[3]), 3)), "withdrawn by the first retraction");
+    assert!(first.notes.is_empty());
+    assert!(second.deleted.is_none(), "the misfired retractions withdraw nothing");
+    assert_eq!(second.notes.iter().map(|n| (n.seq, n.note.as_str())).collect::<Vec<_>>(), [(6, "看这一件")]);
+    assert_eq!(zikaron_seal_withdrawn(&items), vec![h1], "an export leaves out the same records' originals");
+}
+
+fn zikaron_seal_withdrawn(items: &[Vec<u8>]) -> Vec<String> {
+    zikaron_glue::retraction::read_items(items).1.deleted.into_keys().collect()
 }

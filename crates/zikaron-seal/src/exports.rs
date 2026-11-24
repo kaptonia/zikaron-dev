@@ -1,46 +1,27 @@
-//! The plain exports this machine wrote, and clearing them: one judgement for the desktop's "clear plain exports"
-//! and the command line's `clean`.
-//!
-//! Plain record packages are listed in the kits index (the machine directory's `kits/index.json`, read by the
-//! family's other apps as record packages); every other plain export the desktop writes, a grant package not sealed
-//! to its grantee and a ledger mirror, is listed in its own sealed list (`kits/exports.json`, `Doc::Exports`), one
-//! row each with the digest of what was written. A clean-up ([`plan`], [`remove`]) removes exactly what the two lists
-//! name and is still as it was written: a record package whose manifest is still the one exported and whose bytes
-//! still pass the law it names, any other export whose bytes (a folder's every file) digest as they did. What
-//! changed or is not where it was written stays, each named with why. Nothing outside the two lists is looked at; a
-//! package sealed to one key is not among them; a package's copy at a publish address is not touched, only this
-//! machine's. Exports written before the list began are not in it and stay.
-
 use std::path::Path;
 use zikaron::json::Value;
 
-/// The machine directory's kits room, where the list and the kits index lie.
 pub const DIR: &str = "kits";
-/// The list's file, in the kits room.
 pub const FILE: &str = "exports.json";
-/// The kits index's file, in the kits room (its shape is the desktop's `kitsindex`).
 pub const INDEX: &str = "index.json";
 
-/// What an export is. Closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A plain record package (listed in the kits index).
     Kit,
-    /// A grant package not sealed to its grantee.
     GrantPackage,
-    /// A ledger mirror.
     Mirror,
+    Proofs,
 }
 
 impl Kind {
     pub const ALL: [Kind; 3] = [Kind::Kit, Kind::GrantPackage, Kind::Mirror];
 
-    /// The kind's word, as the list and the command line's answer spell it.
     pub fn word(self) -> &'static str {
         match self {
             Kind::Kit => "kit",
             Kind::GrantPackage => "grant",
             Kind::Mirror => "mirror",
+            Kind::Proofs => "proofs",
         }
     }
 
@@ -49,7 +30,6 @@ impl Kind {
     }
 }
 
-/// One row of the list: what, where, the digest of what was written, when.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub kind: Kind,
@@ -58,7 +38,6 @@ pub struct Row {
     pub at: u64,
 }
 
-/// The list's plain bytes read; anything but its shape is refused (words), never read as empty.
 pub fn parse(plain: &[u8]) -> Result<Vec<Row>, String> {
     let v = zikaron::json::parse(plain).map_err(|t| format!("{t:?}"))?;
     let Some(Value::Arr(rows)) = v.member("exports") else { return Err("exports".to_string()) };
@@ -75,7 +54,6 @@ pub fn parse(plain: &[u8]) -> Result<Vec<Row>, String> {
         .collect()
 }
 
-/// The list's plain bytes (canonical JSON).
 pub fn render(rows: &[Row]) -> Vec<u8> {
     let arr = rows
         .iter()
@@ -91,9 +69,6 @@ pub fn render(rows: &[Row]) -> Vec<u8> {
     zikaron::json::canon_bytes(&Value::Obj(vec![("exports".to_string(), Value::Arr(arr))]))
 }
 
-/// The digest of what is at `path`: a file's sha256; a folder's, the sha256 of its listing (each regular file's path
-/// in it and its sha256, in path order, `zikaron_glue::recording::dir_content`). A link or anything that is neither
-/// file nor folder anywhere in it gives none: it is not what was written.
 pub fn digest_of(path: &Path) -> Option<String> {
     let md = std::fs::symlink_metadata(path).ok()?;
     if md.is_file() {
@@ -109,9 +84,6 @@ pub fn digest_of(path: &Path) -> Option<String> {
     Some(zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&rows).0))
 }
 
-/// The list with a plain export just written at `path` (its place as stored) added, its digest read off what lies
-/// there now ([`digest_of`]) and the row at the same place replaced: the one rule both ends list by. `None` when
-/// nothing digestible lies there (it is not what was written).
 pub fn listed(rows: &[Row], kind: Kind, path: &Path, at: u64) -> Option<Vec<Row>> {
     let digest = digest_of(path)?;
     let place = path.display().to_string();
@@ -120,9 +92,6 @@ pub fn listed(rows: &[Row], kind: Kind, path: &Path, at: u64) -> Option<Vec<Row>
     Some(out)
 }
 
-/// The kits index's bytes as they stand in the kits room of `machine` (none written: `None`). One there that does not
-/// read (no permission, a placeholder of a synced folder) is refused by name, never read as no index: a clean-up over
-/// it would plan nothing and answer that all is clear.
 pub fn index_at(machine: &Path) -> Result<Option<Vec<u8>>, crate::Trouble> {
     let p = machine.join(DIR).join(INDEX);
     match std::fs::read(&p) {
@@ -132,8 +101,6 @@ pub fn index_at(machine: &Path) -> Result<Option<Vec<u8>>, crate::Trouble> {
     }
 }
 
-/// What a clean-up reads of one kits-index row: the package's id, where it was written, the address it was given to
-/// publish at, and whether it is sealed to one key (its one-time key cell).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub id: String,
@@ -142,10 +109,6 @@ pub struct Listed {
     pub sealed: bool,
 }
 
-/// The kits index's rows as a clean-up reads them (the index's own shape is the desktop's `kitsindex`). An index that
-/// is not JSON, or holds no `kits` list, is refused by name as the list of plain exports is (its place and what did
-/// not read), never read as one listing nothing: a clean-up over it would leave its packages unnamed and answer that
-/// all is clear.
 pub fn index_rows(index: &[u8]) -> Result<Vec<Listed>, crate::Trouble> {
     let shape = |what: &str| crate::Trouble::new(crate::trouble::Code::SettingsShape, format!("{DIR}/{INDEX}: {what}"));
     let v = zikaron::json::parse(index).map_err(|t| shape(&format!("{t:?}")))?;
@@ -159,7 +122,6 @@ pub fn index_rows(index: &[u8]) -> Result<Vec<Listed>, crate::Trouble> {
         .collect())
 }
 
-/// The kits index's bytes without the rows at `removed` (every other row and member as it was; canonical JSON).
 pub fn index_without(index: &[u8], removed: &[String]) -> Option<Vec<u8>> {
     let Value::Obj(mut members) = zikaron::json::parse(index).ok()? else { return None };
     for (k, v) in members.iter_mut() {
@@ -172,8 +134,6 @@ pub fn index_without(index: &[u8], removed: &[String]) -> Option<Vec<u8>> {
     Some(zikaron::json::canon_bytes(&Value::Obj(members)))
 }
 
-/// One export a clean-up names: what, where, and the address a record package was given to publish at (its copy
-/// there is never touched).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub kind: Kind,
@@ -181,37 +141,31 @@ pub struct Item {
     pub link: Option<String>,
 }
 
-/// Why an export stays. Closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// Its bytes are not the ones written (or it is no longer a package that passes).
     Changed,
-    /// Nothing is at the place it was written (moved, or removed by hand).
     Missing,
-    /// Removing it failed: the system's words.
     Unremoved(String),
+    Foreign,
 }
 
 impl Why {
-    /// The reason's word, as the command line's answer spells it.
     pub fn word(&self) -> &'static str {
         match self {
             Why::Changed => "changed",
+            Why::Foreign => "foreign",
             Why::Missing => "missing",
             Why::Unremoved(_) => "unremoved",
         }
     }
 }
 
-/// What a clean-up removes (or would) and keeps.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub remove: Vec<Item>,
     pub keep: Vec<(Item, Why)>,
 }
 
-/// The id of the record package at `path` as its manifest names it, when its bytes pass the law it names (a folder,
-/// or one file read out first); `None` otherwise.
 fn kit_id_at(path: &Path) -> Option<String> {
     if zikaron_glue::container::is_container_at(path) {
         let out = zikaron_glue::read::unpack(path).ok()?;
@@ -223,20 +177,23 @@ fn kit_id_at(path: &Path) -> Option<String> {
     None
 }
 
-/// What a clean-up would do now: every plain record package the kits index lists (`index`) and every export the
-/// list names (`list`), each judged as it stands on disk.
 pub fn plan(index: &[Listed], list: &[Row]) -> Plan {
     let mut p = Plan::default();
     for r in index.iter().filter(|r| !r.sealed) {
         let item = Item { kind: Kind::Kit, path: r.path.clone(), link: r.link.clone() };
         let at = Path::new(&r.path);
-        if std::fs::symlink_metadata(at).is_err() {
-            p.keep.push((item, Why::Missing));
+        let kept = if std::fs::symlink_metadata(at).is_err() {
+            Some(Why::Missing)
         } else if kit_id_at(at).is_some_and(|id| id.eq_ignore_ascii_case(&r.id)) {
-            p.remove.push(item);
+            None
         } else {
-            p.keep.push((item, Why::Changed));
+            Some(Why::Changed)
+        };
+        match &kept {
+            None => p.remove.push(item),
+            Some(why) => p.keep.push((item, why.clone())),
         }
+        with_proofs(&mut p, at, kept);
     }
     for r in list {
         let item = Item { kind: r.kind, path: r.path.clone(), link: None };
@@ -252,8 +209,29 @@ pub fn plan(index: &[Listed], list: &[Row]) -> Plan {
     p
 }
 
-/// Carry a plan out: each export it would remove removed (a file, or a folder whole); one that fails to go is kept,
-/// with the system's words. The two lists are the caller's to rewrite without what went ([`Plan::removed_paths`]).
+fn with_proofs(p: &mut Plan, package: &Path, kept: Option<Why>) {
+    let beside = zikaron_glue::anchorproofs::beside(package);
+    if std::fs::symlink_metadata(&beside).is_err() {
+        return;
+    }
+    let folder = Item { kind: Kind::Proofs, path: beside.display().to_string(), link: None };
+    match kept {
+        Some(Why::Missing) | None if only_proofs(&beside) => p.remove.push(folder),
+        Some(Why::Missing) | None => p.keep.push((folder, Why::Foreign)),
+        Some(why) => p.keep.push((folder, why)),
+    }
+}
+
+fn only_proofs(folder: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else { return false };
+    entries.into_iter().all(|e| {
+        let Ok(e) = e else { return false };
+        let name = e.file_name().to_string_lossy().into_owned();
+        let named = name.strip_suffix(".json").and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 32]>::try_from(b).ok()).is_some_and(|h| zikaron_glue::anchorproofs::file_of(&h) == name);
+        named && e.file_type().is_ok_and(|t| t.is_file())
+    })
+}
+
 pub fn remove(p: Plan) -> Plan {
     let mut done = Plan { remove: Vec::new(), keep: p.keep };
     for item in p.remove {
@@ -268,7 +246,6 @@ pub fn remove(p: Plan) -> Plan {
 }
 
 impl Plan {
-    /// The places removed.
     pub fn removed_paths(&self) -> Vec<String> {
         self.remove.iter().map(|i| i.path.clone()).collect()
     }
@@ -278,8 +255,39 @@ impl Plan {
 mod tests {
     use super::*;
 
-    /// The kits index read for a clean-up: rows as listed; one that is not JSON, or holds no `kits` list, refused by
-    /// name with its place. Guards: whoever trusts a clean-up to name every plain package (#152).
+    #[test]
+    fn the_proofs_beside_a_package_go_with_it() {
+        let dir = std::env::temp_dir().join(format!("zk-clean-proofs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let package = dir.join("kit-a.zkit");
+        std::fs::create_dir_all(&package).expect("package");
+        let beside = zikaron_glue::anchorproofs::beside(&package);
+        std::fs::create_dir_all(&beside).expect("folder");
+        std::fs::write(beside.join(zikaron_glue::anchorproofs::file_of(&[0x11; 32])), b"{}").expect("proof");
+        let plan_of = |kept: Option<Why>| {
+            let mut p = Plan::default();
+            with_proofs(&mut p, &package, kept);
+            p
+        };
+        let words = |p: &Plan| (p.remove.iter().map(|i| i.kind.word()).collect::<Vec<_>>(), p.keep.iter().map(|(i, w)| (i.kind.word(), w.word())).collect::<Vec<_>>());
+        assert_eq!(words(&plan_of(None)), (vec!["proofs"], vec![]), "removed with its package");
+        assert_eq!(words(&plan_of(Some(Why::Changed))), (vec![], vec![("proofs", "changed")]), "kept with its package");
+        assert_eq!(words(&plan_of(Some(Why::Missing))), (vec!["proofs"], vec![]), "the package moved away: the folder left is removed");
+        std::fs::write(beside.join("notes.txt"), b"mine").expect("someone's file");
+        assert_eq!(words(&plan_of(None)), (vec![], vec![("proofs", "foreign")]), "a file not a proof: the folder stays");
+        assert_eq!(words(&plan_of(Some(Why::Missing))), (vec![], vec![("proofs", "foreign")]), "the package moved away, the folder holding another file: it stays");
+        let _ = std::fs::remove_file(beside.join("notes.txt"));
+        let mut p = Plan { remove: vec![Item { kind: Kind::Kit, path: package.display().to_string(), link: None }], keep: Vec::new() };
+        with_proofs(&mut p, &package, None);
+        let done = remove(p);
+        assert!(!package.exists() && !beside.exists(), "carried out: the package and its folder gone");
+        assert_eq!(done.remove.len(), 2);
+        let mut none = Plan::default();
+        with_proofs(&mut none, &dir.join("kit-b.zkit"), None);
+        assert!(none.remove.is_empty() && none.keep.is_empty(), "no folder, nothing listed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn an_index_that_does_not_read_is_refused_by_name() {
         let good = br#"{"kits":[{"id":"0x01","path":"/p/a.zkit"},{"id":"0x02","path":"/p/b.zkit","link":"https://x/b","oneTimeKey":"k"}]}"#;

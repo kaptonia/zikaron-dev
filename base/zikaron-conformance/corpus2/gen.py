@@ -10,7 +10,8 @@ every part the second law states differently (the eight bodies, retirement
 and timeliness, the migration, the three audit inputs, the continuation of a
 zikaron/1 ledger, whose old segment this generator predicts with the zikaron/1
 generator's own predictor, imported as a tool and never as evidence). No
-implementation of the law was consulted. Everything here (canonicalizer, parser, secp256k1 with
+implementation of the law was consulted for any part but `build_readings`,
+whose docstring states where its expectations come from. Everything here (canonicalizer, parser, secp256k1 with
 RFC 6979 and low-s, EIP-191 digest, envelope and body tests, audit walk) is the
 corpus author's own reading, and is recorded in manifest.json as a *prediction*,
 a third opinion beside the two implementations under test. Where the author's
@@ -5148,6 +5149,220 @@ def build_audit(rng, t):
           "(reconciliation) and sec 8.6 (lists and label) as they fall" % (L, ", ".join(faults)))
 
 
+# ==========================================================================
+# other readings: points the law decides where a reader need not branch
+# ==========================================================================
+
+def build_readings(t):
+    """Cases that tell the law's reading from another a careful reader could
+    take, at points a left-to-right reader passes without a branch, so that
+    the cases above reach them by chance or not at all. None draws from the
+    seed's stream: every seed carries each of them, and they are registered
+    after every other canon and audit case, whose names they leave as they
+    were.
+
+    Provenance. This section answers external issue kaptonia/zikaron#5
+    (2026-11-11) and is the one part of this file drafted by an author who
+    had read impl2-py. Each expectation in it was then read from the law
+    text alone, clause by clause, by a reader who took nothing from any
+    implementation, and each stands on the clause named here:
+
+      depth_refused_bracket_*, depth_admitted_bracket_*
+          zikaron/2 sec 3.5 test 2: "a bracket the grammar refuses opens no
+          container, so E_DEPTH shares no triggering byte with a grammar
+          failure"; a bracket at a value position is admitted, opens the
+          129th container and names E_DEPTH at that byte.
+      step3_before_step4, step7_before_step8, step8_before_step9
+          sec 4.3: the tests are decided in the written order and the first
+          failure's token is reported.
+      step8_form_before_relation
+          sec 4.3, closing paragraph: where a step names more than one
+          token, its tests are decided in the order the tokens are written;
+          step 8 writes E_PREV before E_PREV_SEQ.
+      sig_v_beats_range, sig_v_beats_high_s
+          sec 4.3 step 13: the signature tokens are decided in the bullet
+          order of sec 5.4, whose first bullet is v.
+      pile_*
+          sec 8 (the pile is a multiset of candidate byte strings) and sec
+          8.1 (byte-identical copies collapse to one, whether or not they
+          are entries), with HARNESS2.md's pile encoding (hexadecimal digits
+          of either case spell one byte string); sec 8.4 (byte-identical
+          copies never equivocate) and sec 8.6 items 7 to 10 for the rows.
+      seat_moves_*, ceding_key_graded_soft_after_its_gap_succession
+          sec 8.2: authority is walked state; after every entry at
+          position k has been visited, a succession whose author equals
+          auth for position k moves auth for the positions after k, and the
+          sentence carries no condition on `certain`; an AUTHORITY_MISMATCH
+          recorded after a gap is soft.
+      continue_old_*
+          sec 12.6: the audit of a continued ledger is the zikaron/1 audit
+          over the old segment; zikaron/1 sec 8.1 collapses byte-identical
+          copies and zikaron/1 sec 8.2 moves the seat after every entry at
+          a position has been visited, each as this law does."""
+    R, K2, K3, K9 = A_("root"), A_("k2"), A_("k3"), A_("k9")
+
+    # ---------------- sec 3.5 test 2: a refused bracket opens no container ---
+    A127, A128, O127 = b"[" * 127, b"[" * 128, b'{"a":' * 127
+    for slug, data, where in (
+            ("member_name_object", A127 + b"{{", "where a member name is expected"),
+            ("member_name_array", A127 + b"{[", "where a member name is expected"),
+            ("member_name_inside_objects", O127 + b"{{", "where a member name is expected, the 128 "
+                                                         "containers being objects"),
+            ("member_name_after_comma", A127 + b'{"a":1,{', "where a member name is expected after a "
+                                                              "member's comma"),
+            ("colon_object", A127 + b'{"a"{', "where a member's colon is expected"),
+            ("colon_array", A127 + b'{"a"[', "where a member's colon is expected"),
+            ("after_member_object", A127 + b'{"a":1{', "after a member's value"),
+            ("after_member_array", A127 + b'{"a":1[', "after a member's value"),
+            ("after_element_object", A128 + b"1{", "after an array's element"),
+            ("after_element_array", A128 + b"1[", "after an array's element")):
+        C("depth_refused_bracket_" + slug, data,
+          "sec 3.5 test 2: 128 containers are open and a bracket stands %s; the grammar refuses "
+          "the byte, a bracket the grammar refuses opens no container, and the fault named is "
+          "the grammar's, never E_DEPTH" % where, expect="E_JSON")
+    for slug, data, where in (
+            ("after_member_comma", A127 + b'{"a":1,"b":[', "after the colon of an object's second member"),
+            ("after_element_comma_array", A128 + b"1,[", "after an array's comma"),
+            ("after_element_comma_object", A128 + b"1,{", "after an array's comma")):
+        C("depth_admitted_bracket_" + slug, data,
+          "sec 3.5 test 2: 128 containers are open and a bracket stands at a value position, %s; "
+          "the grammar admits it, the container it opens is the 129th, and the fault is named "
+          "at that byte" % where, expect="E_DEPTH")
+
+    # ---------------- sec 4.3: steps the cases above leave unordered ---------
+    C("step3_before_step4", add_key(set_key(t.ann, "spec", "zikaron/3"), "extra", 1),
+      "sec 4.3: an eighth key and a spec this law does not name; step 3 precedes step 4",
+      expect="E_ENVELOPE_CLOSED")
+    C("step7_before_step8", set_key(set_key(t.ann, "seq", "1"), "prev", 7),
+      "sec 4.3: a seq that is no integer and a prev that is neither null nor a hex32; step 7 "
+      "precedes step 8", expect="E_SEQ")
+    C("step8_form_before_relation", set_key(set_key(t.ann, "seq", 0), "prev", "0x12"),
+      "sec 4.3 step 8: at seq 0 a prev that is neither null nor a hex32; the form is decided "
+      "before the null-iff-0 relation, which this prev breaks too", expect="E_PREV")
+    C("step8_before_step9", set_key(set_key(t.ann, "prev", None), "body", []),
+      "sec 4.3: a null prev at seq 1 and a body that is no object; step 8 precedes step 9",
+      expect="E_PREV_SEQ")
+    good = Parser(t.ann.decode()).text().get("sig")
+    gr, gs = int(good[2:66], 16), int(good[66:130], 16)
+    C("sig_v_beats_range", craft("annotation", 1, t.gid, {"note_md": "ZZMARKZZ"}, sig_hex(0, gs, 0)),
+      "sec 5.4: v outside {27, 28} and r = 0; the v bullet is decided before the range",
+      expect="E_SIG_V")
+    C("sig_v_beats_high_s", craft("annotation", 1, t.gid, {"note_md": "ZZMARKZZ"}, sig_hex(gr, N - 1, 29)),
+      "sec 5.4: v outside {27, 28} and a high s; the v bullet is decided before the low-s test",
+      expect="E_SIG_V")
+
+    # ---------------- sec 8.1: the pile is a multiset of byte strings --------
+    CL, _ = build_chain([("root", "genesis", GENB), ("root", "history", HISB(1)),
+                         ("root", "grant", GRB(2)), ("root", "annotation", ANNB("a note")),
+                         ("root", "revocation", RVB(4))])
+
+    def upper(b):
+        return "0x" + b.hex().upper()
+
+    def mixed(b):
+        return "0x" + "".join(c.upper() if i % 2 else c for i, c in enumerate(b.hex()))
+
+    def piled(pile, extra, anchors=(), bas=None):
+        return dict(inp(R, pile, anchors, bas), pile=[hx(b) for b in pile] + list(extra))
+
+    A("pile_copies_in_two_hex_cases", piled(CL, [upper(CL[1])]),
+      "sec 8.1 with HARNESS2's pile encoding: one entry spelled twice, in lowercase digits and "
+      "in uppercase. The pile is a multiset of byte strings and the digits' case is transport: "
+      "byte-identical copies collapse to one whatever spelled them, the entry count is five, "
+      "and the report is the clean ledger's.", "COMPLETE")
+    A("pile_copies_in_three_hex_cases", piled(CL, [upper(CL[3]), mixed(CL[3])]),
+      "sec 8.1: one entry spelled three ways, lowercase, uppercase and mixed; one entry.",
+      "COMPLETE")
+    JUNK = b'{"junk":1}'
+    A("pile_malformed_copies_in_two_hex_cases", piled(CL + [JUNK], [upper(JUNK)]),
+      "sec 8.1/8.6 item 10: a byte string failing sec 4.3 spelled in two cases is one byte "
+      "string and one MALFORMED row.", "COMPLETE")
+    FG = mk("k9", "genesis", 0, None, GENB)
+    A("pile_excluded_copies_in_two_hex_cases", piled(CL + [FG], [upper(FG)]),
+      "sec 8.1/8.6 item 7: an entry outside the lineage spelled in two cases is one entry and "
+      "one EXCLUDED row.", "COMPLETE")
+    tw1 = mk("root", "annotation", 1, eid(CL[0]), ANNB("one twin"))
+    tw2 = mk("root", "annotation", 1, eid(CL[0]), ANNB("the other twin"))
+    A("pile_fork_twins_each_in_two_hex_cases", piled([CL[0], tw1, tw2], [upper(tw1), mixed(tw2)]),
+      "sec 8.1/8.4: the two twins of a fork each spelled in two cases are two entries and one "
+      "EQUIVOCATION; byte-identical copies are one entry and never equivocate.", "BROKEN_CHAIN")
+
+    # ---------------- sec 8.2: the seat moves after a gap --------------------
+    g0 = mk("root", "genesis", 0, None, GENB)
+    h1 = mk("root", "history", 1, eid(g0), HISB(1))                 # written and never held
+    s2 = mk("root", "succession", 2, eid(h1), SUCB(K2))
+    a3 = mk("k2", "annotation", 3, eid(s2), ANNB("the successor, after a gap"))
+    A("seat_moves_at_the_entry_opening_a_gap", inp(R, [g0, s2, a3]),
+      "sec 8.2: seq 1 is not held and the root's succession at seq 2 opens the gap. Authority "
+      "is walked state and the rule that moves it names no exception: after every entry at a "
+      "position has been visited, a succession by the key in office moves the seat, certain "
+      "or not. k2's entry at seq 3 is by the key in office and records nothing: one SEQ_GAP, "
+      "no AUTHORITY_MISMATCH.", "GAPS")
+    b2 = mk("root", "annotation", 2, eid(h1), ANNB("after the gap"))
+    s3 = mk("root", "succession", 3, eid(b2), SUCB(K2))
+    a4 = mk("k2", "annotation", 4, eid(s3), ANNB("the successor, two positions after a gap"))
+    A("seat_moves_at_a_position_after_a_gap", inp(R, [g0, b2, s3, a4]),
+      "sec 8.2: the gap opens at seq 2 and the root hands the seat on at seq 3, a position "
+      "visited while the walk is already not certain; the seat moves all the same and k2's "
+      "entry at seq 4 records nothing: one SEQ_GAP, no AUTHORITY_MISMATCH.", "GAPS")
+    t3 = mk("k2", "succession", 3, eid(s2), SUCB(K3))
+    a4b = mk("k3", "annotation", 4, eid(t3), ANNB("the second successor"))
+    A("seat_moves_twice_after_a_gap", inp(R, [g0, s2, t3, a4b]),
+      "sec 8.2: two successions after the gap, the root's at seq 2 and k2's at seq 3, each by "
+      "the key in office when its position is visited; k3's entry at seq 4 records nothing.",
+      "GAPS")
+    c3 = mk("root", "annotation", 3, eid(s2), ANNB("the ceding key writes on"))
+    A("ceding_key_graded_soft_after_its_gap_succession", inp(R, [g0, s2, c3]),
+      "sec 8.2: the root's succession at seq 2, after a gap, moved the seat to k2, so the "
+      "root's own entry at seq 3 differs from the authority in force and records "
+      "AUTHORITY_MISMATCH, soft since the walk is not certain: the seat that moved is the "
+      "seat the next entry is graded against.", "GAPS")
+
+    # ---------------- sec 12.6: the same two points in the old segment -------
+    T = 1700000000
+    TWO = basis((chainobj(1, senders=(R, K2, K3, K9)), chainobj(8453, senders=(R, K2, K3, K9))))
+
+    def mkv1(key, etype, seq, prev, body):
+        return make_entry_v1(K(key), etype, seq, prev, body)
+
+    def continued(closing, note):
+        g = mk("k2", "genesis", 0, None, {"statement_md": "continued by k2",
+                                          "continues": {"root": R, "entry_id": eid(closing)}})
+        return [g, mk("k2", "annotation", 1, eid(g), ANNB(note))]
+
+    o0 = mkv1("root", "genesis", 0, None, GENB)
+    o1 = mkv1("root", "history", 1, eid(o0), HISB(1))               # written and never held
+    o2 = mkv1("root", "succession", 2, eid(o1), SUCB(K2))
+    o3 = mkv1("k2", "annotation", 3, eid(o2), ANNB("the successor under the first law"))
+    o4 = mkv1("k2", "succession", 4, eid(o3), SUCB(K2, kind="migration"))
+    n = continued(o4, "k2 under the second law")
+    OA = [anchor(eid(o0), R, bn=10, ts=T), anchor(eid(o2), R, bn=12, ts=T + 2),
+          anchor(eid(o3), K2, bn=13, ts=T + 3), anchor(eid(o4), K2, bn=14, ts=T + 4),
+          anchor(eid(n[0]), K2, bn=15, ts=T + 5), anchor(eid(n[1]), K2, bn=16, ts=T + 6)]
+    A("continue_old_segment_seat_moves_after_gap", inp(R, [o0, o2, o3, o4] + n, OA, bas=TWO),
+      "sec 12.6 with zikaron/1 sec 8.2: the old segment lacks seq 1 and the root hands the "
+      "seat to k2 at seq 2, the entry that opens the gap. Under zikaron/1 too a succession by "
+      "the key in office moves the seat after a gap, so k2's entries at seq 3 and 4 record "
+      "nothing there: the old report carries one SEQ_GAP and no AUTHORITY_MISMATCH, and the "
+      "whole reads GAPS.", "GAPS")
+    A("continue_old_entry_in_two_hex_cases", piled([o0, o2, o3, o4] + n, [upper(o3), mixed(n[1])], OA, TWO),
+      "sec 8.1/12.6: the same continued ledger with one entry of each segment spelled a second "
+      "time in another case; each is one byte string of its segment and the report is that of "
+      "the case before.", "GAPS")
+    p2 = mkv1("k2", "annotation", 2, eid(o1), ANNB("k2 before its seat"))
+    p3 = mkv1("root", "succession", 3, eid(p2), SUCB(K2))
+    p4 = mkv1("k2", "succession", 4, eid(p3), SUCB(K2, kind="migration"))
+    m = continued(p4, "k2 under the second law, after an early entry")
+    PA = [anchor(eid(o0), R, bn=10, ts=T), anchor(eid(p2), K2, bn=12, ts=T + 2),
+          anchor(eid(p3), R, bn=13, ts=T + 3), anchor(eid(p4), K2, bn=14, ts=T + 4),
+          anchor(eid(m[0]), K2, bn=15, ts=T + 5), anchor(eid(m[1]), K2, bn=16, ts=T + 6)]
+    A("continue_old_segment_authority_graded_after_gap", inp(R, [o0, p2, p3, p4] + m, PA, bas=TWO),
+      "sec 12.6 with zikaron/1 sec 8.2: the old segment lacks seq 1 and k2 writes at seq 2 "
+      "before the root hands it the seat at seq 3. zikaron/1 still compares authority after a "
+      "gap and records the contradiction soft: the old report carries SEQ_GAP and a soft "
+      "AUTHORITY_MISMATCH at seq 2, nothing at seq 3 and 4, and the whole reads GAPS.", "GAPS")
+
+
 def build_misuse():
     """HARNESS2.md's misuse rules, one case per rule, each answered by exit 2."""
     sign_in = next(r for r in MANIFEST if r["category"] == "sign")
@@ -5232,6 +5447,7 @@ def main():
     build_canon(rng, t)
     build_sign(rng, t)
     build_audit(rng, t)
+    build_readings(t)
     build_misuse()
 
     counts = {}

@@ -693,7 +693,7 @@ def _dedupe(rows):
 
 class Audit(object):
     __slots__ = ("valid", "label", "ledger", "by_id", "findings", "counted", "unproven",
-                 "lineage", "basis", "root", "retired", "continued", "cont_ids")
+                 "lineage", "basis", "root", "retired", "continued", "cont_ids", "entries", "seed")
 
     def __init__(self):
         self.valid = False
@@ -709,6 +709,8 @@ class Audit(object):
         self.retired = set()
         self.continued = False
         self.cont_ids = set()
+        self.entries = []
+        self.seed = None
 
 
 def _walk_findings(seed, ledger, with_migration):
@@ -954,6 +956,8 @@ def audit2(inp):
                     changed = True
     ledger = [e for e in entries if e.author in lineage and e.id in timely]
     a.retired = set(e.id for e in entries if e.author in lineage and e.id not in timely)
+    a.entries = entries
+    a.seed = seed
     a.continued = a1 is not None
     a.cont_ids = set(e.id for e in ledger if e.seq == 0 and e.etype == "genesis" and e.body.has("continues")
                      and isinstance(e.body.get("continues"), JObj)
@@ -1073,7 +1077,180 @@ def covering(basis, lineage):
     return True
 
 
-def grant_check(g, inp, now):
+# --- sec 6.3, 6.4, 7.1: the notice input, the key in office, the member -----
+
+N_KEYS = {"basis", "revocations", "accessions"}
+N_BASIS_KEYS = {"chainId", "fromBlock", "toBlock", "revocationContract", "book", "bookFromBlock"}
+N_REC_KEYS = {"chainId", "blockNumber", "txIndex", "logIndex", "tx", "sender", "grant", "verdict"}
+N_BOOK_KEYS = {"chainId", "blockNumber", "txIndex", "logIndex", "holder", "to", "root"}
+
+
+def _uint_ok(v):
+    return is_int(v) and 0 <= v <= MAXINT
+
+
+def _n_records_ok(rows, keys, cid, lo, hi, notice):
+    if not isinstance(rows, list):
+        return False
+    seen = set()
+    for r in rows:
+        if not isinstance(r, dict) or set(r.keys()) != keys:
+            return False
+        if not (_uint_ok(r["chainId"]) and r["chainId"] == cid):
+            return False
+        if not (_uint_ok(r["blockNumber"]) and _uint_ok(r["txIndex"]) and _uint_ok(r["logIndex"])):
+            return False
+        if not (lo <= r["blockNumber"] <= hi):
+            return False
+        if notice:
+            if not (is_hex32(r["tx"]) and is_hex20(r["sender"]) and is_hex32(r["grant"])):
+                return False
+            if r["verdict"] not in ("counted", "UNPROVEN", "VOID"):
+                return False
+        else:
+            if not (is_hex20(r["holder"]) and is_hex20(r["to"]) and is_hex20(r["root"])):
+                return False
+        pos = (r["blockNumber"], r["txIndex"], r["logIndex"])
+        if pos in seen:
+            return False
+        seen.add(pos)
+    return True
+
+
+def notices_valid(n):
+    """sec 6.3: the well-formedness of a notice input, over the JSON value."""
+    if not isinstance(n, dict) or set(n.keys()) != N_KEYS:
+        return False
+    b = n["basis"]
+    if not isinstance(b, dict) or set(b.keys()) != N_BASIS_KEYS:
+        return False
+    for k in ("chainId", "fromBlock", "toBlock", "bookFromBlock"):
+        if not _uint_ok(b[k]):
+            return False
+    if not (is_hex20(b["revocationContract"]) and is_hex20(b["book"])):
+        return False
+    if not (b["fromBlock"] <= b["toBlock"] and b["bookFromBlock"] <= b["toBlock"]):
+        return False
+    if not _n_records_ok(n["revocations"], N_REC_KEYS, b["chainId"], b["fromBlock"], b["toBlock"], True):
+        return False
+    if not _n_records_ok(n["accessions"], N_BOOK_KEYS, b["chainId"], b["bookFromBlock"], b["toBlock"], False):
+        return False
+    return True
+
+
+def _pos(r):
+    return (r["blockNumber"], r["txIndex"], r["logIndex"])
+
+
+def office_at_position(n, root, pos):
+    """sec 6.4: the `to` of the last book record of `root` strictly before `pos`."""
+    key = root
+    for r in sorted(n["accessions"], key=_pos):
+        if _pos(r) < pos and r["root"] == root:
+            key = r["to"]
+    return key
+
+
+def office_at_block(n, root, block):
+    """sec 6.4: by the block alone; a record in the block moves nothing at it."""
+    key = root
+    for r in sorted(n["accessions"], key=_pos):
+        if r["blockNumber"] < block and r["root"] == root:
+            key = r["to"]
+    return key
+
+
+def member_of(gbody):
+    """sec 7.1: (carries, (chain, at) or None)."""
+    if not gbody.has("revocation"):
+        return False, None
+    m = gbody.get("revocation")
+    if isinstance(m, JObj) and set(m.keys()) == {"chain", "at"} and is_int(m.get("chain")) \
+            and is_hex20(m.get("at")):
+        return True, (m.get("chain"), m.get("at"))
+    return True, None
+
+
+def n_applies(n, member):
+    return n is not None and notices_valid(n) and member is not None \
+        and n["basis"]["chainId"] == member[0] and n["basis"]["revocationContract"] == member[1]
+
+
+def book_root(g, inp, nts=None, member=None):
+    """sec 7.1, in order: the `root` of the least-positioned book record of N whose
+    `to` is the author, where N applies and holds one; I's root where I is valid;
+    the grant's `ledger` where hex20; its author."""
+    author = parse(g).get("author")
+    if n_applies(nts, member):
+        for r in sorted(nts["accessions"], key=_pos):
+            if r["to"] == author:
+                return r["root"]
+    if inp is not None and input_valid(inp):
+        return inp["root"]
+    b = body_of(g)
+    if b.has("ledger") and is_hex20(b.get("ledger")):
+        return b.get("ledger")
+    return author
+
+
+def _member_checks(g, gid, gbody, inp, a, have_audit, nts, st):
+    """sec 7.2 for a grant carrying a revocation member: checks 2, 3, 4, 6."""
+    _c, member = member_of(gbody)
+    app = n_applies(nts, member)
+    root = book_root(g, inp, nts, member)
+    if not have_audit:
+        st[1] = "UNKNOWN"
+    elif a.label == "BROKEN_CHAIN":
+        st[1] = "FAIL"
+    elif not any(e.etype == "genesis" and e.author == a.seed for e in a.entries):
+        st[1] = "UNKNOWN"
+    else:
+        st[1] = "PASS"
+    if not have_audit or st[1] == "FAIL":
+        st[2] = st[3] = "UNKNOWN"
+    else:
+        author = parse(g).get("author")
+        standing = []
+        if app:
+            standing = [x for x in _dedupe(inp["anchors"])
+                        if x["chainId"] == member[0] and x["hash"] == gid and x["verdict"] == "counted"
+                        and x["blockNumber"] <= nts["basis"]["toBlock"]
+                        and x["sender"] == office_at_block(nts, root, x["blockNumber"])]
+        # the table's two unconditional convictions: EXCLUDED of either report, or a zikaron/1 entry
+        # MALFORMED outside the old segment (RETIRED and the never-moved zikaron/1 ledger are not that)
+        table_fails = (gid not in a.by_id and gid not in a.retired
+                       and not (parse(g).get("spec") == "zikaron/1" and not a.continued))
+        seated = app and author in (set([root]) | set(r["to"] for r in nts["accessions"] if r["root"] == root))
+        if st[1] == "PASS" and table_fails and not seated:
+            st[2] = "FAIL"
+        elif not app:
+            st[2] = "UNKNOWN"
+        elif a.root != root:
+            st[2] = "FAIL"
+        elif any(x["sender"] == author for x in standing):
+            st[2] = "PASS"
+        elif standing:
+            st[2] = "FAIL"
+        else:
+            st[2] = "UNKNOWN"
+        st[3] = ("PASS" if standing else "UNKNOWN") if app else "UNKNOWN"
+    if not app:
+        st[5] = "UNKNOWN"
+    else:
+        hit = None
+        for r in sorted(nts["revocations"], key=_pos):
+            if r["grant"] != gid:
+                continue
+            if r["sender"] != office_at_position(nts, root, _pos(r)):
+                continue
+            if r["verdict"] == "counted":
+                hit = "FAIL"
+                break
+            hit = "UNKNOWN"   # UNPROVEN or VOID by the key in office
+        st[5] = hit or "PASS"
+
+
+def grant_check(g, inp, now, nts=None):
     """sec 7.2 and sec 7.3."""
     st = ["UNKNOWN"] * 6
     reason = [None] * 6
@@ -1092,10 +1269,21 @@ def grant_check(g, inp, now):
     have_audit = a is not None and a.valid
 
     if st[0] == "FAIL":
-        return _result(st, reason, a if have_audit else None)
+        return _result(st, reason, a if have_audit else None, nts)
 
     gid = hx(sha256(g))
     gbody = parse(g).get("body")
+
+    if member_of(gbody)[0]:
+        _member_checks(g, gid, gbody, inp, a, have_audit, nts, st)
+        if not gbody.has("window"):
+            st[4] = "PASS"
+        elif now is None:
+            st[4] = "UNKNOWN"
+        else:
+            w = gbody.get("window")
+            st[4] = "FAIL" if (now < w.get("from") or now > w.get("to")) else "PASS"
+        return _result(st, reason, a if have_audit else None, nts)
 
     # check 2
     if not have_audit:
@@ -1173,10 +1361,10 @@ def grant_check(g, inp, now):
         else:
             st[5] = "UNKNOWN"
 
-    return _result(st, reason, a if have_audit else None)
+    return _result(st, reason, a if have_audit else None, nts)
 
 
-def _result(st, reason, a):
+def _result(st, reason, a, nts=None):
     checks = [{"n": i + 1, "token": CHECK_TOKENS[i], "state": st[i],
                "reason": reason[i] if (i == 0 and st[i] == "FAIL") else None}
               for i in range(6)]
@@ -1188,34 +1376,42 @@ def _result(st, reason, a):
         verdict = "GREEN"
     return {"verdict": verdict,
             "basis": (a.basis if a is not None else None),
+            "notices": (nts["basis"] if (nts is not None and notices_valid(nts)) else None),
             "checks": checks,
             "failed": [CHECK_TOKENS[i] for i in range(6) if st[i] == "FAIL"]}
 
 
-def ledger_link(u, d, inp_d):
+def ledger_link(u, d, inp_d, nts_d=None):
     """sec 7.4.  u and d are accepted grant byte strings."""
     if not byte_link(u, d):
         return False
-    if inp_d is None or not input_valid(inp_d):
+    carries, member = member_of(body_of(d))
+    if (inp_d is None or not input_valid(inp_d)) and not (carries and n_applies(nts_d, member)):
         return None
-    if inp_d["root"] != body_of(u).get("grantee"):
+    if book_root(d, inp_d, nts_d, member) != body_of(u).get("grantee"):
         return False
     return True
 
 
+def _hop3(h):
+    return (h[0], h[1], h[2] if len(h) > 2 else None)
+
+
 def chain_check(hops, now):
-    """sec 7.5.  `hops` is a list of (grant bytes, audit input or None)."""
+    """sec 7.5.  `hops` is a list of (grant bytes, audit input or None[, notice
+    input or None])."""
     if not hops:
         return {"verdict": "FAIL", "hops": [], "links": [], "token": "CHAIN_EMPTY",
                 "failing": {"kind": "empty", "index": 0}}
-    results = [grant_check(g, i, now) for g, i in hops]
+    hops = [_hop3(h) for h in hops]
+    results = [grant_check(g, i, now, n) for g, i, n in hops]
     c1 = [r["checks"][0]["state"] != "FAIL" for r in results]
     links = []
     for k in range(1, len(hops)):
         if not c1[k - 1] or not c1[k]:
             links.append(None)
         else:
-            links.append(ledger_link(hops[k - 1][0], hops[k][0], hops[k][1]))
+            links.append(ledger_link(hops[k - 1][0], hops[k][0], hops[k][1], hops[k][2]))
     failing = None
     token = None
     if c1[0] and body_of(hops[0][0]).has("upstream"):
@@ -2666,22 +2862,33 @@ def _reversed_arrays(inp):
 # ==========================================================================
 
 
-def CK(slug, g, inp, now, note, expect_verdict=None, twin=True):
-    if twin and isinstance(inp, dict) and _reversed_arrays(inp) != inp:
-        CK(slug + "_reversed", g, _reversed_arrays(inp), now, "input arrays reversed: " + note,
-           expect_verdict, twin=False)
+def _reversed_notices(nts):
+    if not isinstance(nts, dict):
+        return nts
+    return dict((k, (list(reversed(v)) if isinstance(v, list) else v)) for k, v in nts.items())
+
+
+def CK(slug, g, inp, now, note, expect_verdict=None, twin=True, nts=None):
+    if twin and ((isinstance(inp, dict) and _reversed_arrays(inp) != inp)
+                 or (isinstance(nts, dict) and _reversed_notices(nts) != nts)):
+        CK(slug + "_reversed", g, _reversed_arrays(inp) if isinstance(inp, dict) else inp, now,
+           "input arrays reversed: " + note, expect_verdict, twin=False, nts=_reversed_notices(nts))
     i = seqno("checks")
     base = "checks/c%03d_%s" % (i, slug)
     gp = W(base + ".grant.zk1", g)
     args = ["grant-check", gp]
     ap = None
+    np_ = None
     if inp is not None:
         ap = WJ(base + ".audit.json", inp)
         args += ["--audit", ap]
+    if nts is not None:
+        np_ = WJ(base + ".notices.json", nts)
+        args += ["--notices", np_]
     if now is not None:
         args += ["--now", str(now)]
-    pred = grant_check(g, inp, now)
-    extra = {"audit_path": ap, "now": now}
+    pred = grant_check(g, inp, now, nts)
+    extra = {"audit_path": ap, "notices_path": np_, "now": now}
     if expect_verdict is not None and expect_verdict != pred["verdict"]:
         extra["disagreement"] = True
         NOTES.append("checks %s: hand=%s code=%s" % (base, expect_verdict, pred["verdict"]))
@@ -2698,7 +2905,7 @@ def CK_order(slug, g, inp, now, note):
     ap = WJ(base + ".audit.json", inp)
     args = ["grant-check", gp, "--now", str(now), "--audit", ap]
     pred = grant_check(g, inp, now)
-    CASE("checks", gp, "grant-check", args, note, pred, audit_path=ap, now=now)
+    CASE("checks", gp, "grant-check", args, note, pred, audit_path=ap, notices_path=None, now=now)
     return gp
 
 
@@ -2711,7 +2918,21 @@ def CK_raw(slug, g, raw, note):
     ap = W(base + ".audit.json", raw)
     args = ["grant-check", gp, "--audit", ap]
     pred = grant_check(g, None, None)
-    CASE("checks", gp, "grant-check", args, note, pred, audit_path=ap, now=None)
+    CASE("checks", gp, "grant-check", args, note, pred, audit_path=ap, notices_path=None, now=None)
+    return gp
+
+
+def CKN_raw(slug, g, inp, raw, note):
+    """A grant check whose notices file is written as given (bytes that are no
+    notice input); the prediction is the check over an invalid notice input."""
+    i = seqno("checks")
+    base = "checks/c%03d_%s" % (i, slug)
+    gp = W(base + ".grant.zk1", g)
+    ap = WJ(base + ".audit.json", inp)
+    np_ = W(base + ".notices.json", raw)
+    args = ["grant-check", gp, "--audit", ap, "--notices", np_]
+    pred = grant_check(g, inp, None, None)
+    CASE("checks", gp, "grant-check", args, note, pred, audit_path=ap, notices_path=np_, now=None)
     return gp
 
 
@@ -3432,6 +3653,690 @@ def build_checks(rng, t):
        "sec 7.1: the grant's `ledger` names the root the caller audits under; the check "
        "reads the audit input's root and the member is data.", "GREEN")
 
+    # ---- the revision of 2026-11-09: a grant carrying a revocation member ---------
+    AT = HX20(0xAA)
+    BOOK = HX20(0xBB)
+    IS2 = AD("iss2")
+
+    def CKM(slug, g, inp, now, nts, note, expect=None):
+        return CK(slug, g, inp, now, note, expect, nts=nts)
+
+    def nb(cid=1, fb=0, tb=1000, at=AT, book=BOOK, bfb=0):
+        return {"chainId": cid, "fromBlock": fb, "toBlock": tb, "revocationContract": at,
+                "book": book, "bookFromBlock": bfb}
+
+    def nrec(grant, sender, bn, ti=0, li=0, verdict="counted", cid=1, tx=None):
+        return {"chainId": cid, "blockNumber": bn, "txIndex": ti, "logIndex": li,
+                "tx": tx if tx else HX32(0xF0000 + bn * 16 + ti * 4 + li), "sender": sender,
+                "grant": grant, "verdict": verdict}
+
+    def brec(holder, to, root, bn, ti=0, li=0, cid=1):
+        return {"chainId": cid, "blockNumber": bn, "txIndex": ti, "logIndex": li,
+                "holder": holder, "to": to, "root": root}
+
+    def NT(revs=(), accs=(), **kw):
+        return {"basis": nb(**kw), "revocations": list(revs), "accessions": list(accs)}
+
+    mbody = dict(body, revocation={"chain": 1, "at": AT})
+    mgen, MG, mann = issuer("iss", mbody)
+    MGID = eid(MG)
+    MA = [anchor(MGID, IS, bn=100, ts=T0)]
+    MI = AINP(IS, [mgen, mann], MA, bas=COV)
+    COV2 = cover([IS, IS2])
+    MI2 = AINP(IS, [mgen, mann], MA, bas=COV2)
+    mrev = E("iss", "revocation", 3, eid(mann), {"grant": MGID})
+
+    CKM("m_green", MG, MI, None, NT(),
+       "sec 7.2 for a grant carrying a revocation member: the pile holds the genesis, the "
+       "issuer anchored the grant at block 100 while in office (no accession in the book), the "
+       "notice input applies and carries no notice: every check passes, and the result's "
+       "`notices` is the notice basis.", "GREEN")
+    CKM("m_green_ledger_revocation_unnoticed", MG, AINP(IS, [mgen, mann, mrev], MA + [anchor(eid(mrev), IS, bn=120, ts=T0 + 20)], bas=COV), None, NT(),
+       "sec 7.2 check 6 for a grant carrying the member: a revocation entry of the ledger naming "
+       "the grant is data here, and with no notice in the input the check passes (sec 9, two rails): "
+       "GREEN where the ledger path answered FAIL.", "GREEN")
+    CKM("m_c6_notice_counted", MG, MI, None, NT(revs=[nrec(MGID, IS, 150)]),
+       "sec 7.2 check 6 for a grant carrying the member: a counted notice naming the grant by the key "
+       "in office at its position fails the check.", "FAIL")
+    CKM("m_c6_notice_unproven", MG, MI, None, NT(revs=[nrec(MGID, IS, 150, verdict="UNPROVEN")]),
+       "sec 7.2 check 6: an UNPROVEN notice of this grant by the key in office leaves the check "
+       "UNKNOWN; the codeless test was not decided and silence acquits nothing.", "PARTIAL")
+    CKM("m_c6_notice_void_unknown", MG, MI, None, NT(revs=[nrec(MGID, IS, 150, verdict="VOID")]),
+        "sec 7.2 check 6: a VOID notice of the grant by the key in office leaves the check UNKNOWN, "
+        "as an UNPROVEN one does: the law cannot read it as the key's own act and acquits on it "
+        "nowhere.", "PARTIAL")
+    CKM("m_c6_void_by_stranger_ignored", MG, MI, None, NT(revs=[nrec(MGID, AD("stranger"), 150, verdict="VOID")]),
+        "sec 7.2 check 6: a VOID notice by a key not in office withdraws nothing and leaves no doubt.", "GREEN")
+    CKM("m_c6_void_by_retired_key_ignored", MG, MI2, None, NT(revs=[nrec(MGID, IS, 150, verdict="VOID")], accs=[brec(IS, IS2, IS, 140)]),
+        "sec 7.2 check 6: a VOID notice by the retired root is a key's out of office and is read nowhere.", "GREEN")
+    CKM("m_c6_counted_beside_void", MG, MI, None, NT(revs=[nrec(MGID, IS, 150, verdict="VOID"), nrec(MGID, IS, 160)]),
+        "sec 7.2 check 6 order: a counted notice fails the check whatever VOID notices stand beside it.", "FAIL")
+    CKM("m_c6_notice_by_stranger_ignored", MG, MI, None, NT(revs=[nrec(MGID, AD("stranger"), 150)]),
+       "sec 7.2 check 6: a notice by a key not in office at its position withdraws nothing.", "GREEN")
+    CKM("m_c6_notice_by_retired_key_ignored", MG, MI2, None, NT(revs=[nrec(MGID, IS, 150)], accs=[brec(IS, IS2, IS, 140)]),
+       "sec 6.4 and sec 7.2 check 6: the book moved the seat at block 140; the root's notice at "
+       "150 is a retired key's and withdraws nothing.", "GREEN")
+    CKM("m_c6_notice_by_successor", MG, MI2, None, NT(revs=[nrec(MGID, IS2, 150)], accs=[brec(IS, IS2, IS, 140)]),
+       "sec 6.4 and sec 7.2 check 6: the key the book put in office at 140 notices the grant at "
+       "150: FAIL, though the ledger holds no succession at all.", "FAIL")
+    CKM("m_c6_notice_same_block_before_accession", MG, MI2, None,
+       NT(revs=[nrec(MGID, IS, 140, ti=0, li=0)], accs=[brec(IS, IS2, IS, 140, ti=1, li=0)]),
+       "sec 6.4: positions compare (block, txIndex, logIndex); the root's notice in the "
+       "accession's block at an earlier transaction is before it, so the root is in office and the "
+       "notice counts.", "FAIL")
+    CKM("m_c6_notice_same_block_by_root_after_accession", MG, MI2, None,
+       NT(revs=[nrec(MGID, IS, 140, ti=2, li=0)], accs=[brec(IS, IS2, IS, 140, ti=1, li=0)]),
+       "sec 6.4: the root's notice in the accession's block at a later transaction is after it, "
+       "the root is out of office, and the notice withdraws nothing.", "GREEN")
+    CKM("m_c6_notice_same_block_by_successor_after_accession", MG, MI2, None,
+       NT(revs=[nrec(MGID, IS2, 140, ti=2, li=0)], accs=[brec(IS, IS2, IS, 140, ti=1, li=0)]),
+       "sec 6.4: the successor's notice after the accession in the same block counts.", "FAIL")
+    CKM("m_c6_notice_same_tx_log_order", MG, MI2, None,
+       NT(revs=[nrec(MGID, IS2, 140, ti=3, li=1)], accs=[brec(IS, IS2, IS, 140, ti=3, li=0)]),
+       "sec 6.4: inside one transaction the log index orders the accession before the notice, so "
+       "the successor is in office at the notice.", "FAIL")
+    CKM("m_c6_notice_same_tx_log_order_root_first", MG, MI2, None,
+       NT(revs=[nrec(MGID, IS, 140, ti=3, li=0)], accs=[brec(IS, IS2, IS, 140, ti=3, li=1)]),
+       "sec 6.4: the root's notice at log 0 precedes the accession at log 1 of the same "
+       "transaction; the root is in office there and the notice counts.", "FAIL")
+    CKM("m_c6_notice_of_another_grant", MG, MI, None, NT(revs=[nrec(HX32(0xDEAD), IS, 150)]),
+       "sec 7.2 check 6: a notice whose grant is another hash withdraws nothing here.", "GREEN")
+    CKM("m_c6_counted_beside_unproven", MG, MI, None,
+       NT(revs=[nrec(MGID, IS, 150, verdict="UNPROVEN"), nrec(MGID, IS, 160)]),
+       "sec 7.2 check 6 order: a counted notice of the grant fails the check whatever UNPROVEN "
+       "notices stand beside it.", "FAIL")
+    CKM("m_c6_notice_at_fromBlock", MG, MI, None, NT(revs=[nrec(MGID, IS, 0)]),
+       "sec 6.3: a notice in the basis's first block is inside the range.", "FAIL")
+    CKM("m_c6_notice_at_toBlock", MG, MI, None, NT(revs=[nrec(MGID, IS, 1000)]),
+       "sec 6.3: a notice in the basis's last block is inside the range.", "FAIL")
+    CKM("m_c6_notice_without_audit", MG, None, None, NT(revs=[nrec(MGID, IS, 150)]),
+       "sec 7.2 for a grant carrying the member with no audit input: checks 2, 3 and 4 are "
+       "UNKNOWN, check 6 reads the notice input alone and fails, `basis` is null and `notices` "
+       "is the notice basis.", "FAIL")
+    CKM("m_no_audit_no_notices", MG, None, None, None,
+       "sec 7.2 for a grant carrying the member with neither input: checks 2, 3, 4 and 6 UNKNOWN, "
+       "`notices` null.", "PARTIAL")
+    CKM("m_badge_alone", MG, AINP(IS, [], MA, bas=COV), None, NT(),
+       "sec 9 (a badge alone): an audit input of empty pile built from the chain, with the "
+       "notice input; check 2 is UNKNOWN for want of a genesis among the ledger entries, checks "
+       "3, 4 and 6 are decided from the chain, and the verdict is PARTIAL.", "PARTIAL")
+    CKM("m_badge_alone_revoked", MG, AINP(IS, [], MA, bas=COV), None, NT(revs=[nrec(MGID, IS, 150)]),
+       "sec 9 (a badge alone): the same empty pile with a notice: FAIL at check 6 with no ledger "
+       "in hand.", "FAIL")
+    CKM("m_c2_spine_only", MG, AINP(IS, [mgen], MA, bas=COV), None, NT(),
+       "sec 7.2 check 2 for a grant carrying the member: a pile holding the genesis alone passes "
+       "(the label GAPS gates nothing on this path), and the grant is GREEN.", "GREEN")
+    CKM("m_c2_genesis_of_stranger_only", MG, AINP(IS, [E("stranger", "genesis", 0, None, GEN)], MA, bas=cover([IS, AD("stranger")])), None, NT(),
+       "sec 7.2 check 2: a stranger's genesis is EXCLUDED and no ledger entry, so the ledger holds "
+       "no genesis and check 2 is UNKNOWN.", "PARTIAL")
+    tw1m = E("iss", "annotation", 2, MGID, {"note_md": "left"})
+    tw2m = E("iss", "annotation", 2, MGID, {"note_md": "right"})
+    CKM("m_c2_broken_chain", MG, AINP(IS, [mgen, tw1m, tw2m], MA, bas=COV), None, NT(),
+       "sec 7.2 check 2 for a grant carrying the member: BROKEN_CHAIN fails the check and leaves "
+       "3 and 4 UNKNOWN, while check 6 is decided from the notices and passes.", "FAIL")
+    CKM("m_c2_broken_chain_and_notice", MG, AINP(IS, [mgen, tw1m, tw2m], MA, bas=COV), None, NT(revs=[nrec(MGID, IS, 150)]),
+       "sec 7.2: check 6 is gated by nothing but its inputs, so a broken ledger and a notice fail "
+       "two checks and `failed` carries both tokens.", "FAIL")
+    CKM("m_c3_anchor_by_successor_author_root", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS2, bn=200, ts=T0 + 100)], bas=COV2), None,
+       NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.2 check 3 for a grant carrying the member: the key in office at 200 anchored the "
+       "grant, which a key then out of office signed; a standing record exists, so check 4 passes "
+       "and check 3 fails.", "FAIL")
+    sg0 = E("iss", "genesis", 0, None, GEN)
+    sg1 = E("iss", "succession", 1, eid(sg0), SUC)
+    sg2 = E("iss2", "grant", 2, eid(sg1), mbody)
+    SA = [anchor(eid(sg0), IS, bn=10, ts=T0), anchor(eid(sg1), IS, bn=11, ts=T0 + 1), anchor(eid(sg2), IS2, bn=200, ts=T0 + 100)]
+    CKM("m_c3_successor_grant_anchored_in_office", sg2, AINP(IS, [sg0, sg1], SA, bas=COV2), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.2 for a grant carrying the member, signed and anchored by the key the book put in "
+       "office at 140: standing record, author in office, GREEN under the root the terms name.", "GREEN")
+    CKM("m_c3_successor_grant_book_silent", sg2, AINP(IS, [sg0, sg1], SA, bas=COV2), None, NT(),
+       "sec 6.4 and sec 7.2 check 3: the ledger moved the seat and the book did not; by the book "
+       "the root is still in office at 200, so the successor's record is no standing record and "
+       "checks 3 and 4 are UNKNOWN (sec 9, two rails).", "PARTIAL")
+    CKM("m_c3_root_anchor_after_accession", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=200, ts=T0 + 100)], bas=COV2), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.2 check 3: the root anchored the grant at 200 after the book moved the seat at 140; "
+       "no standing record, checks 3 and 4 UNKNOWN.", "PARTIAL")
+    CKM("m_c3_root_anchor_in_accession_block", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=140, ts=T0 + 40)], bas=COV2), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 6.4: a record in the accession's own block reads the root as in office (strictly "
+       "earlier blocks alone move the seat); the root's anchor there stands, GREEN.", "GREEN")
+    CKM("m_c3_root_anchor_block_after_accession", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=141, ts=T0 + 41)], bas=COV2), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 6.4: one block after the accession the root is out of office; no standing record, "
+       "checks 3 and 4 UNKNOWN.", "PARTIAL")
+    CKM("m_c3_anchor_beyond_toBlock", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=1500, ts=T0 + 500)], bas=basis([chainobj(1, 0, 2000, (REG,), [IS])])), None, NT(),
+       "sec 7.2 check 3: a record beyond the notice basis's toBlock is no standing record, since "
+       "the book was read to toBlock alone; checks 3 and 4 UNKNOWN.", "PARTIAL")
+    CKM("m_c3_anchor_at_toBlock", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=1000, ts=T0 + 500)], bas=COV), None, NT(),
+       "sec 7.2 check 3: a record in the notice basis's last block is within what was read.", "GREEN")
+    CKM("m_c3_anchor_unproven", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=100, ts=T0, verdict="UNPROVEN")], bas=COV), None, NT(),
+       "sec 7.2 check 3: an UNPROVEN record is no standing record; checks 3 and 4 UNKNOWN.", "PARTIAL")
+    CKM("m_c3_anchor_void", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=100, ts=T0, verdict="VOID")], bas=COV), None, NT(),
+       "sec 7.2 check 3: a VOID record is no standing record.", "PARTIAL")
+    CKM("m_c3_anchor_on_other_chain", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, cid=2, bn=100, ts=T0)], bas=cover([IS], cid=(1, 2))), None, NT(),
+       "sec 7.2 checks 3 and 4 for a grant carrying the member read the member's chain alone; a "
+       "record on another chain is no standing record.", "PARTIAL")
+    CKM("m_c3_two_records_one_in_office", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=100, ts=T0), anchor(MGID, IS2, bn=200, ts=T0 + 100)], bas=COV2), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.2 check 3: two standing records, the root's at 100 and the successor's at 200; some "
+       "standing record's block has the author in office, so PASS.", "GREEN")
+    CKM("m_c3_two_records_none_with_author_in_office", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS2, bn=200, ts=T0 + 100), anchor(MGID, IS2, bn=300, ts=T0 + 200)], bas=COV2), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.2 check 3: two standing records, both the successor's, the author out of office at "
+       "both: FAIL.", "FAIL")
+    rg0 = E("iss", "genesis", 0, None, GEN)
+    rg1 = E("iss", "grant", 1, eid(rg0), mbody)
+    rg3 = E("iss", "succession", 3, HX32(0x3333), SUC)
+    CKM("m_c3_record_trimmed_by_ledger_still_standing", rg1,
+       AINP(IS, [rg0, rg3], [anchor(eid(rg0), IS, bn=10, ts=T0), anchor(eid(rg3), IS, bn=50, ts=T0 + 50), anchor(eid(rg1), IS, bn=60, ts=T0 + 60)], bas=COV2), None, NT(),
+       "sec 7.2 check 3 reads the anchor set as the audit received it: the ledger retires the root "
+       "at the succession's record (T0+50), discards the root's later record of the grant, and, the "
+       "succession's line not reaching the grant across the gap, lists the grant RETIRED; the book "
+       "shows no accession, so by the book the root is in office at 60 and that record is a "
+       "standing record: checks 3 and 4 PASS, check 2 PASS through the genesis under GAPS, GREEN "
+       "(sec 9, two rails).", "GREEN")
+    CKM("m_audit_invalid_sender_outside_senders", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS2, bn=200, ts=T0 + 100)], bas=COV), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+       "sec 9 with the parent's sec 9.4: a record whose sender the basis does not name is outside "
+       "the basis's reach, the input has no label, and checks 2, 3 and 4 are UNKNOWN; check 6 "
+       "still reads the notices.", "PARTIAL")
+    CKM("m_n_other_chain", MG, MI, None, NT(cid=2),
+       "sec 7.1: a notice input read from another chain does not apply to the grant; checks 3, 4 "
+       "and 6 UNKNOWN, `notices` still the basis handed in.", "PARTIAL")
+    CKM("m_n_other_contract", MG, MI, None, NT(at=HX20(0xCC)),
+       "sec 7.1: a notice input read from another contract does not apply.", "PARTIAL")
+    CKM("m_n_other_contract_with_notice", MG, MI, None, NT(revs=[nrec(MGID, IS, 150)], at=HX20(0xCC)),
+       "sec 7.1: a notice in an input that does not apply withdraws nothing: UNKNOWN, never FAIL.", "PARTIAL")
+    CKM("m_chain_zero", E("iss", "grant", 1, eid(mgen), dict(body, revocation={"chain": 0, "at": AT})),
+       AINP(IS, [mgen], [anchor(eid(E("iss", "grant", 1, eid(mgen), dict(body, revocation={"chain": 0, "at": AT}))), IS, cid=0, bn=100, ts=T0)],
+            bas=basis([chainobj(0, 0, 1000, (REG,), [IS])])), None, NT(cid=0),
+       "sec 7.1: chain 0 is a legal int and a legal chain id; the member, the record and the notice "
+       "basis agree on it.", "GREEN")
+    # the member's form
+    for slug, mem, note in (
+        ("string_chain", {"chain": "1", "at": AT}, "`chain` a string"),
+        ("short_at", {"chain": 1, "at": "0xaa"}, "`at` not hex20"),
+        ("missing_at", {"chain": 1}, "`at` absent"),
+        ("extra_member", {"chain": 1, "at": AT, "since": 5}, "a member beyond the two"),
+        ("null", None, "the value null"),
+        ("array", [1, AT], "an array"),
+        ("bool_chain", {"chain": True, "at": AT}, "`chain` a boolean"),
+    ):
+        gm = E("iss", "grant", 1, eid(mgen), dict(body, revocation=mem))
+        CKM("m_member_malformed_" + slug, gm, AINP(IS, [mgen, E("iss", "annotation", 2, eid(gm), {"note_md": "x"})], [anchor(eid(gm), IS, bn=100, ts=T0)], bas=COV), None, NT(),
+           "sec 7.1: a revocation member present with %s is a member carried and not well-formed; "
+           "the grant is read by the chain and the notice input applies to it nowhere, so checks 3, 4 "
+           "and 6 are UNKNOWN and never fall back to the ledger, while check 2 reads the pile." % note, "PARTIAL")
+    # the notice input's form
+    for slug, nts, note in (
+        ("array", [1], "an array"),
+        ("missing_member", {"basis": nb(), "revocations": []}, "`accessions` absent"),
+        ("extra_member", dict(NT(), extra=1), "a member beyond the three"),
+        ("basis_extra_member", {"basis": dict(nb(), x=1), "revocations": [], "accessions": []}, "a basis member beyond the six"),
+        ("basis_missing_member", {"basis": {k: v for k, v in nb().items() if k != "book"}, "revocations": [], "accessions": []}, "the basis's `book` absent"),
+        ("basis_from_above_to", NT(fb=2000), "`fromBlock` above `toBlock`"),
+        ("basis_book_from_above_to", NT(bfb=2000), "`bookFromBlock` above `toBlock`"),
+        ("basis_chain_string", NT(cid="1"), "`chainId` a string"),
+        ("basis_chain_negative", NT(cid=-1), "`chainId` negative"),
+        ("basis_chain_above_universe", NT(cid=2 ** 53), "`chainId` at 2^53"),
+        ("basis_chain_bool", NT(cid=True), "`chainId` a boolean"),
+        ("basis_contract_short", NT(at="0xaa"), "`revocationContract` not hex20"),
+        ("basis_book_uppercase", NT(book="0x" + "AB" * 20), "`book` with uppercase hex digits"),
+        ("record_chain_differs", NT(revs=[nrec(MGID, IS, 150, cid=2)]), "a notice record's `chainId` not the basis's"),
+        ("record_below_from", NT(revs=[nrec(MGID, IS, 5)], fb=10), "a notice record below `fromBlock`"),
+        ("record_above_to", NT(revs=[nrec(MGID, IS, 1500)]), "a notice record above `toBlock`"),
+        ("book_record_below_book_from", NT(accs=[brec(IS, IS2, IS, 5)], bfb=10), "a book record below `bookFromBlock`"),
+        ("book_record_above_to", NT(accs=[brec(IS, IS2, IS, 1500)]), "a book record above `toBlock`"),
+        ("record_extra_member", NT(revs=[dict(nrec(MGID, IS, 150), note="x")]), "a notice record with a member beyond the eight"),
+        ("record_missing_member", NT(revs=[{k: v for k, v in nrec(MGID, IS, 150).items() if k != "tx"}]), "a notice record without `tx`"),
+        ("record_verdict_unknown", NT(revs=[nrec(MGID, IS, 150, verdict="maybe")]), "a verdict outside the three tokens"),
+        ("record_sender_short", NT(revs=[dict(nrec(MGID, IS, 150), sender="0x01")]), "a notice record's `sender` not hex20"),
+        ("record_grant_short", NT(revs=[nrec("0x01", IS, 150)]), "a notice record's `grant` not hex32"),
+        ("record_tx_short", NT(revs=[nrec(MGID, IS, 150, tx="0x01")]), "a notice record's `tx` not hex32"),
+        ("record_txindex_negative", NT(revs=[nrec(MGID, IS, 150, ti=-1)]), "a notice record's `txIndex` negative"),
+        ("record_logindex_float", NT(revs=[dict(nrec(MGID, IS, 150), logIndex=1.0)]), "a notice record's `logIndex` written as a fraction"),
+        ("record_not_object", NT(revs=[5]), "a notice record that is no object"),
+        ("records_not_array", {"basis": nb(), "revocations": {}, "accessions": []}, "`revocations` not an array"),
+        ("book_record_extra_member", NT(accs=[dict(brec(IS, IS2, IS, 140), tx=HX32(1))]), "a book record with a member beyond the seven"),
+        ("book_record_holder_short", NT(accs=[dict(brec(IS, IS2, IS, 140), holder="0x01")]), "a book record's `holder` not hex20"),
+        ("book_record_chain_differs", NT(accs=[brec(IS, IS2, IS, 140, cid=2)]), "a book record's `chainId` not the basis's"),
+        ("duplicate_notice_position", NT(revs=[nrec(MGID, IS, 150), nrec(HX32(0xDEAD), IS, 150)]), "two notice records at one position"),
+        ("duplicate_notice_record", NT(revs=[nrec(MGID, IS, 150), nrec(MGID, IS, 150)]), "one notice record spelled twice"),
+        ("duplicate_book_position", NT(accs=[brec(IS, IS2, IS, 140), brec(IS, AD("r1"), IS, 140)]), "two book records at one position"),
+    ):
+        CKM("m_n_invalid_" + slug, MG, MI, None, nts,
+           "sec 6.3: a notice input with %s is an invalid notice input, read as null: checks 3, 4 and "
+           "6 UNKNOWN, `notices` null." % note, "PARTIAL")
+    CKN_raw("m_n_invalid_null", MG, MI, b"null",
+            "sec 6.3: a notices file holding the JSON value null is no notice input; checks 3, 4 and 6 "
+            "UNKNOWN, `notices` null.")
+    CKM("m_n_two_notice_positions_same_block", MG, MI, None, NT(revs=[nrec(HX32(0xDEAD), IS, 150, ti=0), nrec(HX32(0xBEEF), IS, 150, ti=1)]),
+       "sec 6.3: two notice records in one block at two transactions are two positions; neither "
+       "names the grant.", "GREEN")
+    CKM("m_n_same_position_across_arrays", MG, MI2, None, NT(revs=[nrec(MGID, IS2, 140, ti=0, li=0)], accs=[brec(IS, IS2, IS, 140, ti=0, li=0)]),
+       "sec 6.3: the position rule is within each array; a notice and an accession at one position "
+       "are two records, and the accession is not before the notice, so the root is in office and "
+       "the successor's notice withdraws nothing.", "GREEN")
+    CKN_raw("m_n_not_json", MG, MI, b"{ this is not json",
+            "HARNESS-KIT2 with sec 6.3: a readable notices file that is not JSON is an invalid notice "
+            "input, an answer and never misuse; checks 3, 4 and 6 UNKNOWN, `notices` null.")
+    CKN_raw("m_n_not_utf8", MG, MI, b"\xff\xfe{}",
+            "HARNESS-KIT2 with sec 6.3: a notices file that is not UTF-8 is read as no notice input.")
+    CKN_raw("m_n_repeated_member", MG, MI,
+            ('{"basis": %s, "revocations": [], "accessions": [], "accessions": []}' % json.dumps(nb())).encode(),
+            "HARNESS-KIT2 with sec 6.3: a notices file repeating a member name is no notice input.")
+    CKN_raw("m_n_integer_as_float", MG, MI,
+            json.dumps({"basis": dict(nb(), toBlock=1000.0), "revocations": [], "accessions": []}).encode(),
+            "HARNESS-KIT2 with sec 6.3: an integer written as 1000.0 is no int of sec 3.2.")
+    # the root the book is read under
+    ML = E("iss", "grant", 1, eid(mgen), dict(mbody, ledger=IS))
+    CKM("m_root_from_ledger_member_no_audit", ML, None, None, NT(revs=[nrec(eid(ML), IS2, 150)], accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.1 with no audit input: the book is read under the grant's `ledger` member; the key it "
+       "put in office notices the grant, FAIL at check 6.", "FAIL")
+    CKM("m_root_from_author_no_audit", MG, None, None, NT(revs=[nrec(MGID, IS2, 150)], accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.1 with no audit input and no `ledger` member: the book is read under the grant's "
+       "author.", "FAIL")
+    CKM("m_root_from_author_no_audit_other_root_in_book", MG, None, None, NT(revs=[nrec(MGID, IS2, 150)], accs=[brec(AD("r1"), IS2, AD("r1"), 140)]),
+       "sec 6.4: book records of another root move nothing under this one; the successor's notice "
+       "is a stranger's here and check 6 passes, checks 2, 3 and 4 UNKNOWN with no audit input.", "PARTIAL")
+    CKM("m_root_from_audit_not_author", sg2, AINP(IS, [sg0, sg1], SA, bas=COV2), None, NT(revs=[nrec(eid(sg2), IS, 130)], accs=[brec(IS, IS2, IS, 140)]),
+       "sec 7.1: with an audit input the book is read under its root, the terms' statement, and "
+       "never under the grant's author; under the root the ceding key is in office at 130, before "
+       "the accession, and its notice of the successor's grant counts: FAIL (under the author as "
+       "root the notice would be a stranger's).", "FAIL")
+    # a grant carrying no member beside a notice input
+    CKM("nonmember_notices_carried", G, AINP(IS, [gen, ann], A_G, bas=COV), None, NT(),
+       "sec 7.1 and sec 7.3: a grant carrying no member is read by the ledger whatever notice input "
+       "the caller holds; the result's `notices` carries the notice basis all the same.", "GREEN")
+    CKM("nonmember_notice_naming_it_ignored", G, AINP(IS, [gen, ann], A_G, bas=COV), None, NT(revs=[nrec(eid(G), IS, 150)]),
+       "sec 7.1: a notice naming a grant that carries no member is read nowhere; GREEN by the "
+       "ledger.", "GREEN")
+    CKM("nonmember_invalid_notices", G, AINP(IS, [gen, ann], A_G, bas=COV), None, NT(cid="x"),
+       "sec 7.3: an invalid notice input beside a grant carrying no member leaves `notices` null and "
+       "moves no check.", "GREEN")
+    CKM("m_c3_book_record_of_other_root_ignored", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS, bn=200, ts=T0 + 100)], bas=COV2), None,
+        NT(accs=[brec(AD("r1"), IS2, AD("r1"), 140)]),
+        "sec 6.4: a book record of another root moves nothing under this one, by block as by "
+        "position; the root is in office at 200 and its record stands: GREEN.", "GREEN")
+    MGW = E("iss", "grant", 1, eid(mgen), dict(mbody, window={"from": 1000, "to": 2000}))
+    CKM("m_c5_window_now_null", MGW, AINP(IS, [mgen, E("iss", "annotation", 2, eid(MGW), {"note_md": "x"})], [anchor(eid(MGW), IS, bn=100, ts=T0)], bas=COV), None, NT(),
+        "sec 7.2 check 5 for a grant carrying the member: a window with no trusted time is UNKNOWN, "
+        "the other five checks passing from the chain.", "PARTIAL")
+    CKM("m_window_expired_and_notice", E("iss", "grant", 1, eid(mgen), dict(mbody, window={"from": 1000, "to": 2000})), None, 5,
+       NT(revs=[nrec(eid(E("iss", "grant", 1, eid(mgen), dict(mbody, window={"from": 1000, "to": 2000}))), IS, 150)]),
+       "sec 7.2 for a grant carrying the member: checks 5 and 6 fail together with no audit input.", "FAIL")
+    # ---- seat D additions (round 1): boundaries no case witnessed on one side ----
+    IS3 = HX20(0x33)
+    COV3 = cover([IS, IS2, IS3])
+    CKM("d_n_from_equals_to", MG, MI, None, NT(fb=1000, revs=[nrec(MGID, IS, 1000)]),
+        "sec 6.3: `fromBlock` equal to `toBlock` is a lawful basis of one block; its notice "
+        "counts.", "FAIL")
+    CKM("d_n_bookfrom_equals_to", MG, MI, None, NT(bfb=1000),
+        "sec 6.3: `bookFromBlock` equal to `toBlock` is lawful.", "GREEN")
+    CKM("d_n_book_record_at_bookfrom", MG, MI2, None,
+        NT(bfb=10, accs=[brec(IS, IS2, IS, 10)], revs=[nrec(MGID, IS2, 150)]),
+        "sec 6.3: a book record in the block `bookFromBlock` itself is inside the book's range; "
+        "the successor it seats notices the grant: FAIL.", "FAIL")
+    CKM("d_n_notice_below_bookfrom_above_from", MG, MI, None,
+        NT(fb=0, bfb=500, revs=[nrec(MGID, IS, 100)]),
+        "sec 6.3: a notice record's range is `fromBlock` to `toBlock`; `bookFromBlock` bounds "
+        "book records alone.", "FAIL")
+    CKM("d_n_two_notices_one_tx_two_logs", MG, MI, None,
+        NT(revs=[nrec(HX32(0xDEAD), IS, 150, ti=2, li=0), nrec(MGID, IS, 150, ti=2, li=1)]),
+        "sec 6.3: two notice records of one transaction at two log indices are two positions.", "FAIL")
+    CKM("d_n_two_notices_one_log_two_txs", MG, MI, None,
+        NT(revs=[nrec(HX32(0xDEAD), IS, 150, ti=1, li=3), nrec(MGID, IS, 150, ti=2, li=3)]),
+        "sec 6.3: two notice records with one block and one log index at two transactions are "
+        "two positions.", "FAIL")
+    CKM("d_n_two_notices_two_blocks_one_tx_log", MG, MI, None,
+        NT(revs=[nrec(HX32(0xDEAD), IS, 150, ti=1, li=3), nrec(MGID, IS, 151, ti=1, li=3)]),
+        "sec 6.3: two notice records at one txIndex and logIndex in two blocks are two positions.", "FAIL")
+    CKM("d_o_two_accessions_one_tx", MG, AINP(IS, [mgen, mann], MA, bas=COV3), None,
+        NT(accs=[brec(IS, IS2, IS, 140, ti=0, li=0), brec(IS2, IS3, IS, 140, ti=0, li=1)],
+           revs=[nrec(MGID, IS3, 150)]),
+        "sec 6.4: two accessions of one transaction at two log indices; the last before the notice "
+        "seats the third key, whose notice counts.", "FAIL")
+    CKM("d_o_second_key_after_third_seated", MG, AINP(IS, [mgen, mann], MA, bas=COV3), None,
+        NT(accs=[brec(IS, IS2, IS, 140), brec(IS2, IS3, IS, 160)], revs=[nrec(MGID, IS2, 170)]),
+        "sec 6.4: the key in office is the `to` of the last book record before the position; the "
+        "second key's notice after the third is seated withdraws nothing.", "GREEN")
+    CKM("d_o_second_key_between_accessions", MG, AINP(IS, [mgen, mann], MA, bas=COV3), None,
+        NT(accs=[brec(IS, IS2, IS, 140), brec(IS2, IS3, IS, 160)], revs=[nrec(MGID, IS2, 150)]),
+        "sec 6.4: between the two accessions the second key is in office and its notice counts.", "FAIL")
+    CKM("d_o_holder_not_in_office", MG, MI2, None,
+        NT(accs=[brec(AD("stranger"), IS2, IS, 140)], revs=[nrec(MGID, IS2, 150)]),
+        "sec 6.4: the book lineage tests nothing about its records; a `holder` that is not the key "
+        "in office still seats `to`, whose notice counts.", "FAIL")
+    CKM("d_o_seat_returns_to_root", MG, MI2, None,
+        NT(accs=[brec(IS, IS2, IS, 140), brec(IS2, IS, IS, 160)], revs=[nrec(MGID, IS, 170)]),
+        "sec 6.4: a `to` seen before (the root again) is in office after its record; the root's "
+        "notice at 170 counts.", "FAIL")
+    CKM("d_c3_anchor_before_book_deployed", MG, MI, None, NT(bfb=500),
+        "sec 7.2 check 3: a standing record has no lower bound; an anchor at block 100 before the "
+        "book's first block reads the root in office: GREEN.", "GREEN")
+    CKM("d_c3_only_descendant_anchored", MG, AINP(IS, [mgen, mann], [anchor(eid(mann), IS, bn=100, ts=T0)], bas=COV), None, NT(),
+        "sec 7.2 checks 3 and 4: standing records are records of the grant's own `entry_id`; an "
+        "anchor of a later entry on its line anchors it under sec 6.2 and is no standing record: "
+        "UNKNOWN.", "PARTIAL")
+    CKM("d_c3_two_accessions_one_block_anchor_next_block", MG, AINP(IS, [mgen, mann], [anchor(MGID, IS3, bn=141, ts=T0 + 41)], bas=COV3), None,
+        NT(accs=[brec(IS, IS2, IS, 140, ti=0), brec(IS2, IS3, IS, 140, ti=1)]),
+        "sec 6.4 by block: the last of two accessions in block 140 seats the third key at 141; "
+        "its record of the grant stands and the author is out of office: check 3 FAIL, check 4 PASS.", "FAIL")
+    CKM("d_c6_unproven_by_stranger_ignored", MG, MI, None, NT(revs=[nrec(MGID, AD("stranger"), 150, verdict="UNPROVEN")]),
+        "sec 7.2 check 6: an UNPROVEN notice by a key not in office is no notice of this check; PASS.", "GREEN")
+    CKM("d_c6_unproven_by_retired_key_ignored", MG, MI2, None,
+        NT(revs=[nrec(MGID, IS, 150, verdict="UNPROVEN")], accs=[brec(IS, IS2, IS, 140)]),
+        "sec 7.2 check 6: an UNPROVEN notice by the retired root withdraws nothing and leaves no "
+        "doubt; PASS.", "GREEN")
+    CKM("d_c1_not_a_grant_notices_carried", E("iss", "history", 1, eid(mgen),
+                                             {"content": WK, "mode": {"mark": "hand", "toolchain": HX32(1)}}),
+        MI, None, NT(),
+        "sec 7.3: `notices` is the notice basis whenever a valid input was handed in, check 1 "
+        "failing included.", "FAIL")
+    v1g = E1("iss", "genesis", 0, None, GEN)
+    v1m = E1("iss", "grant", 1, eid(v1g), dict(body, revocation={"chain": 1, "at": AT}))
+    CKM("d_v1_member_no_audit_notice", v1m, None, None, NT(revs=[nrec(eid(v1m), IS, 150)]),
+        "sec 7.1 and 7.2: a zikaron/1 grant carrying the member is read by the chain like any "
+        "other; the author's counted notice fails check 6 with no audit input.", "FAIL")
+    v1j = E1("iss", "grant", 1, eid(v1g), dict(body, revocation={"chain": 1, "at": AT}, ledger="not-an-address"))
+    CKM("d_v1_member_ledger_not_hex20_root_author", v1j, None, None,
+        NT(accs=[brec(IS, IS2, IS, 140)], revs=[nrec(eid(v1j), IS2, 150)]),
+        "sec 7.1: a `ledger` member whose value is not hex20 (an extra member of a zikaron/1 "
+        "grant) names no root; the book is read under the author, whose successor notices the "
+        "grant: FAIL.", "FAIL")
+    CKM("d_v1_member_with_v1_pile", v1m, AINP(IS, [v1g], [anchor(eid(v1m), IS, bn=100, ts=T0)], bas=COV), None, NT(),
+        "sec 7.2 for a zikaron/1 grant carrying the member over an uncontinued zikaron/1 pile: "
+        "the table's check-3 row for a zikaron/1 entry is not read; checks 3, 4 and 6 are decided "
+        "from the chain.")
+    ML2 = E("iss", "grant", 1, eid(mgen), dict(mbody, ledger=AD("r4")))
+    CKM("d_root_from_ledger_member_not_author_no_audit", ML2, None, None,
+        NT(accs=[brec(AD("r4"), IS2, AD("r4"), 140)], revs=[nrec(eid(ML2), IS2, 150)]),
+        "sec 7.1 with no audit input: the book is read under the grant's `ledger` member, which "
+        "is not its author; that root's successor notices the grant: FAIL.", "FAIL")
+    CKM("d_root_from_ledger_member_audit_invalid", ML2,
+        AINP(IS, [mgen], [anchor(eid(ML2), IS2, bn=100, ts=T0)], bas=COV), None,
+        NT(accs=[brec(AD("r4"), IS2, AD("r4"), 140)], revs=[nrec(eid(ML2), IS2, 150)]),
+        "sec 7.1: an invalid audit input names no root (its sender lies outside `senders`); the "
+        "book is read under the grant's `ledger`: FAIL at check 6.", "FAIL")
+    # HARNESS-KIT2: options stand in any relative order after the positional argument
+    i = seqno("checks")
+    base = "checks/c%03d_d_option_order" % i
+    gp_o = W(base + ".grant.zk1", MG)
+    np_o = WJ(base + ".notices.json", NT(revs=[nrec(MGID, IS, 150)]))
+    ap_o = WJ(base + ".audit.json", MI)
+    CASE("checks", gp_o, "grant-check", ["grant-check", gp_o, "--now", "5", "--notices", np_o, "--audit", ap_o],
+         "HARNESS-KIT2: option tokens stand in any relative order after the positional argument.",
+         grant_check(MG, MI, 5, NT(revs=[nrec(MGID, IS, 150)])), audit_path=ap_o, notices_path=np_o, now=5)
+
+    # ---- round 1: the root through the book (seat F), a successor's record over an empty pile (Node) --
+    IS3b = HX20(0x33)
+    CKM("f_root_via_book_successor_grant_noticed_by_next", sg2, None, None,
+        NT(accs=[brec(IS, IS2, IS, 140), brec(IS2, IS3b, IS, 160)], revs=[nrec(eid(sg2), IS3b, 170)]),
+        "sec 7.1 with no audit input: the successor's grant carries no `ledger`, and the book names "
+        "the root its key acceded under; the key the book then seated notices the grant: FAIL at "
+        "check 6 (under the author as root the notice would be a stranger's).", "FAIL")
+    CKM("f_root_via_book_retired_key_notice_ignored", sg2, None, None,
+        NT(accs=[brec(IS, IS2, IS, 140), brec(IS2, IS3b, IS, 160)], revs=[nrec(eid(sg2), IS2, 170)]),
+        "sec 7.1 with no audit input: the book names the root; the retired successor's own notice of "
+        "its grant, after the seat moved on, withdraws nothing (under the author as root it would "
+        "count).", "PARTIAL")
+    CKM("f_root_via_book_least_position", sg2, None, None,
+        NT(accs=[brec(AD("r4"), IS2, AD("r4"), 150), brec(IS, IS2, IS, 140)], revs=[nrec(eid(sg2), IS2, 170), nrec(eid(sg2), AD("r4"), 145)]),
+        "sec 7.1: two book records name the author as `to` under two roots; the least in position "
+        "decides, so the book is read under the first root, whose later record keeps the author in "
+        "office: its notice counts, FAIL.", "FAIL")
+    CKM("f_root_via_book_before_ledger_member", E("iss2", "grant", 2, eid(sg1), dict(mbody, ledger=IS2)), None, None,
+        NT(accs=[brec(IS, IS2, IS, 140), brec(IS2, IS3b, IS, 160)], revs=[nrec(eid(E("iss2", "grant", 2, eid(sg1), dict(mbody, ledger=IS2))), IS3b, 170)]),
+        "sec 7.1: the book's root for the author comes before the grant's own `ledger` member, which "
+        "names the author itself; a holder of a retired key cannot read the book under itself: "
+        "FAIL.", "FAIL")
+    CKM("m_c3_successor_record_empty_pile", sg2, AINP(IS, [], [anchor(eid(sg2), IS2, bn=200, ts=T0 + 100)], bas=COV2), None,
+        NT(accs=[brec(IS, IS2, IS, 140)]),
+        "sec 7.2 checks 3 and 4 over an empty pile: the key the book seated at 140 anchored its own "
+        "grant at 200; the record stands though no succession of the pile names the key, so checks "
+        "3 and 4 PASS, check 2 UNKNOWN for want of a genesis: PARTIAL.", "PARTIAL")
+    # ---- round 1: a rotated issuer's spine (seat A, L1), a forger choosing the rail (A, L2), no lower bound (A, M04) --
+    rs0 = E("iss", "genesis", 0, None, GEN)
+    rs1 = E("iss", "annotation", 1, eid(rs0), {"note_md": "one"})
+    rs2 = E("iss", "annotation", 2, eid(rs1), {"note_md": "two"})
+    rs3 = E("iss", "succession", 3, eid(rs2), SUC)
+    rs4 = E("iss2", "grant", 4, eid(rs3), mbody)
+    RSA = [anchor(eid(rs2), IS, bn=50, ts=T0 + 50), anchor(eid(rs3), IS, bn=60, ts=T0 + 60), anchor(eid(rs4), IS2, bn=200, ts=T0 + 100)]
+    RSN = NT(accs=[brec(IS, IS2, IS, 140)])
+    CKM("a_rotated_issuer_full_pile", rs4, AINP(IS, [rs0, rs1, rs2, rs3], RSA, bas=COV2), None, RSN,
+        "sec 7.2 for a successor's grant carrying the member over the whole ledger: COMPLETE, the "
+        "genesis a ledger entry, the successor's record standing: GREEN.", "GREEN")
+    CKM("a_rotated_issuer_spine_green", rs4, AINP(IS, [rs0, rs3], RSA, bas=COV2), None, RSN,
+        "sec 7.2 check 2 reads the byte string: the spine (genesis and succession) of a root that "
+        "handed off without anchoring its genesis leaves the genesis RETIRED under the parent's "
+        "sec 7.4 (the succession's prev is not held), yet the genesis passes sec 4.3 with the root "
+        "as author, so check 2 PASSES and the grant is GREEN; a reader of the report's lists alone "
+        "answers PARTIAL.", "GREEN")
+    CKM("a_rotated_issuer_spine_without_genesis", rs4, AINP(IS, [rs3], RSA, bas=COV2), None, RSN,
+        "sec 7.2 check 2: a pile holding the succession alone has no genesis of the root: UNKNOWN, "
+        "PARTIAL.", "PARTIAL")
+    fg = E("stranger", "grant", 1, eid(mgen), dict(mbody, ledger=IS))
+    CKM("a_forged_member_grant_excluded_fail", fg, AINP(IS, [mgen, mann], MA, bas=cover([IS, AD("stranger")])), None, NT(),
+        "sec 7.2 check 3 for a grant carrying the member: check 2 PASS, the stranger's grant stands "
+        "EXCLUDED, and the stranger is no key of the book lineage: FAIL, as the ledger path convicts "
+        "it; the member takes nothing from the conviction.", "FAIL")
+    CKM("a_excluded_but_seated_by_book_not_convicted", fg, AINP(IS, [mgen, mann], MA, bas=cover([IS, AD("stranger")])), None,
+        NT(accs=[brec(IS, AD("stranger"), IS, 140)]),
+        "sec 7.2 check 3: the same EXCLUDED grant where the book seated its signer: no conviction; "
+        "no standing record either, so UNKNOWN, PARTIAL.", "PARTIAL")
+    CKM("a_forged_member_grant_badge_alone_not_convicted", fg, AINP(IS, [], MA, bas=cover([IS, AD("stranger")])), None, NT(),
+        "sec 7.2 check 3: over an empty pile check 2 is UNKNOWN, so the EXCLUDED clause convicts "
+        "nobody; checks 3 and 4 UNKNOWN, PARTIAL.", "PARTIAL")
+    CKM("a_c3_anchor_below_notice_from_block", MG, MI, None, NT(fb=500),
+        "sec 7.2 check 3: a standing record has no lower block bound; the notice basis's fromBlock "
+        "bounds notices alone, and the record at block 100 stands: GREEN.", "GREEN")
+    # ---- round 2, seat D: the folded boundaries witnessed on their other side ----------------
+    # the EXCLUDED conviction: the old segment's EXCLUDED list (either report)
+    d2s = E1("stranger", "grant", 1, eid(CONT_PILE[0]), dict(body, revocation={"chain": 1, "at": AT}))
+    d2_cov = cover([IS, AD("stranger")])
+    CKM("d2_v1_stranger_member_grant_old_excluded_fail", d2s,
+        AINP(IS, CONT_PILE, CONT_ANC + [anchor(eid(d2s), AD("stranger"), bn=11, ts=T0 + 1, tx=HX32(0xD201))], bas=d2_cov),
+        None, NT(),
+        "sec 7.2 check 3 for a grant carrying the member: a stranger's zikaron/1 grant anchored before "
+        "the cut is an old byte string, EXCLUDED of the old segment's report; check 2 PASS and the "
+        "stranger is no key of the book lineage: FAIL (a reader of the new report's EXCLUDED alone "
+        "answers PARTIAL).", "FAIL")
+    # the same forgery after the cut: MALFORMED of the new report, the table's other conviction
+    CKM("d2_v1_stranger_member_grant_after_cut_convicted", d2s,
+        AINP(IS, CONT_PILE, CONT_ANC, bas=d2_cov), None, NT(),
+        "sec 7.2 check 3 for a grant carrying the member: a stranger's zikaron/1 grant no record anchors "
+        "at or before the cut is a byte string of the new segment, which it fails (MALFORMED outside the "
+        "old segment, the table's other unconditional conviction); check 2 PASS and the stranger is no "
+        "key of the book lineage: FAIL, as the twin without the member reads by the table.", "FAIL")
+    d2s_plain = E1("stranger", "grant", 1, eid(CONT_PILE[0]), body)
+    CK("d2_v1_stranger_grant_after_cut_table_fail", d2s_plain, AINP(IS, CONT_PILE, CONT_ANC, bas=d2_cov), None,
+       "sec 7.2 table, check 3: the same zikaron/1 forgery without the member stands in MALFORMED of "
+       "the report of I' outside the old segment: FAIL.", "FAIL")
+    d2o = E1("iss", "grant", 3, eid(CONT_PILE[1]), dict(body, revocation={"chain": 1, "at": AT}))
+    CKM("d2_v1_own_key_member_grant_after_cut", d2o,
+        AINP(IS, CONT_PILE, CONT_ANC + [anchor(eid(d2o), IS, bn=100, ts=T0 + 100)], bas=COV), None, NT(),
+        "sec 7.2 for a grant carrying the member: the key in office signs a zikaron/1 grant after its "
+        "ledger moved (MALFORMED of the new report, which the table convicts); the member's checks read "
+        "the book and the standing record: GREEN.", "GREEN")
+    # a stranger seated under its own root: sec 7.1 reads the book under that root, and the audit's differs
+    CKM("d2_excluded_seated_under_other_root_fails_by_root", fg, AINP(IS, [mgen, mann], MA, bas=cover([IS, AD("stranger")])), None,
+        NT(accs=[brec(AD("r4"), AD("stranger"), AD("r4"), 140)]),
+        "sec 7.1 with sec 7.2 check 3: a book record of another root seats the stranger there, so the "
+        "book is read under that root, where the stranger is seated and the conviction does not reach "
+        "it; the audit's root is the issuer's, which differs from the root sec 7.1 derives: FAIL.",
+        "FAIL")
+    # RETIRED is no conviction: a key the book never seated, signing above its retiring seq
+    SUC4 = dict(SUC, to=AD("r4"))
+    rt0 = E("iss", "genesis", 0, None, GEN)
+    rt1 = E("iss", "succession", 1, eid(rt0), SUC)
+    rt2 = E("iss2", "succession", 2, eid(rt1), SUC4)
+    rtg = E("iss2", "grant", 3, eid(rt2), mbody)
+    RTA = [anchor(eid(rt1), IS, bn=20, ts=T0 + 20), anchor(eid(rt2), IS2, bn=30, ts=T0 + 30),
+           anchor(eid(rtg), IS2, bn=200, ts=T0 + 200)]
+    CKM("d2_retired_grant_unseated_key_not_convicted", rtg,
+        AINP(IS, [rt0, rt1, rt2], RTA, bas=cover([IS, IS2, AD("r4")])), None,
+        NT(accs=[brec(IS, AD("r4"), IS, 140)]),
+        "sec 7.2 check 3 for a grant carrying the member: the intermediate key signed above its retiring "
+        "seq (RETIRED, which the table fails on COMPLETE and this path convicts nowhere, the two rails of "
+        "sec 9) and the book went from the root to the key now in office; the key is out of office at its "
+        "record: UNKNOWN, PARTIAL.",
+        "PARTIAL")
+    # check 2 reads auth(0) of the segment this law reads: the continuation's author, not the root
+    d2c = E("iss2", "grant", 1, eid(c_gen2), mbody)
+    CKM("d2_continued_member_grant_genesis_of_continuation_author", d2c,
+        AINP(IS, HPILE, HANC + [anchor(eid(d2c), AD("iss2"), bn=100, ts=T0 + 100)], bas=cover([IS, AD("iss2")])), None,
+        NT(accs=[brec(IS, AD("iss2"), IS, 50)]),
+        "sec 7.2 check 2 for a grant carrying the member over a continued ledger: the genesis passing "
+        "zikaron/2 sec 4.3 is the continuation's, whose author is auth(0) of the new segment though not "
+        "the root; check 2 PASS, the book seated the key at 50, its record at 100 stands: GREEN.", "GREEN")
+    # a genesis is no spine: an honest successor beside a genesis-only pile, the book silent
+    CKM("d2_genesis_only_successor_book_silent_fail", sg2, AINP(IS, [sg0], SA, bas=COV2), None, NT(),
+        "sec 7.2 check 3 for a grant carrying the member: the pile holds the genesis and not the "
+        "succession, so the successor's grant stands EXCLUDED, check 2 PASS, and the silent book never "
+        "seated it: FAIL, as the table answers over the same pile.", "FAIL")
+    CKM("d2_genesis_only_successor_book_seated", sg2, AINP(IS, [sg0], SA, bas=COV2), None, NT(accs=[brec(IS, IS2, IS, 140)]),
+        "sec 7.2 for a grant carrying the member: the same pile where the book seated the successor at "
+        "140: no conviction, its record at 200 stands: GREEN.", "GREEN")
+    # the least-positioned book record decides the root, and the last one would answer otherwise
+    CKM("d2_root_via_book_least_position_decides", sg2, None, None,
+        NT(accs=[brec(AD("r4"), IS2, AD("r4"), 150), brec(IS, IS2, IS, 140)], revs=[nrec(eid(sg2), IS2, 145)]),
+        "sec 7.1: two book records name the author as `to` under two roots; the least in position "
+        "(block 140, root iss) decides, under which the author is in office at 145 and its notice "
+        "counts: FAIL (under the later record's root the author is not yet in office at 145 and the "
+        "notice withdraws nothing).", "FAIL")
+    # the conviction comes before check 3's gate on N applying: a forger who writes a member that no
+    # input applies to, or no member shape at all, is convicted as the table convicts the same bytes
+    FCOV = cover([IS, AD("stranger")])
+    fgo = E("stranger", "grant", 1, eid(mgen), dict(body, ledger=IS, revocation={"chain": 999, "at": AT}))
+    CKM("d2_forged_member_other_chain_convicted", fgo, AINP(IS, [mgen, mann], MA, bas=FCOV), None, NT(),
+        "sec 7.2 check 3 for a grant carrying the member: the stranger's EXCLUDED grant names a chain no "
+        "input applies to; the conviction comes before the gate on N applying, no book is read and none "
+        "seats the stranger: FAIL, as the same bytes without the member read by the table.", "FAIL")
+    fgn = E("stranger", "grant", 1, eid(mgen), dict(body, ledger=IS, revocation=None))
+    CKM("d2_forged_member_null_convicted", fgn, AINP(IS, [mgen, mann], MA, bas=FCOV), None, NT(),
+        "sec 7.1 and 7.2: a `revocation` key with value null carries the member and is not well-formed, so "
+        "N applies to nothing; the conviction comes first all the same: FAIL.", "FAIL")
+    CKM("d2_forged_member_notices_null_convicted", fg, AINP(IS, [mgen, mann], MA, bas=FCOV), None, None,
+        "sec 7.2 check 3: the well-formed forgery of a_forged_member_grant_excluded_fail with no notice "
+        "input: the conviction comes before the gate on N applying, and with no book read none seats "
+        "the stranger: FAIL.", "FAIL")
+
+    # ---- round 2, seats A, F, Node: the book's root before the audit's, continued ledgers, check 4 beside a conviction --
+    IS3c = HX20(0x33)
+    CKM("f2_audit_under_author_conflicts_with_book", sg2,
+        AINP(IS2, [], [anchor(eid(sg2), IS2, bn=200, ts=T0 + 100)], bas=cover([IS2])), None,
+        NT(accs=[brec(IS, IS2, IS, 140), brec(IS2, IS3c, IS, 160)], revs=[nrec(eid(sg2), IS3c, 170)]),
+        "sec 7.1 and 7.2 check 3: a reader built the audit input under the successor's own key, and the "
+        "book names the seat that key acceded to; the book's root comes first and the audit's root "
+        "differs from it: check 3 FAIL; the key the book seated next noticed the grant: check 6 FAIL "
+        "(under the audit's root the notice would be a stranger's and the grant PARTIAL).", "FAIL")
+    CKM("f2_thief_genesis_under_retired_key_fails", MG, MI, None,
+        NT(accs=[brec(AD("r4"), IS, AD("r4"), 50), brec(IS, AD("r1"), AD("r4"), 80)], revs=[nrec(MGID, AD("r1"), 120)]),
+        "sec 7.1 and 7.2: the issuer's key acceded under another root at 50 and that seat moved on at 80; "
+        "a ledger opened under the key and audited under it is not the seat the book gave the key: "
+        "check 3 FAIL, its record at 100 is no standing record (the key then in office is another), "
+        "and the key in office noticed the grant at 120: check 6 FAIL.", "FAIL")
+    CKM("f2_audit_root_agrees_with_book", sg2, AINP(IS, [sg0, sg1], SA, bas=COV2), None,
+        NT(accs=[brec(IS, IS2, IS, 140)]),
+        "sec 7.1: the terms' root and the book's root for the signer agree; no conflict, and the "
+        "successor's record at 200 stands: GREEN.", "GREEN")
+    cg2 = E("iss2", "grant", 1, eid(c_gen2), mbody)
+    HN = NT(accs=[brec(IS, AD("iss2"), IS, 140)])
+    CKM("a2_cont_member_noticed", cg2, AINP(IS, HPILE, HANC + [anchor(eid(cg2), AD("iss2"), bn=150, ts=T0 + 150)], bas=cover([IS, AD("iss2")])), None,
+        NT(accs=[brec(IS, AD("iss2"), IS, 140)], revs=[nrec(eid(cg2), AD("iss2"), 160)]),
+        "sec 7.2 check 6 on a continued ledger: the continuation's author, seated by the book at 140, "
+        "notices its grant at 160: FAIL.", "FAIL")
+    fgv1 = E1("stranger", "grant", 1, eid(v1h), mbody)
+    CKM("a2_cont_forged_v1_member_excluded_old", fgv1,
+        AINP(IS, HPILE, HANC + [anchor(eid(fgv1), AD("stranger"), bn=12, ts=T0 + 2, tx=HX32(0xA2F1))], bas=cover([IS, AD("iss2"), AD("stranger")])), None, HN,
+        "sec 7.2 check 3: a stranger's zikaron/1 grant carrying the member, anchored at or before the cut, "
+        "stands EXCLUDED in the old segment's report; the book never seated the stranger: FAIL.", "FAIL")
+    CKM("a2_cont_forged_v1_member_malformed_new", fgv1, AINP(IS, HPILE, HANC, bas=cover([IS, AD("iss2"), AD("stranger")])), None, HN,
+        "sec 7.2 check 3: the same forgery with no record at or before the cut is a byte string of the "
+        "new segment, MALFORMED there, the table's other unconditional conviction: FAIL.", "FAIL")
+    rg1c = E("iss", "grant", 1, eid(c_gen2), mbody)
+    CKM("a2_cont_root_key_member_grant_in_office", rg1c,
+        AINP(IS, HPILE, HANC + [anchor(eid(rg1c), IS, bn=100, ts=T0 + 100)], bas=cover([IS, AD("iss2")])), None, HN,
+        "sec 7.2 on a continued ledger: the zikaron/1 root signs a zikaron/2 grant carrying the member "
+        "(EXCLUDED of the new report, the ledger having moved) and anchors it at 100 while the book still "
+        "holds it (the accession is at 140); the root is the first key of the book lineage, so no "
+        "conviction, and its record stands: GREEN.", "GREEN")
+    sgf = E("stranger", "grant", 1, eid(mgen), mbody)
+    CKM("a2_holder_only_not_lineage", sgf, AINP(IS, [mgen], [anchor(eid(mgen), IS, bn=10, ts=T0)], bas=cover([IS])), None,
+        NT(accs=[brec(AD("stranger"), AD("k2"), IS, 140)]),
+        "sec 6.4 with sec 7.2 check 3: the book lineage is the root and the `to` of its records, never a "
+        "`holder`; a record whose holder is the stranger seats k2, and the stranger's EXCLUDED grant is "
+        "convicted: FAIL.", "FAIL")
+    CKM("a2_forged_excluded_anchored_by_key_in_office", sgf,
+        AINP(IS, [mgen], [anchor(eid(mgen), IS, bn=10, ts=T0), anchor(eid(sgf), IS, bn=100, ts=T0 + 100)], bas=cover([IS])), None, NT(),
+        "sec 7.2 checks 3 and 4: a stranger's EXCLUDED grant whose hash the key in office anchored; check 3 "
+        "FAIL by the conviction, check 4 PASS by the standing record, decided by its own row.", "FAIL")
+    rgen2 = E("iss", "genesis", 0, None, GEN)
+    rsuc2 = E("iss", "succession", 1, eid(rgen2), SUC)
+    rlate = E("iss", "grant", 2, eid(rsuc2), mbody)
+    RANC2 = [anchor(eid(rgen2), IS, bn=10, ts=T0), anchor(eid(rsuc2), IS, bn=11, ts=T0 + 1)]
+    CKM("a2_retired_member_grant_book_silent", rlate,
+        AINP(IS, [rgen2, rsuc2], RANC2 + [anchor(eid(rlate), IS, bn=100, ts=T0 + 100)], bas=cover([IS, IS2])), None, NT(),
+        "sec 9 (two rails): the root signs above its retiring seq, RETIRED on a COMPLETE record, and the "
+        "book never moved; the member path reads the book, under which the root is in office and its "
+        "record stands: GREEN, where the table reads FAIL.", "GREEN")
+    lp2 = E("iss2", "grant", 5, HX32(0x77), mbody)
+    CKM("a2_least_position_discriminates", lp2, None, None,
+        NT(revs=[nrec(eid(lp2), IS2, 170)],
+           accs=[brec(IS, IS2, IS, 140), brec(AD("issb"), IS2, AD("issb"), 150), brec(IS2, AD("k2"), AD("issb"), 160)]),
+        "sec 7.1: the least-positioned record naming the author as `to` is under the first root, where the "
+        "author is still in office at 170 and its notice counts: FAIL; under the later root the seat moved "
+        "on at 160 and the notice would withdraw nothing.", "FAIL")
+
+    # ---- round 3, seat D: the round-2 boundaries on the side no case held ----------------
+    # the book lineage is read only where N applies: an input of another chain whose book seats the forger
+    CKM("d3_forged_member_other_chain_book_not_read", fgo, AINP(IS, [mgen, mann], MA, bas=FCOV), None,
+        NT(accs=[brec(IS, AD("stranger"), IS, 50)]),
+        "sec 7.2 check 3 for a grant carrying the member: the forgery names chain 999 and the notice input "
+        "is chain 1's, whose book seats the stranger under the issuer's root at 50; N does not apply, so no "
+        "book is read and nothing seats the stranger: FAIL by the conviction (a reader of the book of an "
+        "input that does not apply answers PARTIAL).", "FAIL")
+    # the MALFORMED conviction needs a continued ledger: a zikaron/1 grant over a ledger that never continued
+    d3v1 = E1("stranger", "grant", 1, eid(mgen), mbody)
+    CKM("d3_v1_member_grant_uncontinued_v2_ledger_not_convicted", d3v1, AINP(IS, [mgen, mann], MA, bas=FCOV), None, NT(),
+        "sec 7.2 check 3 for a grant carrying the member: a stranger's zikaron/1 grant beside a zikaron/2 "
+        "ledger whose report carries continues null; check 2 PASS, but the MALFORMED conviction reaches a "
+        "zikaron/1 entry only where the report carries continues not null, and the entry is no EXCLUDED "
+        "row; N applies, the roots agree, no standing record: UNKNOWN, PARTIAL (as the table's "
+        "never-moved clause reads the same bytes).", "PARTIAL")
+    CK("d3_v1_grant_uncontinued_v2_ledger_table", E1("stranger", "grant", 1, eid(mgen), body),
+       AINP(IS, [mgen, mann], MA, bas=FCOV), None,
+       "sec 7.2 table, check 3: the same zikaron/1 bytes without the member over a ledger whose report "
+       "carries continues null: UNKNOWN, checks 4 and 6 UNKNOWN.", "PARTIAL")
+    # a path that resolves to a character device is read in full (HARNESS-KIT2): /dev/null is no notice input
+    i = seqno("checks")
+    base = "checks/c%03d_d3_notices_path_character_device" % i
+    gp_cd = W(base + ".grant.zk1", MG)
+    ap_cd = WJ(base + ".audit.json", MI)
+    np_cd = base + ".notices.json"
+    os.symlink("/dev/null", os.path.join(HERE, np_cd))
+    CASE("checks", gp_cd, "grant-check", ["grant-check", gp_cd, "--audit", ap_cd, "--notices", np_cd],
+         "HARNESS-KIT2: a --notices path resolving to a character device (a symbolic link to /dev/null) is "
+         "read in full, zero bytes, which are no JSON: an invalid notice input, an answer and never misuse; "
+         "`notices` null and checks 3, 4 and 6 UNKNOWN.", grant_check(MG, MI, None, None),
+         audit_path=ap_cd, notices_path=np_cd, now=None)
+    # ---- round 4, seat D: a character device at the two other paths grant-check reads ----
+    i = seqno("checks")
+    base = "checks/c%03d_d4_audit_path_character_device" % i
+    gp4 = W(base + ".grant.zk1", MG)
+    ap4 = base + ".audit.json"
+    os.symlink("/dev/null", os.path.join(HERE, ap4))
+    np4 = WJ(base + ".notices.json", NT(revs=[nrec(MGID, IS, 150)]))
+    CASE("checks", gp4, "grant-check", ["grant-check", gp4, "--audit", ap4, "--notices", np4],
+         "HARNESS-KIT2: an --audit path resolving to a character device (a symbolic link to /dev/null) is "
+         "read in full, zero bytes, which are no JSON: an invalid audit input, an answer and never misuse; "
+         "`basis` null, checks 2, 3 and 4 UNKNOWN, and check 6 FAIL on the notice of the key in office, "
+         "which waits on N and the root alone.",
+         grant_check(MG, None, None, NT(revs=[nrec(MGID, IS, 150)])),
+         audit_path=ap4, notices_path=np4, now=None)
+    i = seqno("checks")
+    gp5 = "checks/c%03d_d4_grant_path_character_device.grant.zk1" % i
+    os.symlink("/dev/null", os.path.join(HERE, gp5))
+    CASE("checks", gp5, "grant-check", ["grant-check", gp5],
+         "HARNESS-KIT2: a grant path resolving to a character device is read in full: zero bytes, which "
+         "fail accept; check 1 FAIL with its zikaron/2 token, checks 2 to 6 UNKNOWN; an answer and never misuse.",
+         grant_check(b"", None, None, None), audit_path=None, notices_path=None, now=None)
+
 
 # ==========================================================================
 # chains/ : sec 7.5
@@ -3442,10 +4347,12 @@ def CHN(slug, hops, now, note, expect=None):
     i = seqno("chains")
     base = "chains/h%03d_%s" % (i, slug)
     rows = []
-    for k, (g, ip) in enumerate(hops):
+    for k, h in enumerate(hops):
+        g, ip, nt = _hop3(h)
         gp = W("%s.g%d.zk1" % (base, k), g)
         ap = WJ("%s.a%d.json" % (base, k), ip) if ip is not None else None
-        rows.append({"grant": gp, "audit": ap})
+        np_ = WJ("%s.n%d.json" % (base, k), nt) if nt is not None else None
+        rows.append({"grant": gp, "audit": ap, "notices": np_})
     hp = WJ(base + ".hops.json", rows)
     args = ["chain-check", hp] + (["--now", str(now)] if now is not None else [])
     pred = chain_check(hops, now)
@@ -3500,18 +4407,56 @@ def build_misuse():
     for cmd in ("badge-encode", "kit-verify", "grant-check", "chain-check"):
         M(cmd.replace("-", "_") + "_no_argument", [cmd], "HARNESS-KIT2: %s takes a positional argument" % cmd)
     hb = W("chains/m_hops_bad_element.hops.json", json.dumps([{"grant": gp}]).encode())
-    M("hops_element_shape", ["chain-check", hb], "HARNESS-KIT2: a hops element is exactly {grant, audit}; audit absent, over a real grant")
-    hc = W("chains/m_hops_extra_member.hops.json", json.dumps([{"grant": gp, "audit": None, "extra": 1}]).encode())
-    M("hops_element_extra_member", ["chain-check", hc], "HARNESS-KIT2: a hops element with a third member, over a real grant")
-    hd = W("chains/m_hops_audit_absent.hops.json", json.dumps([{"grant": gp, "audit": "checks/no-such-audit.json"}]).encode())
+    M("hops_element_shape", ["chain-check", hb], "HARNESS-KIT2: a hops element is exactly {grant, audit, notices}; audit and notices absent, over a real grant")
+    hc = W("chains/m_hops_extra_member.hops.json", json.dumps([{"grant": gp, "audit": None, "notices": None, "extra": 1}]).encode())
+    M("hops_element_extra_member", ["chain-check", hc], "HARNESS-KIT2: a hops element with a member beyond the three, over a real grant")
+    h2 = W("chains/m_hops_two_members.hops.json", json.dumps([{"grant": gp, "audit": None}]).encode())
+    M("hops_element_without_notices", ["chain-check", h2], "HARNESS-KIT2: a hops element is exactly {grant, audit, notices}; notices absent")
+    npth = next(r for r in MANIFEST if r["category"] == "checks" and "--notices" in r["args"])["args"]
+    np_ = npth[npth.index("--notices") + 1]
+    M("notices_path_absent", ["grant-check", gp, "--notices", "checks/no-such-notices.json"],
+      "HARNESS-KIT2: a --notices path that cannot be read is misuse")
+    M("notices_repeated", ["grant-check", gp, "--notices", np_, "--notices", np_], "HARNESS-KIT2: a repeated --notices is misuse")
+    M("notices_without_value", ["grant-check", gp, "--notices"], "HARNESS-KIT2: --notices without its value")
+    M("notices_joined", ["grant-check", gp, "--notices=" + np_], "HARNESS-KIT2: a joined --notices= is no option token")
+    M("notices_directory", ["grant-check", gp, "--notices", "checks/"], "HARNESS-KIT2: a directory is a --notices path grant-check cannot read")
+    M("notices_before_positional", ["grant-check", "--notices", np_, gp], "HARNESS-KIT2: an option before the positional argument")
+    M("chain_notices_option", ["chain-check", chain, "--notices", np_], "HARNESS-KIT2: --notices belongs to grant-check's line, not chain-check's")
+    hn1 = W("chains/m_hops_notices_not_path.hops.json", json.dumps([{"grant": gp, "audit": None, "notices": 5}]).encode())
+    M("hops_notices_not_path", ["chain-check", hn1], "HARNESS-KIT2: a hop's notices is a path or null")
+    hn2 = W("chains/m_hops_notices_absent.hops.json", json.dumps([{"grant": gp, "audit": None, "notices": "checks/no-such-notices.json"}]).encode())
+    M("hops_notices_path_absent", ["chain-check", hn2], "HARNESS-KIT2: a hop's notices path that cannot be read is misuse")
+    hn3 = W("chains/m_hops_notices_directory.hops.json", json.dumps([{"grant": gp, "audit": None, "notices": "checks/"}]).encode())
+    M("hops_notices_directory", ["chain-check", hn3], "HARNESS-KIT2: a hop's notices is a path the command cannot read")
+    hu_n = W("chains/m_notices_unreadable.json", b"{}")
+    os.chmod(os.path.join(HERE, hu_n), 0)
+    M("notices_unreadable", ["grant-check", gp, "--notices", hu_n], "HARNESS-KIT2: a --notices path the command cannot read (mode 0000) is misuse")
+    hnul = W("chains/m_hops_notices_nul.hops.json", json.dumps([{"grant": gp, "audit": None, "notices": "chains/a\u0000b.json"}]).encode())
+    M("hops_notices_path_nul", ["chain-check", hnul], "HARNESS-KIT2: a hop path holding U+0000 names no file the system can open; misuse")
+    hsur = W("chains/m_hops_grant_surrogate.hops.json", b'[{"grant": "chains/\\ud800.zk1", "audit": null, "notices": null}]')
+    M("hops_grant_path_lone_surrogate", ["chain-check", hsur], "HARNESS-KIT2: a hop path holding a lone surrogate names no file the system can open; misuse")
+    # round 2, seat D: every path site of a hop, each failure class
+    for site in ("grant", "audit"):
+        hop_ = {"grant": gp, "audit": None, "notices": None}
+        hop_[site] = "chains/a\u0000b.json"
+        hx_ = W("chains/m_d2_hops_%s_nul.hops.json" % site, json.dumps([hop_]).encode())
+        M("d2_hops_%s_path_nul" % site, ["chain-check", hx_], "HARNESS-KIT2: a hop's %s path holding U+0000 names no file the system can open; misuse" % site)
+    for site in ("audit", "notices"):
+        hop_ = '{"grant": "%s", "audit": null, "notices": null}' % gp
+        hop_ = hop_.replace('"%s": null' % site, '"%s": "chains/\\ud800.json"' % site)
+        hx_ = W("chains/m_d2_hops_%s_surrogate.hops.json" % site, ("[" + hop_ + "]").encode())
+        M("d2_hops_%s_path_lone_surrogate" % site, ["chain-check", hx_], "HARNESS-KIT2: a hop's %s path holding a lone surrogate names no file the system can open; misuse" % site)
+    hbom = W("chains/m_d2_hops_bom.hops.json", b"\xef\xbb\xbf" + json.dumps([{"grant": gp, "audit": None, "notices": None}]).encode())
+    M("d2_hops_bom", ["chain-check", hbom], "HARNESS-KIT2: the hops file is read by the audit-input reader, which refuses a byte-order mark; misuse")
+    hd = W("chains/m_hops_audit_absent.hops.json", json.dumps([{"grant": gp, "audit": "checks/no-such-audit.json", "notices": None}]).encode())
     M("hops_audit_path_absent", ["chain-check", hd], "HARNESS-KIT2: a hop's audit path that cannot be read is misuse")
     hn = W("chains/m_hops_not_json.hops.json", b"nope")
     M("hops_not_json", ["chain-check", hn], "HARNESS-KIT2: a hops file that is not JSON is misuse")
-    hr = W("chains/m_hops_repeated_member.hops.json", ('[{"grant": "%s", "audit": null, "audit": null}]' % gp).encode())
+    hr = W("chains/m_hops_repeated_member.hops.json", ('[{"grant": "%s", "audit": null, "notices": null, "audit": null}]' % gp).encode())
     M("hops_repeated_member", ["chain-check", hr], "HARNESS-KIT2: an object repeating a member name is misuse")
-    hg = W("chains/m_hops_grant_not_string.hops.json", b'[{"grant": 5, "audit": null}]')
+    hg = W("chains/m_hops_grant_not_string.hops.json", b'[{"grant": 5, "audit": null, "notices": null}]')
     M("hops_grant_not_string", ["chain-check", hg], "HARNESS-KIT2: a hop's grant is a path string")
-    ha = W("chains/m_hops_grant_absent.hops.json", b'[{"grant": "chains/no-such-grant.zk1", "audit": null}]')
+    ha = W("chains/m_hops_grant_absent.hops.json", b'[{"grant": "chains/no-such-grant.zk1", "audit": null, "notices": null}]')
     M("hops_grant_path_absent", ["chain-check", ha], "HARNESS-KIT2: a hop path that cannot be read is misuse")
     fifo_kit = next(r for r in MANIFEST if r["category"] == "kits" and "unreadable_fifo" in r["path"])["path"]
     M("kit_path_is_pipe", ["kit-verify", fifo_kit + "/zz-pipe"],
@@ -3527,6 +4472,8 @@ def build_misuse():
     M("grant_path_absent", ["grant-check", "checks/no-such-grant.zk1"], "HARNESS-KIT2: an absent grant path is misuse")
     M("package_path_absent", ["grant-package", "packages/no-such-package"], "HARNESS-KIT2: an absent package path is misuse")
     M("package_path_is_pipe", ["grant-package", fifo_kit + "/zz-pipe"], "HARNESS-KIT2: a package <path> resolving to a pipe is misuse")
+    M("grant_check_path_is_pipe", ["grant-check", fifo_kit + "/zz-pipe"], "HARNESS-KIT2: a grant path resolving to a named pipe is no regular file; a path the command cannot read, misuse")
+    M("notices_path_is_pipe", ["grant-check", gp, "--notices", fifo_kit + "/zz-pipe"], "HARNESS-KIT2: a --notices path resolving to a named pipe is misuse")
     M("badge_decode_directory", ["badge-decode", kit + "/"], "HARNESS-KIT2: a directory is a path badge-decode cannot read")
     M("grant_check_directory", ["grant-check", kit + "/"], "HARNESS-KIT2: a directory is a path grant-check cannot read")
     M("now_empty", ["grant-check", gp, "--now", ""], "HARNESS-KIT2: an empty --now is outside sec 3.2's form")
@@ -3536,7 +4483,7 @@ def build_misuse():
     M("chain_now_repeated", ["chain-check", chain, "--now", "5", "--now", "6"], "HARNESS-KIT2: a repeated option on chain-check")
     he = W("chains/m_hops_element_not_object.hops.json", b"[5]")
     M("hops_element_not_object", ["chain-check", he], "HARNESS-KIT2: a hops element that is no object")
-    hf = W("chains/m_hops_audit_not_path.hops.json", json.dumps([{"grant": gp, "audit": 5}]).encode())
+    hf = W("chains/m_hops_audit_not_path.hops.json", json.dumps([{"grant": gp, "audit": 5, "notices": None}]).encode())
     M("hops_audit_not_path", ["chain-check", hf], "HARNESS-KIT2: a hop's audit is a path or null")
     M("grant_check_extra_positional", ["grant-check", gp, gp], "HARNESS-KIT2: grant-check takes one positional argument")
     M("package_extra_positional", ["grant-package", kit, kit], "HARNESS-KIT2: grant-package takes one positional argument")
@@ -3554,12 +4501,12 @@ def build_misuse():
     M("chain_now_above_range", ["chain-check", chain, "--now", "9007199254740992"], "HARNESS-KIT2: chain-check's --now above 2^53 - 1")
     M("chain_audit_option", ["chain-check", chain, "--audit", ap], "HARNESS-KIT2: --audit belongs to grant-check's line, not chain-check's")
     M("badge_decode_with_option", ["badge-decode", pay, "--now", "5"], "HARNESS-KIT2: badge-decode's line has no option")
-    hu = W("chains/m_hops_unreadable.hops.json", json.dumps([{"grant": gp, "audit": None}]).encode())
+    hu = W("chains/m_hops_unreadable.hops.json", json.dumps([{"grant": gp, "audit": None, "notices": None}]).encode())
     os.chmod(os.path.join(HERE, hu), 0)
     M("chain_hops_unreadable", ["chain-check", hu], "HARNESS-KIT2: a hops path the command cannot read (mode 0000) is misuse")
-    hd = W("chains/m_hops_grant_directory.hops.json", json.dumps([{"grant": "checks/", "audit": None}]).encode())
+    hd = W("chains/m_hops_grant_directory.hops.json", json.dumps([{"grant": "checks/", "audit": None, "notices": None}]).encode())
     M("hops_grant_directory", ["chain-check", hd], "HARNESS-KIT2: a hop's grant is a path the command cannot read")
-    hud = W("chains/m_hops_audit_directory.hops.json", json.dumps([{"grant": gp, "audit": "checks/"}]).encode())
+    hud = W("chains/m_hops_audit_directory.hops.json", json.dumps([{"grant": gp, "audit": "checks/", "notices": None}]).encode())
     M("hops_audit_directory", ["chain-check", hud], "HARNESS-KIT2: a hop's audit is a path the command cannot read")
     M("chain_now_negative", ["chain-check", chain, "--now", "-1"], "HARNESS-KIT2: chain-check's --now is a non-negative int")
     M("chain_now_empty", ["chain-check", chain, "--now", ""], "HARNESS-KIT2: an empty --now on chain-check")
@@ -3569,6 +4516,27 @@ def build_misuse():
     M("audit_joined", ["grant-check", gp, "--audit=" + ap], "HARNESS-KIT2: a joined --audit= is no option token")
     M("now_plus_sign", ["grant-check", gp, "--now", "+5"], "HARNESS-KIT2: sec 3.2's int carries no sign")
     M("kit_verify_with_option", ["kit-verify", kit, "--now", "5"], "HARNESS-KIT2: kit-verify's line has no option")
+    # round 3, seat D: the path-kind test at the three path sites no pipe case named
+    M("audit_path_is_pipe", ["grant-check", gp, "--audit", fifo_kit + "/zz-pipe"], "HARNESS-KIT2: an --audit path resolving to a named pipe is misuse")
+    hpn = W("chains/m_d3_hops_notices_pipe.hops.json", json.dumps([{"grant": gp, "audit": None, "notices": fifo_kit + "/zz-pipe"}]).encode())
+    M("hops_notices_path_is_pipe", ["chain-check", hpn], "HARNESS-KIT2: a hop's notices path resolving to a named pipe is misuse")
+    hpg = W("chains/m_d3_hops_grant_pipe.hops.json", json.dumps([{"grant": fifo_kit + "/zz-pipe", "audit": None, "notices": None}]).encode())
+    M("hops_grant_path_is_pipe", ["chain-check", hpg], "HARNESS-KIT2: a hop's grant path resolving to a named pipe is misuse")
+    # round 3, seat E: the hops file is read by the audit-input reader, which refuses a lone-surrogate escape
+    # even where the platform would re-encode the escapes to the bytes of a file that exists
+    W("chains/m_e3_caf\u00e9.zk1", open(os.path.join(HERE, gp), "rb").read())
+    hcafe = W("chains/m_e3_hops_surrogate_escape.hops.json",
+              '[{"grant": "chains/m_e3_caf\\udcc3\\udca9.zk1", "audit": null, "notices": null}]'.encode())
+    M("hops_grant_path_surrogate_escape_of_existing_file", ["chain-check", hcafe],
+      "HARNESS-KIT2: a hop path spelled with lone-surrogate escapes is refused by the audit-input reader that reads the hops file, though the platform would re-encode the escapes to the bytes of a file that exists; misuse")
+    # round 4, seat D: the path-kind test at the hop's audit and at the hops file itself
+    hpa = W("chains/m_d4_hops_audit_pipe.hops.json", json.dumps([{"grant": gp, "audit": fifo_kit + "/zz-pipe", "notices": None}]).encode())
+    M("hops_audit_path_is_pipe", ["chain-check", hpa], "HARNESS-KIT2: a hop's audit path resolving to a named pipe is misuse")
+    M("chain_hops_path_is_pipe", ["chain-check", fifo_kit + "/zz-pipe"], "HARNESS-KIT2: a <hops.json> path resolving to a named pipe is misuse")
+    hdev = "chains/m_d4_hops_character_device.hops.json"
+    os.symlink("/dev/null", os.path.join(HERE, hdev))
+    M("chain_hops_path_character_device", ["chain-check", hdev],
+      "HARNESS-KIT2: a <hops.json> path resolving to a character device is read in full, zero bytes, which the audit-input reader refuses: misuse")
 
 
 def build_chains(rng, t):
@@ -3693,6 +4661,146 @@ def build_chains(rng, t):
     CHN("three_partial_unanchored", [(g0, I0), (g1u, I1u), (g2, I2)], None,
         "sec 7.5: hop 1 is PARTIAL under a basis that covers nothing, every link is true "
         "and no hop fails, so the chain is PARTIAL and carries no token.", "PARTIAL")
+
+    # ---- the revision of 2026-11-09: hops carrying a revocation member --------------
+    AT = HX20(0xAA)
+    BOOK = HX20(0xBB)
+
+    def nb(cid=1, fb=0, tb=1000, at=AT, book=BOOK, bfb=0):
+        return {"chainId": cid, "fromBlock": fb, "toBlock": tb, "revocationContract": at,
+                "book": book, "bookFromBlock": bfb}
+
+    def nrec(grant, sender, bn, ti=0, li=0, verdict="counted", cid=1):
+        return {"chainId": cid, "blockNumber": bn, "txIndex": ti, "logIndex": li,
+                "tx": HX32(0xE0000 + bn * 16 + ti * 4 + li), "sender": sender, "grant": grant, "verdict": verdict}
+
+    def NT(revs=(), **kw):
+        return {"basis": nb(**kw), "revocations": list(revs), "accessions": []}
+
+    mem = {"chain": 1, "at": AT}
+    m0, J0 = hop("iss", dict(gbody(B, WK), revocation=mem))
+    m1, J1 = hop("issb", dict(gbody(C, WK, upstream=eid(m0)), revocation=mem))
+    CHN("two_member_hops_green", [(m0, J0, NT()), (m1, J1, NT())], None,
+        "sec 7.5 with sec 7.2 for grants carrying the member: each hop reads its own notice input; "
+        "both GREEN and the link true.", "GREEN")
+    CHN("member_hop_revoked_by_notice", [(m0, J0, NT()), (m1, J1, NT(revs=[nrec(eid(m1), B, 150)]))], None,
+        "sec 7.5: the downstream issuer notices its grant on the chain; hop 1 fails at check 6 and "
+        "the failing point is kind `hop` at index 1.", "FAIL")
+    genb = E("issb", "genesis", 0, None, GEN)
+    m1l = grant_entry(K("issb"), seq=1, prev=eid(genb), grantee=C, work=WK,
+                      terms=HX32(0x7E), upstream=eid(m0), extra_body={"revocation": mem, "ledger": B})
+    CHN("link_true_from_notices_ledger_member", [(m0, J0, NT()), (m1l, None, NT())], None,
+        "sec 7.4: I_d is null and N_d applies to a downstream grant carrying the member, so the "
+        "root compared is the one its `ledger` member states, the upstream grantee: the link is "
+        "true, hop 1 PARTIAL (checks 2, 3, 4 UNKNOWN), the chain PARTIAL.", "PARTIAL")
+    CHN("link_true_from_notices_author", [(m0, J0, NT()), (m1, None, NT())], None,
+        "sec 7.4: with no `ledger` member the root compared is the downstream author, which is the "
+        "upstream grantee here: true.", "PARTIAL")
+    m1x = grant_entry(K("issb"), seq=1, prev=eid(genb), grantee=C, work=WK,
+                      terms=HX32(0x7E), upstream=eid(m0), extra_body={"revocation": mem, "ledger": Dd})
+    J1x = AINP(B, [genb], [anchor(eid(m1x), B, ts=1700000000)], bas=cover([B]))
+    CHN("link_false_from_notices_ledger_member", [(m0, J0, NT()), (m1x, None, NT())], None,
+        "sec 7.4: the downstream grant's `ledger` names another root than the upstream grantee: "
+        "false, CHAIN_LINK.", "FAIL")
+    CHN("link_unknown_notices_not_applying", [(m0, J0, NT()), (m1, None, NT(cid=2))], None,
+        "sec 7.4: I_d null and a notice input that does not apply to d: unknown, the link null.", "PARTIAL")
+    CHN("link_unknown_member_hop_no_inputs", [(m0, J0, NT()), (m1, None, None)], None,
+        "sec 7.4: I_d and N_d both null: unknown.", "PARTIAL")
+    CHN("link_unknown_nonmember_hop_with_notices", [(g0, I0), (g1, None, NT())], None,
+        "sec 7.4: a downstream grant carrying no member with I_d null is unknown whatever notice "
+        "input stands beside it.", "PARTIAL")
+    CHN("link_audit_root_over_notices", [(m0, J0, NT()), (m1x, J1x, NT())], None,
+        "sec 7.4: where I_d is given its root is the one compared, and the grant's `ledger` member "
+        "naming another root is data: true, GREEN.", "GREEN")
+    m1g, J1g = hop("issb", dict(gbody(C, WK, upstream=eid(g0)), revocation=mem))
+    CHN("member_and_nonmember_hops", [(g0, I0, NT()), (m1g, J1g, NT())], None,
+        "sec 7.5: a chain mixing a hop read by the ledger and a hop read by the chain; both GREEN "
+        "under their own inputs.", "GREEN")
+    CHN("member_hop_badge_alone", [(m0, AINP(A, [], [anchor(eid(m0), A, ts=1700000000)], bas=cover([A])), NT())], None,
+        "sec 9 (a badge alone) in a chain: one hop over an empty pile, check 2 UNKNOWN, PARTIAL.", "PARTIAL")
+
+    # ---- seat D additions (round 1) ----
+    J1bad = AINP(B, [genb], [anchor(eid(m1x), Dd, ts=1700000000)], bas=cover([B]))
+    CHN("d_link_audit_invalid_root_from_bytes_false", [(m0, J0, NT()), (m1x, J1bad, NT())], None,
+        "sec 7.4: I_d is invalid (its record's sender lies outside `senders`) and N_d applies; the "
+        "root compared is the one d's `ledger` states, not the invalid input's: false.", "FAIL")
+    J1bad2 = AINP(Dd, [genb], [anchor(eid(m1), B, ts=1700000000)], bas=cover([Dd]))
+    CHN("d_link_audit_invalid_root_from_bytes_true", [(m0, J0, NT()), (m1, J1bad2, NT())], None,
+        "sec 7.4: I_d invalid with a root other than the upstream grantee; the root compared is "
+        "d's author, the grantee: true.", "PARTIAL")
+    CHN("d_hop_notices_invalid", [(m0, J0, NT()), (m1, None, NT(cid="x"))], None,
+        "sec 7.5 with sec 6.3: a hop's invalid notice input is read as null; the link is unknown and "
+        "the hop's `notices` null.", "PARTIAL")
+
+    # ---- round 1: the two cells of sec 7.4's unknown clause (seat E), the root through the book (seat F) --
+    def brec(holder, to, root, bn, ti=0, li=0, cid=1):
+        return {"chainId": cid, "blockNumber": bn, "txIndex": ti, "logIndex": li,
+                "holder": holder, "to": to, "root": root}
+
+    def NT(revs=(), accs=(), **kw):
+        return {"basis": nb(**kw), "revocations": list(revs), "accessions": list(accs)}
+    m1bad = grant_entry(K("issb"), seq=1, prev=eid(genb), grantee=C, work=WK,
+                        terms=HX32(0x7E), upstream=eid(m0), extra_body={"revocation": {"chain": "1", "at": AT}})
+    CHN("link_unknown_member_malformed_with_notices", [(m0, J0, NT()), (m1bad, None, NT())], None,
+        "sec 7.4: I_d null and a downstream grant whose member is not well-formed, so N_d applies "
+        "to it nowhere: unknown, the link null.", "PARTIAL")
+    J1d = AINP(Dd, [genb], [], bas=cover([Dd]))
+    CHN("link_false_from_audit_root_member_notices_null", [(m0, J0, NT()), (m1, J1d, None)], None,
+        "sec 7.4: I_d given and valid, N_d null; the root compared is I_d's, another than the "
+        "upstream grantee: false, CHAIN_LINK.", "FAIL")
+    CHN("link_true_from_audit_root_notices_not_applying", [(m0, J0, NT()), (m1, J1, NT(cid=2))], None,
+        "sec 7.4: I_d given, N_d from another chain; the root compared is I_d's, the grantee: true; "
+        "hop 1 PARTIAL since its notice input does not apply.", "PARTIAL")
+    k2 = AD("k2")
+    genk = E("k2", "genesis", 0, None, GEN)
+    dk = grant_entry(K("k2"), seq=1, prev=eid(genk), grantee=C, work=WK, terms=HX32(0x7E), upstream=eid(m0), extra_body={"revocation": mem})
+    CHN("link_true_from_book_root_of_successor", [(m0, J0, NT()), (dk, None, NT(accs=[brec(B, k2, B, 140)]))], None,
+        "sec 7.4 with sec 7.1: I_d null, N_d applies, and the book names the upstream grantee as the "
+        "root the downstream signer acceded under: true (under the author alone the link would be "
+        "false); hop 1 PARTIAL.", "PARTIAL")
+    CHN("link_false_book_silent_successor_author", [(m0, J0, NT()), (dk, None, NT())], None,
+        "sec 7.4 with sec 7.1: the same hop with a book that never seated the signer; the root is "
+        "the author, not the grantee: false, CHAIN_LINK.", "FAIL")
+    Jk2 = AINP(k2, [genk], [anchor(eid(dk), k2, bn=200, ts=1700000100)], bas=cover([k2]))
+    CHN("link_true_book_root_over_audit_under_author", [(m0, J0, NT()), (dk, Jk2, NT(accs=[brec(B, k2, B, 140)]))], None,
+        "sec 7.4 with sec 7.1: hop 1's reader audited under the signer's own key, and the book names the "
+        "seat it acceded to, the upstream grantee: the book's root comes first, so the link is true; the "
+        "hop itself fails check 3, its audit root differing from the book's: chain FAIL at the hop.", "FAIL")
+
+    # ---- round 3, seat D: the book of an input that does not apply names no root for the link ----
+    JkB = AINP(B, [genb], [], bas=cover([B]))
+    CHN("d3_link_book_of_unapplied_input_not_read", [(m0, J0, NT()), (dk, JkB, NT(cid=2, accs=[brec(Dd, k2, Dd, 140, cid=2)]))], None,
+        "sec 7.4 with sec 7.1: hop 1's notice input is chain 2's and does not apply to d, though its book "
+        "seats d's signer under another root; the book's step of sec 7.1 needs N_d to apply, so the root "
+        "compared is I_d's, the upstream grantee: true; the hop is convicted at check 3 (a stranger to the "
+        "ledger audited, no book read): chain FAIL at the hop, not at the link.", "FAIL")
+    # ---- round 3, seat A: the book of an input that does not apply, and a book beside a grant carrying no member --
+    CHN("a3_link_nonapplying_book_ignored", [(m0, J0, NT()), (dk, Jk2, NT(at=HX20(0xAB), accs=[brec(B, k2, B, 140)]))], None,
+        "sec 7.4 with sec 7.1: hop 1's notice input names another contract and does not apply to d, though "
+        "its book seats d's signer under the upstream grantee; the book's step needs N_d to apply, so the root "
+        "compared is I_d's, the signer's own key: false, CHAIN_LINK (the hop itself reads PARTIAL, its "
+        "input not applying).", "FAIL")
+    dk_plain = grant_entry(K("k2"), seq=1, prev=eid(genk), grantee=C, work=WK, terms=HX32(0x7E), upstream=eid(m0))
+    Jk2p = AINP(k2, [genk], [anchor(eid(dk_plain), k2, bn=200, ts=1700000100)], bas=cover([k2]))
+    CHN("a3_link_nonmember_hop_book_ignored", [(m0, J0, NT()), (dk_plain, Jk2p, NT(accs=[brec(B, k2, B, 140)]))], None,
+        "sec 7.4: a downstream grant carrying no member is read by its ledger alone, and the notice input "
+        "beside it, whose book seats its signer under the grantee, is data: the root compared is I_d's, the "
+        "signer's own key: false, CHAIN_LINK.", "FAIL")
+    # ---- round 4, seat D: a character device at each of a hop's three paths ----
+    i = seqno("chains")
+    base = "chains/h%03d_d4_hop_paths_character_device" % i
+    g0p = W(base + ".g0.zk1", m0)
+    rows = [{"grant": g0p, "audit": base + ".a0.json", "notices": base + ".n0.json"},
+            {"grant": base + ".g1.zk1", "audit": None, "notices": None}]
+    for rel in (base + ".a0.json", base + ".n0.json", base + ".g1.zk1"):
+        os.symlink("/dev/null", os.path.join(HERE, rel))
+    hp = WJ(base + ".hops.json", rows)
+    CASE("chains", hp, "chain-check", ["chain-check", hp],
+         "HARNESS-KIT2 with sec 7.5: hop 0's audit and notices paths and hop 1's grant path each resolve to "
+         "a character device (symbolic links to /dev/null), read in full as zero bytes: hop 0 reads an invalid "
+         "audit input and an invalid notice input (PARTIAL, `basis` and `notices` null), hop 1's empty bytes "
+         "fail accept, the link is undecided; an answer, never misuse: FAIL at hop 1.",
+         chain_check([(m0, None, None), (b"", None, None)], None), now=None)
 
 
 # ==========================================================================
@@ -3935,12 +5043,15 @@ rejection is an answer.
 - `packages/` (%d cases) - each `gNNN_*/` or `gNNN_*.zkgrant` is one grant
   package for `zkk2 grant-package`.
 - `checks/` (%d cases) - `cNNN_*.grant.zk1` with an optional
-  `cNNN_*.audit.json`; the `args` array carries `--audit` and `--now` where
-  the case uses them.
+  `cNNN_*.audit.json` and an optional `cNNN_*.notices.json` (a notice input,
+  law sec 6.3); the `args` array carries `--audit`, `--notices` and `--now`
+  where the case uses them.
 - `chains/` (%d cases, plus the misuse cases' hops files) - `hNNN_*.hops.json`
-  names its hops' grant and audit files, which sit beside it.
+  names its hops' grant, audit and notices files, which sit beside it.
 - misuse cases (category `misuse`; the hops-file cases own a file each in
-  `chains/m_hops_*`) - argument vectors HARNESS-KIT2.md calls misuse; the
+  `chains/m_hops_*` and `chains/m_d2_hops_*`, and the unreadable notices
+  file is `chains/m_notices_unreadable.json`) - argument vectors
+  HARNESS-KIT2.md calls misuse; the
   prediction is `{"exit": 2}` and both programs must exit 2 with empty stdout
   (a diagnostic may go to stderr).
 - `manifest.json` - every case with its category, its command, its argument

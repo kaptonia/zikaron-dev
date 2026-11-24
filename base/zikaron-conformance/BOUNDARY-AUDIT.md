@@ -410,6 +410,230 @@ arm is reached by no case and the measure counts 1355 arms; `zkcanon.py`'s
 `\r` escape at seed 6), joining the `impl-py` variation across seeds seen
 before.
 
+### The revision of 2026-11-09
+
+| program | corpus | cases | branch arms | arms not both-sided |
+|---|---|---:|---:|---:|
+| `kit2-py` (zikaron.kit/2 criterion, over both) | `kit-corpus2/` | 1084 | 1441 | 155 |
+
+The core moved in `zkk2read.py` (the notice input, the key in office, the
+member path) and `zkk2.py` (`--notices`, the three-member hop); `core2` is
+untouched and its row above stands. The new branch points of round 0, each
+taken on both sides at seed 1 and at seeds 2 to 6, the `if` and loop arms by
+`bcov.py` and the conjunctions, comprehension filters and conditional
+expressions, which `bcov.py` does not score, by the cases named (seat E's
+conjunct-level tracer confirmed each conjunct witnessed as the first false
+one at every seed): `load_notices`'s and `_records`'s `_need` conditions
+(one arm pair in `_need`, its raising side by the `m_n_invalid_*` cases and
+the raw files, its passing side by every valid input) and `load_input`'s
+`NoLabel` (`m_n_not_json`, `m_n_not_utf8`, `m_n_repeated_member`,
+`m_n_integer_as_float`); `_records`'s `if notice:` (both arrays of every
+input); `in_office_at_position`'s and `in_office_at_block`'s `if p >=
+pos`/`if p[0] >= block` break (records after and before the position) and
+`if rd["root"] == root` (`m_root_from_author_no_audit_other_root_in_book`,
+`m_c3_book_record_of_other_root_ignored` against every case of the root's
+own records); `revocation_member`'s `if "revocation" not in bd`, `if
+isinstance(m, Obj)` and the well-formed test (`m_member_malformed_*` against
+`m_green`); `applies`' conjunction (`m_n_other_chain`, `m_n_other_contract`,
+`m_no_audit_no_notices`); `book_root`'s `if view is not None` and `if
+is_hex(led, 20)` (`m_root_from_ledger_member_no_audit`,
+`m_root_from_author_no_audit`); `_member_checks`'s check 2 chain
+(`m_no_audit_no_notices`, `m_c2_broken_chain`, `m_badge_alone`, `m_green`),
+its gate on checks 3 and 4, the standing-record comprehension's conjunction
+(every `m_c3_*`), the `PASS`/`FAIL`/`UNKNOWN` cascade (`m_green`,
+`m_c3_anchor_by_successor_author_root`, `m_c3_root_anchor_after_accession`),
+the check 6 walk's `continue`s (`m_c6_notice_of_another_grant`,
+`m_c6_void_by_stranger_ignored`, `m_c6_notice_by_stranger_ignored`), its
+`counted` break (`m_c6_notice_counted`) and its `UNPROVEN` fall-through
+(`m_c6_notice_unproven`); `grant_check`'s dispatch on the member and the
+member path's window tests (`m_c5_window_now_null`,
+`m_window_expired_and_notice`); `ledger_link`'s `if view_d is None` and its
+applying test (the `link_*_from_notices_*` chains,
+`link_unknown_notices_not_applying`, `link_unknown_member_hop_no_inputs`);
+`zkk2.py`'s `--notices` option arms and `load_notices_or_none`'s `NoNotice`
+(the misuse cases and `m_n_invalid_*`). Under `kit2` the `kit2-py` missed
+set is the set of the revision of 2026-10-31 at every seed, line numbers
+moved; 928 cases at seed 1, from 718; at seeds 2 to 6 the count not
+both-sided is 163, 160, 160, 161, 161, the variation lying in the parent
+cores' arms as before.
+
+Round 1 of the revision (Court `9b832dbf` to the fold) moved `zkk2read.py`
+again: `book_root` takes the notice input and the member and walks the book
+records for one naming the author as `to` (its `applies` test and loop, both
+sides by `f_root_via_book_*` against `m_root_from_*`), `book_lineage` is
+new, check 2 tests the segment's byte strings for a genesis of the seed
+(`a_rotated_issuer_spine_green` against
+`a_rotated_issuer_spine_without_genesis` and
+`m_c2_genesis_of_stranger_only`), check 3 opens with the `EXCLUDED`
+conviction (`a_forged_member_grant_excluded_fail` against
+`a_excluded_but_seated_by_book_not_convicted` and
+`a_forged_member_grant_badge_alone_not_convicted`), the check-6 walk lost
+its `VOID` skip (`m_c6_notice_void_unknown` against
+`m_c6_void_by_stranger_ignored`), and `zkk2.py`'s `read_file` catches
+`ValueError` and `UnicodeError` (the two misuse cases
+`hops_notices_path_nul` and `hops_grant_path_lone_surrogate`). At seed 1:
+1009 cases, 1440 arms, 158 not both-sided; at seeds 2 to 6, 162, 159, 159,
+160, 160; the `kit2-py` missed set is the round-0 set at every seed, line
+numbers moved.
+
+Round 2 of the revision (Court `7f36e452` to the fold) moved `zkk2read.py`
+once more: `book_root` takes the book's record for the author before the
+view's root (`f2_audit_under_author_conflicts_with_book` and
+`d2_excluded_seated_under_other_root_fails_by_root` against
+`f2_audit_root_agrees_with_book` and every member case the book is silent
+on), check 3 convicts before its gate on the notice input applying, by a
+conjunction over the table's two convictions and the book lineage read only
+where the input applies (`d2_forged_member_other_chain_convicted`,
+`d2_forged_member_null_convicted`,
+`d2_forged_member_notices_null_convicted`,
+`d2_v1_stranger_member_grant_after_cut_convicted` against
+`d2_retired_grant_unseated_key_not_convicted`,
+`a_excluded_but_seated_by_book_not_convicted` and
+`d2_v1_own_key_member_grant_after_cut`), then answers `UNKNOWN` where the
+input does not apply (`m_n_other_chain`) and `FAIL` where the view's root
+differs from the derived one (`f2_thief_genesis_under_retired_key_fails`,
+the chain `link_true_book_root_over_audit_under_author`), and check 4 reads
+its standing records under the same gate
+(`a2_forged_excluded_anchored_by_key_in_office` beside the convictions);
+`zkk2.py`'s `read_file` tests the path's kind before opening it
+(`grant_check_path_is_pipe` and `notices_path_is_pipe` against every
+readable path). At seed 1: 1064 cases, 1446 arms, 158 not both-sided; at
+seeds 2 to 6, 162, 159, 159, 160, 160; the `kit2-py` missed set is the
+round-0 set at every seed, line numbers moved.
+
+Round 3 of the revision (Court `340fff55` to the fold) moved `zkk2.py`
+alone: `cmd_chain_check` reads the hops file through `zk2audit.load_input`
+(its `NoLabel` arm by `hops_grant_path_surrogate_escape_of_existing_file`,
+`hops_not_json`, `d2_hops_bom` and the two `d2_hops_*_lone_surrogate` cases,
+the NUL-path cases passing the reader and being refused at the open, its
+passing arm by every chain) and takes each hop from an `Obj`
+(`hops_element_not_object` against every chain). The round-2 arms the corpus
+held on one side are now both-sided at every seed: the book lineage read
+only where the notice input applies, at the conviction
+(`d3_forged_member_other_chain_book_not_read`) and at `book_root` through
+the link (`d3_link_book_of_unapplied_input_not_read`,
+`a3_link_nonapplying_book_ignored`, `a3_link_nonmember_hop_book_ignored`);
+the `MALFORMED` conviction's `continued` conjunct
+(`d3_v1_member_grant_uncontinued_v2_ledger_not_convicted` against
+`d2_v1_stranger_member_grant_after_cut_convicted`); and `read_file`'s
+`S_ISCHR` disjunct, which `bcov.py` does not score as an arm, by
+`d3_notices_path_character_device` against the pipe cases, now at `--audit`
+and the hop's two paths too. At seed 1: 1078 cases, 1441 arms, 156 not
+both-sided; at seeds 2 to 6, 160, 157, 157, 158, 158 (seed 2 counts 1440
+arms, one fewer than the other seeds, a parent-core arm the tracer sees only
+where a random kit entry reaches it); the `kit2-py` missed set is the
+round-0 set at every seed, line numbers moved.
+
+Round 4 of the revision (Court `5fab845e` to the fold) moved no criterion
+file: the fold is prose, six corpus cases and the comparator. The path-kind
+test is now witnessed on both sides at every site the commands read a path
+from (`d4_audit_path_character_device`, `d4_grant_path_character_device` and
+the chain `d4_hop_paths_character_device` against `hops_audit_path_is_pipe`,
+`chain_hops_path_is_pipe`, `chain_hops_path_character_device` and the pipe
+cases of rounds 2 and 3), the `S_ISCHR` disjunct `bcov.py` does not score
+among them. At seed 1: 1084 cases, 1441 arms, 155 not both-sided; at seeds 2
+to 6, 159, 156, 156, 157, 157; the `kit2-py` missed set is the round-0 set
+at every seed, line numbers unchanged since round 3. The revision closed in
+this round.
+
+## Other readings: `readings2.py` over `corpus2/`
+
+`bcov.py` scores the branch points the criterion has. A point of the law at
+which the criterion does not branch, and a careful reader of the text might,
+is outside its sight: no arm exists to be witnessed, so the count is clean
+while a corpus tells nothing apart there. Three such points were reported
+from outside (kaptonia/zikaron issue 5, by the author of an independent
+Haskell implementation of `zikaron/1` written from the text alone, who took
+the other reading of each contested point in that implementation's notes in
+turn and ran the result over that law's corpus), and `corpus2/` had the same
+three:
+
+- **§3.5 test 2.** The criterion tests depth only where a container opens.
+  A parser that tests it on every bracket byte answers `E_DEPTH` where a
+  bracket the grammar refuses stands inside 128 containers, and the law
+  answers `E_JSON` ("a bracket the grammar refuses opens no container"). No
+  case stood there at any seed.
+- **§8.1.** The criterion collapses the pile by its bytes. A reader that
+  collapses it by the spelling of the transport's hexadecimal digits keeps
+  two copies of one byte string spelled in two cases. No case spelled one
+  byte string twice in different cases at any seed.
+- **§8.2.** The criterion moves the seat at a succession by the key in
+  office whether or not the walk is certain. A reader that stops moving it
+  after a gap records an `AUTHORITY_MISMATCH` the law does not. Only random
+  ledgers reached the point: seeds 2 and 4 caught it (4 and 2 cases), seeds
+  1, 3, 5 and 6 did not.
+
+`readings2.py` is the measure of that class. Its table holds, for each point
+of `docs/zikaron-v2.md` where another reading could be taken, one variant:
+the criterion's sources with that one reading swapped in and nothing else,
+as an edit whose anchor must occur exactly once, so that a variant a change
+of the criterion has overtaken fails loudly and is never silently the
+criterion. It generates the corpus of each seed in a temporary directory,
+answers every canon, sign and audit case with the criterion and with each
+variant through their own command functions, and requires that every
+variant differ from the criterion on at least one case at every seed; a case
+a variant breaks on counts for nothing. The rows come from the points the
+three sets of notes name (the outside implementer's, `impl2-py/NOTES.md`,
+and the reading contests of the review record): the parse and the six tests
+of §3.5, the order of §4.3's steps taken pairwise and of §5.4's bullets, the
+body rows, §9.4's input forms, §7.4's retirement, timeliness and lineage,
+the walk and the fork of §8.2 and §8.4, the reconciliation and the label of
+§8.5 and §8.6, and §12.6's candidate, cut, segments and combined label, with
+the walk's two gap rules again inside the old segment.
+
+Before the cases below, at seeds 1 to 6 (4409 to 4412 canon, sign and
+audit cases a seed), 68 of the 81 variants were caught at every seed and
+thirteen were not: the three reported points, as seven rows (the depth test
+at each of the four places the grammar refuses a bracket, the pile by
+spelling, the frozen seat, and the frozen seat in the old segment), and six
+more of the same class the table found:
+
+| variant | clause | caught before | the other reading |
+|---|---|---|---|
+| `depth-at-member-name`, `depth-at-colon`, `depth-after-member`, `depth-after-element` | §3.5 | never | a refused bracket inside 128 containers fails `E_DEPTH` |
+| `step-spec-before-envelope-closed` | §4.3 | never | `E_SPEC` is decided before `E_ENVELOPE_CLOSED` |
+| `step-prev-before-seq` | §4.3 | never | `E_PREV` is decided before `E_SEQ` |
+| `step-prev-seq-before-prev` | §4.3 | never | step 8's relation is decided before its form |
+| `step-body-before-prev-seq` | §4.3 | never | `E_BODY` is decided before `E_PREV_SEQ` |
+| `sig-range-before-v` | §5.4 | never | `E_SIG_RANGE` is decided before `E_SIG_V` |
+| `pile-by-spelling` | §8.1 | never | pile copies collapse by spelling |
+| `seat-frozen-after-gap` | §8.2 | seeds 2 and 4 | after a gap a succession no longer moves the seat |
+| `old-seat-frozen-after-gap` | §12.6 | never | the same, in the old segment |
+| `old-authority-ungraded-after-gap` | §12.6 | never | in the old segment authority is not compared after a gap |
+
+`corpus2/gen.py` now builds, at every seed and from no draw of the seed's
+stream (`build_readings`, registered after every other canon and audit case,
+whose names and bytes are as they were): thirteen `depth_*_bracket_*` byte
+strings, ten where the grammar refuses the bracket (`E_JSON`) and three
+where it admits it at a value position after a comma (`E_DEPTH`);
+`step3_before_step4`, `step7_before_step8`, `step8_form_before_relation`,
+`step8_before_step9`, `sig_v_beats_range` and `sig_v_beats_high_s`; five
+`pile_*_hex_cases` inputs (an entry, a malformed byte string, an excluded
+entry and the twins of a fork, each spelled again in another case);
+`seat_moves_at_the_entry_opening_a_gap`,
+`seat_moves_at_a_position_after_a_gap`, `seat_moves_twice_after_a_gap` and
+`ceding_key_graded_soft_after_its_gap_succession`; and three continued
+ledgers, `continue_old_segment_seat_moves_after_gap`,
+`continue_old_entry_in_two_hex_cases` and
+`continue_old_segment_authority_graded_after_gap`: 19 canon cases and, with
+the reversed twins, 24 audit cases, 4485 cases at seed 1 from 4442. With
+them `readings2.py --seeds 1-6` exits 0, every one of the 81 variants caught
+at every seed (4452 to 4455 cases a seed), the thirteen by the cases named
+for them. The criterion is untouched, so its digest is; `compare2.py`, the
+criterion as candidate, reads zero divergences and zero disagreements with
+the generator's predictions at seeds 1 to 6; and `bcov.py core2` counts the
+same arms and the same arms not both-sided before and after (895 arms and
+the same 59 not both-sided at seed 1, over 7973 cases before and 8035
+after), which is the point of the class: these cases stand where the
+criterion has no branch to take.
+
+Two limits. The table is a list of the points someone has read two ways, and
+a point nobody has yet read twice is not in it: a row is added when a new
+implementation's notes, a reader or an issue names one, and the corpus grows
+only where the new row is not caught. And the measure is of `corpus2/`
+alone: `corpus/` (the `zikaron/1` corpus the report was made against) and
+the kit corpora are as they were.
+
 ## Reading
 
 With seed 1 of both corpora and the sixty-nine fixtures, every branch point
@@ -419,6 +643,7 @@ takes every branch the criteria's code takes on both sides, and the arms it
 may still take differently are the ones listed above, none of which is a
 decision of the law; a clause the code holds without a branch of its own is
 witnessed by the cases that name it, and the generators' predictors, mutated
-clause by clause, are the measure of those. Regenerate with another seed and
+clause by clause, are the measure of those, with `readings2.py`'s variants of
+the criterion itself for `zikaron/2`. Regenerate with another seed and
 rerun `bcov.py` to repeat the measure; the generators' own counts of closed
 vocabularies stay at zero unwitnessed.

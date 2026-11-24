@@ -73,6 +73,12 @@ criterion is tooling: rebuild, replace, or delete it freely.
   divergence file and `ZK2_EXPECT` pins the digest over every corpus byte
   and case it read, exit 1 on any other.
 - `bcov.py core2`: branch-arm witnessing of the criterion over corpus2.
+- `readings2.py`: the other-reading variants of the criterion over corpus2:
+  for every point of the law where another reading could be taken, one
+  variant of the criterion with that one reading swapped in, each of which
+  the corpus of every seed must tell from the criterion; exits 1 on any
+  variant a seed does not catch (a measure, never a criterion;
+  `BOUNDARY-AUDIT.md` reads its result).
 
 ## zikaron.kit/2
 
@@ -94,6 +100,37 @@ criterion is tooling: rebuild, replace, or delete it freely.
   file and `ZKK2_EXPECT` pins the digest over every corpus byte and case it
   read, exit 1 on any other.
 - `bcov.py kit2`: branch-arm witnessing of the kit criterion.
+
+## zikaron.face/1
+
+- `../docs/zikaron-face-v1.md`: the law of an identity's faces: face
+  entries, a key's consent, the marker, an entry's bytes carried with its
+  anchor, the face table read from the succession books and the registries
+  of the chains a reader declares, and the joining of two tables where a
+  seat moves to another root.
+- `face-py/`: the reference implementation of `zikaron.face/1`, three source
+  files (`zkf.py`, `zkfentry.py`, `zkftable.py`) over `impl2-py/`;
+  `./criterion-digest-face.sh` computes its release digest and refuses
+  unless the law names, as a backticked digest, the `zikaron/2` core it
+  embeds; the law's §10.5 names the digest at the freeze.
+- `HARNESS-FACE.md`: the `zkf` contract.
+- `face-corpus/gen.py`: the face corpus generator; its predictions are the
+  author's reading as `corpus2/gen.py`'s are, each the exit code and the
+  exact bytes of an answer.
+- `compare-face.py`: runs a candidate (`ZKF_CANDIDATE`) and `face-py` over
+  the face corpus, byte for byte, the manifest's counts checked, every file
+  of the corpus tree a file case's and no link or special file among them,
+  every misuse case and no other predicting exit 2, the coverage and
+  `unwitnessed` recomputed from the criterion's answers, and the boundary
+  list equal to the comparator's own with every named case passing its
+  side's test;
+  exits 1 on any divergence or disagreement; `ZKF_OUT` names the divergence
+  file and `ZKF_EXPECT` pins the digest over every corpus byte and case it
+  read, exit 1 on any other.
+- `bcov.py face`: branch-arm witnessing of the face criterion.
+- `face-table-unicode.js`: reads the barred table of the law's §1 from its
+  text and sets it beside the Unicode data of the `node` that runs it: the
+  classes the law's sentence names, and the values barred beside them.
 
 ## History
 

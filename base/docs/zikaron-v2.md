@@ -1473,24 +1473,26 @@ chain and both boundaries count as consulted for the verdicts below. An
 address absent from the state trie has no code. An account carrying an
 EIP-7702 delegation designator has code. Both boundaries are objective facts
 about two block states, so the verdict cannot be changed after the fact: a
-transaction that installs a designator on its own sender carries no anchor,
-and an author who authorizes a delegation voids every anchor sent from that
-key in that block and in every block until the designator is gone, and voids
-none sent before. §9.1's topic 1 already requires an anchor's log to name
-the transaction's own sender, so under this grammar's own form no delegate
-lets a third party originate an anchor under the author's name; the reason
-this test stands beside that closure is that an address carrying code is an
-address whose transactions this grammar cannot read as one key's own act
-under any future the EVM may take, and the grammar declines to distinguish
-today's delegate semantics from tomorrow's. The cost is stated plainly: a
-third party holding an authorization the author signed once can land a
-designator in the block of the author's anchor and void it, and a seat that
-cannot rule out such an authorization anchors on a chain the authorization
-does not reach, and where an authorization of chain id 0 leaves no such
-chain, anchors one hash from more than one key, since two records of one
-`entry_id` are two anchors (§9.2) and a designator reaches only the key
-whose holder authorized it, while a designator that stands voids every
-anchor that key sends on that chain until it is gone; a second key of the
+transaction that installs a designator on its own sender carries no anchor
+that counts while the designator stands at the end of its block, its record
+then being `VOID`, and an author who authorizes a delegation voids every
+anchor sent from that key in every block at whose end the designator stands
+and in the block after each such block, and voids none sent before. §9.1's
+topic 1 already requires an anchor's log to name the transaction's own
+sender, so under this grammar's own form no delegate lets a third party
+originate an anchor under the author's name; the reason this test stands
+beside that closure is that an address carrying code is an address whose
+transactions this grammar cannot read as one key's own act under any future
+the EVM may take, and the grammar declines to distinguish today's delegate
+semantics from tomorrow's. The cost is stated plainly: a third party holding
+an authorization the author signed once can land a designator in the block
+of the author's anchor and void it, and a seat that cannot rule out such an
+authorization anchors on a chain the authorization does not reach, and where
+an authorization of chain id 0 leaves no such chain, anchors one hash from
+more than one key, since two records of one `entry_id` are two anchors
+(§9.2) and a designator reaches only the key whose holder authorized it,
+while a designator that stands voids every anchor that key sends on that
+chain until the block after the one in which it is gone; a second key of the
 lineage costs the succession §6.5 and §7.5 make lawful, which hands the seat
 to a key the designator does not reach and retires the key it reached
 (§7.4), and a re-anchor after the designator is cleared buys a bound at the

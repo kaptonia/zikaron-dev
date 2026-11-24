@@ -1,32 +1,16 @@
-//! The local index of signed files (`records/index.json` in the machine directory, sealed as `Doc::Records`):
-//! which file was signed as which record. Its form is read and written here only; the desktop keeps it as it
-//! signs, and the desktop's record package export and the command line's (with the credential) take originals
-//! from it alike ([`originals_for`]).
-//!
-//! A row holds only what was fixed at signing (ledger, digest, entry id, `seq`, file name, path). Anchor state
-//! is not stored, because it would go stale.
-
 use zikaron::json::{self, Value};
 
-/// Format identifier written into the index file.
 pub const FORM: &str = "zikaron-desk/records/1";
-/// The index's room in the machine directory, and its file there.
 pub const DIR: &str = "records";
 pub const FILE: &str = "index.json";
 
-/// One row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    /// Which ledger (genesis id).
     pub root: String,
-    /// `content` (hex32).
     pub content: String,
-    /// Entry id.
     pub id: String,
     pub seq: u64,
-    /// File name (last segment).
     pub name: String,
-    /// The absolute path at signing time.
     pub path: String,
 }
 
@@ -37,7 +21,6 @@ fn str_of(v: &Value, k: &str) -> Option<String> {
     }
 }
 
-/// Read the index's plain bytes. Anything but this form is refused (its reason in words).
 pub fn parse(plain: &[u8]) -> Result<Vec<Row>, String> {
     let v = json::parse(plain).map_err(|t| format!("{t:?}"))?;
     if str_of(&v, "form").as_deref() != Some(FORM) {
@@ -62,7 +45,6 @@ pub fn parse(plain: &[u8]) -> Result<Vec<Row>, String> {
         .ok_or_else(|| "row".to_string())
 }
 
-/// The index's plain bytes for these rows (canonical JSON).
 pub fn render(rows: &[Row]) -> Vec<u8> {
     let v = Value::Obj(vec![
         ("form".to_string(), Value::Str(FORM.to_string())),
@@ -87,8 +69,6 @@ pub fn render(rows: &[Row]) -> Vec<u8> {
     json::canon_bytes(&v)
 }
 
-/// The rows of one ledger (`root`, its genesis id) for these entries (`ids`), by `seq` then path, each once: the
-/// originals a record package of those entries takes from this machine.
 pub fn originals_for(rows: &[Row], root: &str, ids: &[String]) -> Vec<Row> {
     let mut out: Vec<Row> = rows
         .iter()
@@ -100,25 +80,18 @@ pub fn originals_for(rows: &[Row], root: &str, ids: &[String]) -> Vec<Row> {
     out
 }
 
-/// The original a grant package delivers of a grant over `work`, taken by this machine's index of signed files: what
-/// was taken and what was left.
+pub fn withdrawn(items: &[Vec<u8>]) -> Vec<String> {
+    zikaron_glue::retraction::read_items(items).1.deleted.into_keys().collect()
+}
+
 #[derive(Default)]
 pub struct Took {
-    /// The original as the package carries it (a file by its bytes, a folder by its files).
     pub original: Option<zikaron_glue::grantfile::Original>,
-    /// Where it was taken from, as the index lists it.
     pub place: Option<String>,
-    /// Its path in the package (the kit name of its last segment).
     pub taken: Vec<String>,
-    /// The places of the work's records listed here and not taken: gone, unreadable, or no longer the bytes recorded.
     pub left_out: Vec<String>,
 }
 
-/// The original of the grant over `work`, as every road delivers it (the desktop's export page and door, the command
-/// line with the credential): the rows of this index for the ledger `items` names (its first genesis's id) and its
-/// records of `work`, in index order; the first whose place still holds the work (a file by the sha256 of its bytes, a
-/// folder by its manifest in any spelling its record may have, `zikaron_glue::recording::dir_contents`) is taken, every
-/// row before it that did not is left out, and the rest are not read.
 pub fn take(rows: &[Row], items: &[Vec<u8>], work: &str) -> Took {
     use zikaron_glue::grantfile::Original;
     let w = work.trim().to_ascii_lowercase();

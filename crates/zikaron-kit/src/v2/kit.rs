@@ -1,8 +1,3 @@
-//! The record kit (§4) and the grant package (§5) of `zikaron.kit/2`: the walk of a directory (§4.1), the
-//! one-file form (§4.1a), kit paths (§4.2, the `zikaron.kit/1` crate's own predicate, the two laws stating
-//! the same rule), the manifest (§4.3), verification with the directory manifest (§4.4, §4.5), and the grant
-//! package's verdict and result (§5.2, §5.3).
-
 use super::doc::{self, Accepted};
 use super::tokens::{self as t2, GpToken, Key, KitToken, Rule};
 use crate::kitdir::is_kit_path;
@@ -14,7 +9,6 @@ use zikaron::json::{self, Value};
 use zikaron::tokens::Token;
 use zikaron::trace;
 
-/// An enumeration (§4.1, §4.1a): kit path to bytes, in bytewise path order.
 pub type Enumeration = BTreeMap<String, Vec<u8>>;
 
 fn obj(members: Vec<(Key, Value)>) -> Value {
@@ -25,22 +19,14 @@ fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 
-/// The path of a listed entry's bytes (§4.4 step 3): `entries/<id without 0x>.zk1`. The one place it is
-/// spelled.
 pub fn entry_path(id: &str) -> String {
     format!("entries/{}.zk1", id.strip_prefix("0x").unwrap_or(id))
 }
 
-/// The path of a listed file's bytes (§4.2): `files/<path>`. The one place it is spelled.
 pub fn file_path(path: &str) -> String {
     format!("files/{path}")
 }
 
-// ───────────────────────── §4.1, §4.1a ─────────────────────────
-
-/// The walk of §4.1 over `dir`: every regular file with its bytes, or `Err` carrying the subject of
-/// `E_KIT_UNREADABLE` (the failing entry's path; the listing directory's where the entry's own name is not
-/// valid UTF-8; `.` for the kit directory itself).
 pub fn walk(dir: &Path) -> Result<Enumeration, String> {
     let mut out = Enumeration::new();
     walk_into(dir, "", &mut out)?;
@@ -89,13 +75,10 @@ fn walk_into(dir: &Path, rel: &str, out: &mut Enumeration) -> Result<(), String>
     Ok(())
 }
 
-/// A count line of §4.1a: decimal, no sign, no leading zero.
 fn is_count(b: &[u8]) -> bool {
     !b.is_empty() && b.iter().all(u8::is_ascii_digit) && !(b.len() > 1 && b[0] == b'0')
 }
 
-/// §4.1a: the enumeration of a one-file kit, or `Err` carrying the subject of `E_KIT_UNREADABLE` (the item's
-/// path where its path line was read in full and is a kit path, `.` otherwise).
 pub fn parse_one_file(data: &[u8]) -> Result<Enumeration, String> {
     let dot = || ".".to_string();
     if !data.starts_with(t2::ONE_FILE_MAGIC) {
@@ -118,7 +101,6 @@ pub fn parse_one_file(data: &[u8]) -> Result<Enumeration, String> {
         if !is_count(count) {
             return Err(path);
         }
-        // A count that runs past the end is refused whatever its width.
         let size: usize = std::str::from_utf8(count).ok().and_then(|c| c.parse().ok()).unwrap_or(usize::MAX);
         let start = k + 1;
         let end = start.checked_add(size).filter(|e| *e < n && data[*e] == b'\n').ok_or_else(|| path.clone())?;
@@ -142,9 +124,6 @@ pub fn parse_one_file(data: &[u8]) -> Result<Enumeration, String> {
     Ok(items)
 }
 
-// ───────────────────────── §4.3 ─────────────────────────
-
-/// One `files` row of §4.3.
 #[derive(Clone, Debug)]
 pub struct FileRow {
     pub path: String,
@@ -153,7 +132,6 @@ pub struct FileRow {
     pub name_md: Option<String>,
 }
 
-/// One `contents` row of §4.3. A row's identity is `(content, path)`; `name_md` is data for readers (§9).
 #[derive(Clone, Debug)]
 pub struct ContentsRow {
     pub content: String,
@@ -161,15 +139,12 @@ pub struct ContentsRow {
     pub name_md: Option<String>,
 }
 
-/// A manifest that passes §4.3.
 #[derive(Clone, Debug)]
 pub struct Manifest {
     pub root: Option<String>,
     pub entries: Vec<String>,
     pub files: Vec<FileRow>,
-    /// In `contents` order.
     pub contents: Vec<ContentsRow>,
-    /// `doc_id` of the manifest's bytes.
     pub kit_id: String,
 }
 
@@ -181,7 +156,6 @@ fn is_hex32(v: Option<&Value>) -> bool {
     matches!(v, Some(Value::Str(x)) if hexfmt::is_hex32(x))
 }
 
-/// An object whose member set is exactly `keys`.
 fn has_keys(v: &Value, keys: &[&str]) -> bool {
     match v {
         Value::Obj(ms) => ms.len() == keys.len() && ms.iter().all(|(k, _)| keys.contains(&k.as_str())),
@@ -200,7 +174,6 @@ fn distinct<T: Ord + Clone>(xs: &[T]) -> bool {
 const REQUIRED: [&str; 6] = ["spec", "root", "entries", "files", "contents", "note_md"];
 const OPTIONAL: [&str; 2] = ["anchoredOn", "anchors"];
 
-/// §4.3: the manifest's rules in the written order; `Err` names the first failing rule.
 pub fn check_manifest(b: &[u8]) -> Result<Manifest, Rule> {
     let v = json::accept(b).map_err(|_| Rule::Canonical)?;
     let Value::Obj(ms) = &v else { return Err(Rule::Members) };
@@ -340,8 +313,6 @@ pub fn check_manifest(b: &[u8]) -> Result<Manifest, Rule> {
     Ok(Manifest { root, entries, files, contents, kit_id: doc::doc_id(b) })
 }
 
-/// The names §4.4 step 5 gives the `files` rows under directory original `dir`: `name_md` where present, the
-/// path with the prefix removed otherwise; in `files` order.
 fn directory_names(files: &[FileRow], dir: &str) -> Vec<String> {
     let pre = format!("{dir}/");
     files
@@ -351,8 +322,6 @@ fn directory_names(files: &[FileRow], dir: &str) -> Vec<String> {
         .collect()
 }
 
-/// §4.5: the `sha256` of the canonical bytes of the directory manifest `{"files":[{path, sha256}…]}` recomputed
-/// from the rows under `dir`, sorted by name bytewise.
 pub fn directory_manifest_digest(files: &[FileRow], dir: &str) -> String {
     let pre = format!("{dir}/");
     let mut rows: Vec<(String, &str)> = files
@@ -368,16 +337,12 @@ pub fn directory_manifest_digest(files: &[FileRow], dir: &str) -> String {
     doc::doc_id(&json::canon_bytes(&doc))
 }
 
-// ───────────────────────── §4.4 ─────────────────────────
-
-/// The verdict of §4.4 (and of §4.1, §4.1a for an unreadable kit).
 #[derive(Clone, Debug)]
 pub enum KitVerdict {
     Ok {
         kit_id: String,
         entries: usize,
         files: usize,
-        /// Listed ids whose bytes fail `accept`, in `entries` order, with their tokens.
         invalid: Vec<(String, Token)>,
         manifest: Manifest,
     },
@@ -391,7 +356,6 @@ fn fail(token: KitToken, subject: &str) -> KitVerdict {
     KitVerdict::Fail { token, subject: Some(subject.to_string()) }
 }
 
-/// §4.4 over an enumeration, in the written order.
 pub fn verify_kit(en: &Enumeration) -> KitVerdict {
     trace::mark(t2::K4);
     let Some(mb) = en.get(t2::MANIFEST) else {
@@ -434,7 +398,6 @@ pub fn verify_kit(en: &Enumeration) -> KitVerdict {
     KitVerdict::Ok { kit_id: man.kit_id.clone(), entries: man.entries.len(), files: man.files.len(), invalid, manifest: man }
 }
 
-/// §4.4 written as `zkk2 kit-verify` answers it (HARNESS-KIT2).
 pub fn kit_verdict_value(v: &KitVerdict) -> Value {
     match v {
         KitVerdict::Ok { kit_id, entries, files, invalid, .. } => obj(vec![
@@ -451,9 +414,6 @@ pub fn kit_verdict_value(v: &KitVerdict) -> Value {
     }
 }
 
-// ───────────────────────── §5 ─────────────────────────
-
-/// §5.2 over an enumeration: the §5.3 result object, `GP_OK` or the failure with its subject.
 pub fn verify_grant_package(en: &Enumeration) -> Value {
     trace::mark(t2::K4);
     let failure = |verdict: &str, subject: Value| obj(vec![(Key::Verdict, s(verdict)), (Key::Subject, subject)]);

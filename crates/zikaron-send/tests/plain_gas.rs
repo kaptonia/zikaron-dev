@@ -1,12 +1,3 @@
-//! A transaction that is not an anchor (the succession book's `declare` and `accede`, a transfer of gas to a key)
-//! carries what its estimate gives, one and a half times it, with no anchor ceiling (`one::estimate`); an anchor's
-//! estimate past the ceiling is still refused (`batch::estimate`). The node is a plain socket on 127.0.0.1 in this
-//! process; no network. Its estimates are what a Sepolia node answered for the book's `declare` (247,544) and for a
-//! first transfer to a key (207,391), both above the anchor's ceiling of 200,000.
-//! Who is hurt: everyone who changes a key on a chain that prices new state high (the book's two calls and the gas
-//! for the next key were refused before anything went out, so the change could never be made); and everyone who
-//! anchors (an anchor past the ceiling would run out of gas on chain with its fee paid).
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use zikaron::json::Value;
@@ -17,7 +8,6 @@ const CHAIN: u64 = 31337;
 const BOOK: [u8; 20] = [0x3d; 20];
 const FROM: [u8; 20] = [0x15; 20];
 
-/// A node of `CHAIN` whose every estimate is `gas`; a block at 0x40 with a base fee of 1 gwei.
 fn node(gas: u64) -> String {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", l.local_addr().expect("addr"));
@@ -63,25 +53,19 @@ fn eps(url: &str) -> Vec<Endpoint> {
     vec![Endpoint::at(CHAIN, NodeAddr::new(url))]
 }
 
-/// The book's `declare` estimated at 247,544 (a Sepolia node's answer): taken, and the transaction carries 371,316,
-/// one and a half times it; a first transfer of gas to the next key at 207,391 likewise (311,087). The balance check
-/// and the card read that limit (`Fees::cap_wei`).
 #[test]
 fn a_book_call_or_a_gas_transfer_carries_its_estimate_past_the_anchor_ceiling() {
-    let declare = zikaron_send::one::Call { chain: CHAIN, to: BOOK, value: 0, data: zikaron_anchor::book::Call::Declare.data(&[0x22; 20]) };
+    let declare = zikaron_send::one::Call::book(CHAIN, BOOK, zikaron_anchor::book::Call::Declare, &[0x22; 20]);
     let (gas, fees) = zikaron_send::one::estimate(&eps(&node(247_544)), &FROM, &declare).expect("the book's declare is estimated, not refused");
     assert_eq!((gas, fees.gas_limit), (247_544, 371_316), "one and a half times the estimate, no ceiling");
     assert_eq!(fees.cap_wei(), fees.max_fee as u128 * 371_316, "what the balance check and the card read");
     let transfer = zikaron_send::one::Call::transfer(CHAIN, [0x22; 20], 1);
     let (gas, fees) = zikaron_send::one::estimate(&eps(&node(207_391)), &FROM, &transfer).expect("the gas transfer is estimated, not refused");
     assert_eq!((gas, fees.gas_limit), (207_391, 311_087));
-    // The field's bound, the one refusal left: an estimate whose limit would not fit 64 bits.
     let over = zikaron_send::one::estimate(&eps(&node(u64::MAX)), &FROM, &declare).expect_err("past the field");
     assert_eq!(over.code, Code::GasRefused);
 }
 
-/// An anchor estimated at 200,001 is still refused by the ceiling, named with both numbers, before anything is shown
-/// or sent; at 200,000 it is taken, its limit held at the ceiling.
 #[test]
 fn an_anchor_estimated_past_the_ceiling_is_still_refused() {
     let data = zikaron_anchor::send::registry_calldata(&[[0x77; 32]]);

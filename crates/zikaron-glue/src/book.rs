@@ -1,42 +1,19 @@
-//! The one reading of a ledger: the desktop and the command line read every ledger here, their own and anyone
-//! else's, and nowhere else.
-//!
-//! A ledger is one list of entries under one root. Since `zikaron/2` (law §12.6) a ledger may hold two segments:
-//! the `zikaron/1` entries up to the closing succession (read by the frozen `zikaron/1` core) and the
-//! `zikaron/2` entries from the genesis that continues it (read by the `zikaron/2` core). Nothing here decides a
-//! label, a finding or an anchor: [`read`] hands the pile and the anchor records to the `zikaron/2` core's audit,
-//! which embeds the `zikaron/1` core for the old segment, and lays its answer out as one list.
-//!
-//! - [`check`]: one byte string under the law its `spec` names (the two cores' own entry checks).
-//! - [`root_of`]: the root a pile names (the author of a `zikaron/1` genesis, or the root a `zikaron/2` genesis
-//!   continues, or that genesis's author).
-//! - [`read`]: the ledger of a pile under a scan's records, in one of four forms ([`Form`]).
-//! - [`seal`]: a new entry under either law, signed by the caller's signer and passed through that law's check.
-//!
-//! Where the anchor set holds no record of the closing succession (offline, or a scan that has not reached it)
-//! the law reads the ledger as not continued and lists the old entries as `MALFORMED`; this reading then shows
-//! the old segment as `zikaron/1` reads it, marked [`Form::Pending`], and changes to [`Form::Continued`] as soon
-//! as a scan reaches that record.
-
 use std::collections::{BTreeMap, BTreeSet};
 use zikaron::hexfmt;
 use zikaron::json::{self, Value};
 use zikaron::tokens::Token;
 use zikaron::v2::tokens::Label;
+use zikaron_anchor::scan::Pick;
 
 pub use crate::recordcheck::FirstAnchor;
 
-/// The two ledger laws an entry can be written under.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 pub enum Law {
-    /// `zikaron/1`: the old segment of a continued ledger, or a ledger not yet moved.
     One,
-    /// `zikaron/2`: every entry this program writes.
     Two,
 }
 
 impl Law {
-    /// The spec literal (law §4.1), from each core's own table.
     pub fn spec(self) -> &'static str {
         match self {
             Law::One => zikaron::tokens::SPEC,
@@ -44,7 +21,6 @@ impl Law {
         }
     }
 
-    /// The signing domain of an entry (each law's §5).
     pub fn domain(self) -> &'static str {
         match self {
             Law::One => zikaron::tokens::Domain::Entry.as_str(),
@@ -53,9 +29,6 @@ impl Law {
     }
 }
 
-/// An entry's type as both laws' tables read it. `Adoption` exists only in `zikaron/1`; `Migration` and
-/// `Retraction` only as `zikaron/2` types, except that a `zikaron/1` entry of the open type `retraction` (the
-/// convention this program wrote before `zikaron/2` named the type) reads as a retraction too.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Kind {
     Genesis,
@@ -68,13 +41,11 @@ pub enum Kind {
     Retraction,
     Adoption,
     Other,
+    Face,
 }
 
 impl Kind {
-    /// The type literal as both laws spell it (`Other` has none).
     pub fn as_str(self) -> &'static str {
-        // The names both laws share are the core's own (`zikaron::tokens::EntryType`); the retraction's is the one
-        // this crate keeps (`retraction::ENTRY_TYPE`).
         use zikaron::tokens::EntryType as T;
         match self {
             Kind::Genesis => T::Genesis.as_str(),
@@ -87,12 +58,15 @@ impl Kind {
             Kind::Retraction => crate::retraction::ENTRY_TYPE,
             Kind::Adoption => T::Adoption.as_str(),
             Kind::Other => "",
+            Kind::Face => crate::face::ENTRY_TYPE,
         }
     }
 
-    /// The kind a type literal names in `zikaron/2` (an unlisted literal is `Other`).
     pub fn of_literal(t: &str) -> Kind {
-        Kind::of_v2(zikaron::v2::tokens::EntryType::of(t))
+        match Kind::of_v2(zikaron::v2::tokens::EntryType::of(t)) {
+            Kind::Other if t == crate::face::ENTRY_TYPE => Kind::Face,
+            k => k,
+        }
     }
 
     fn of_v1(e: &zikaron::entry::Entry) -> Kind {
@@ -125,34 +99,25 @@ impl Kind {
         }
     }
 
-    /// Whether an entry of this kind may be named by a new entry (a grant's `history`, a revocation's `grant`,
-    /// a retraction's or annotation's `subject`). A `zikaron/1` adoption is shown and never named (it is read
-    /// by no law this program writes under).
     pub fn may_be_named(self) -> bool {
         self != Kind::Adoption
     }
 
-    /// Whether an entry of this kind goes on chain in a batch of its own (law §5.7): a succession (of either law,
-    /// the `zikaron/1` closing succession among them) or a migration, which every entry before it precedes in block
-    /// time and every entry after it follows.
     pub fn goes_alone(self) -> bool {
         matches!(self, Kind::Succession | Kind::Migration)
     }
 }
 
-/// A byte string that passed the entry check of the law its `spec` names.
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub law: Law,
     pub bytes: Vec<u8>,
     pub id: [u8; 32],
     pub value: Value,
-    /// The entryType bytes as they came.
     pub entry_type: String,
     pub kind: Kind,
     pub author: String,
     pub seq: u64,
-    /// `None` at seq 0.
     pub prev: Option<String>,
     pub body: Value,
 }
@@ -162,7 +127,6 @@ impl Entry {
         hexfmt::encode(&self.id)
     }
 
-    /// A `zikaron/2` genesis's `continues`: the root and the closing succession it names (law §6.1).
     pub fn continues(&self) -> Option<(String, String)> {
         if self.law != Law::Two || self.kind != Kind::Genesis {
             return None;
@@ -173,7 +137,6 @@ impl Entry {
         Some((root, id))
     }
 
-    /// A succession's `to`.
     pub fn to(&self) -> Option<&str> {
         if self.kind != Kind::Succession {
             return None;
@@ -181,18 +144,12 @@ impl Entry {
         self.body.member("to")?.as_str()
     }
 
-    /// Whether this is the `zikaron/1` succession that closes its ledger (law §12.6): its author handing the seat to
-    /// itself, `kind` the token `migration`. The one reading of that form: the desktop's upgrade, `migrate` and
-    /// the handoff's line ask it.
     pub fn closes(&self) -> bool {
         self.law == Law::One
             && self.to().is_some_and(|t| t.eq_ignore_ascii_case(&self.author))
             && self.body.member("kind").and_then(Value::as_str) == Some(CLOSING_KIND)
     }
 
-    /// Whether this succession hands the ledger to another holder: a `zikaron/2` succession of `kind` `handover`
-    /// (law §6.5; a `keyrotation` moves the seat to the same holder's next key), or a `zikaron/1` succession to
-    /// another key that does not close the ledger (that law names no other kind of moving on).
     pub fn hands_off(&self) -> bool {
         let Some(to) = self.to() else { return false };
         match self.law {
@@ -223,8 +180,11 @@ impl Entry {
             bytes: e.bytes,
             id: e.id,
             value: e.value,
+            kind: match Kind::of_v2(e.kind) {
+                Kind::Other if e.entry_type == crate::face::ENTRY_TYPE => Kind::Face,
+                k => k,
+            },
             entry_type: e.entry_type,
-            kind: Kind::of_v2(e.kind),
             author: e.author,
             seq: e.seq,
             prev: e.prev,
@@ -233,8 +193,6 @@ impl Entry {
     }
 }
 
-/// The law a byte string's `spec` names; anything that is not `zikaron/1` is read as `zikaron/2`, whose check
-/// then names its fault.
 fn law_of(b: &[u8]) -> Law {
     let one = format!("\"spec\":\"{}\"", zikaron::tokens::SPEC);
     if b.windows(one.len()).any(|w| w == one.as_bytes()) {
@@ -247,7 +205,6 @@ fn law_of(b: &[u8]) -> Law {
     Law::Two
 }
 
-/// The entry check of the law the byte string's `spec` names (each law's §4.3, by its own core).
 pub fn check(b: &[u8]) -> Result<Entry, Token> {
     match law_of(b) {
         Law::One => zikaron::entry::check(b).map(Entry::of_v1),
@@ -255,22 +212,16 @@ pub fn check(b: &[u8]) -> Result<Entry, Token> {
     }
 }
 
-/// Law §2.1: the identity of any byte string (both laws state it alike).
 pub fn entry_id(b: &[u8]) -> [u8; 32] {
     zikaron::entry::entry_id(b)
 }
 
-/// Why a pile names no single root.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NoRoot {
-    /// No genesis.
     Empty,
-    /// Geneses of this many roots.
     Forked(usize),
 }
 
-/// The root a genesis names: a `zikaron/1` genesis's author; a `zikaron/2` genesis's `continues.root`, or its
-/// author when it continues nothing.
 fn root_named(e: &Entry) -> Option<String> {
     if e.seq != 0 || e.kind != Kind::Genesis {
         return None;
@@ -281,7 +232,6 @@ fn root_named(e: &Entry) -> Option<String> {
     })
 }
 
-/// The one root a pile names, or why there is none: two geneses of one continued ledger name one root.
 pub fn root_of(items: &[Vec<u8>]) -> Result<String, NoRoot> {
     let mut found: BTreeSet<String> = BTreeSet::new();
     for b in items {
@@ -298,16 +248,10 @@ pub fn root_of(items: &[Vec<u8>]) -> Result<String, NoRoot> {
     }
 }
 
-/// The ledger's root entry: its first genesis (law §12.6: a continued ledger's `zikaron/1` genesis, else the
-/// `zikaron/2` one; among several of one law the smallest id). What a ledger is keyed by on this machine (pens,
-/// the adopted list, the kit index's root) is this entry's id, so a ledger keeps its key when it moves to
-/// `zikaron/2`.
 pub fn root_entry(items: &[Vec<u8>]) -> Option<Entry> {
     items.iter().filter_map(|b| check(b).ok()).filter(|e| e.seq == 0 && e.kind == Kind::Genesis).min_by_key(|e| (e.law, e.id))
 }
 
-/// The senders a scan of this pile declares: the author of every entry of either law, and every succession's
-/// `to`, sorted and once each. A superset: the audit trims what is not the lineage's (law §8.1).
 pub fn senders_of(items: &[Vec<u8>]) -> Vec<String> {
     let mut out: BTreeSet<String> = BTreeSet::new();
     for b in items {
@@ -320,10 +264,10 @@ pub fn senders_of(items: &[Vec<u8>]) -> Vec<String> {
     out.into_iter().collect()
 }
 
-/// The ledger in a pile of several that holds `want` (a grant file carries the issuer's ledger and the chain
-/// above it): entries are grouped by the head their `prev` line reaches, a continuing genesis joined to the
-/// closing succession it names. The group holding `want`; failing that, the one whose senders hold `author`.
 pub fn ledger_of(items: &[Vec<u8>], want: &str, author: &str) -> Option<Vec<Vec<u8>>> {
+    if items.iter().any(|b| hexfmt::encode(&entry_id(b)).eq_ignore_ascii_case(want) && crate::notices::carries(b)) {
+        return Some(items.to_vec());
+    }
     let entries: Vec<Entry> = items.iter().filter_map(|b| check(b).ok()).collect();
     let by_id: BTreeMap<String, &Entry> = entries.iter().map(|e| (e.id_hex(), e)).collect();
     let up = |e: &Entry| -> Option<String> { e.prev.clone().or_else(|| e.continues().map(|(_, id)| id)) };
@@ -352,65 +296,38 @@ pub fn ledger_of(items: &[Vec<u8>], want: &str, author: &str) -> Option<Vec<Vec<
     books.into_iter().find(|(_, v)| senders_of(v).iter().any(|a| a.eq_ignore_ascii_case(author))).map(|(_, v)| v)
 }
 
-// ───────────────────────── the reading ─────────────────────────
-
-/// What kind of ledger a reading found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
-    /// `zikaron/2` from its genesis: no old segment.
     New,
-    /// A `zikaron/1` ledger the anchor set shows continued (law §12.6): two segments.
     Continued,
-    /// A `zikaron/2` genesis continues this root's `zikaron/1` ledger, but the anchor set holds no record of
-    /// the closing succession: the old segment is shown as `zikaron/1` reads it until a scan reaches that record.
     Pending,
-    /// A `zikaron/1` ledger that has not moved: read only, until it moves.
     Old,
 }
 
-/// Why a pile gives no reading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unread {
-    /// The pile names no single root.
     Root(NoRoot),
-    /// The scan fragment lacks its members.
     Fragment,
-    /// The assembled input is outside the law's value domain (a number past §3's ceiling, say).
     Domain(String),
-    /// The core gives no label (law §9.4: not a `zikaron/2` audit input).
     NoLabel,
 }
 
-/// One ledger as both laws read it, laid out as one list.
 #[derive(Clone, Debug)]
 pub struct Ledger {
     pub root: String,
     pub form: Form,
-    /// The label (law §8.6 item 15, over both segments).
     pub label: Label,
-    /// The `zikaron/2` report (law §8.6) of the reading; `None` for a ledger that has not moved ([`Form::Old`]).
     pub report: Option<Value>,
-    /// The `zikaron/1` report of the old segment: `continues.report` of a continued ledger, or that core's
-    /// reading of a ledger not continued (yet).
     pub old_report: Option<Value>,
-    /// The ledger entries, old segment first, each segment in `(seq, entry_id)` order: one list.
     pub entries: Vec<Entry>,
-    /// How many of [`Ledger::entries`] are the old segment's.
     pub old_len: usize,
-    /// The keys of both segments' lineages (law §7.4, `zikaron/1` §7.4).
     pub lineage: BTreeSet<String>,
-    /// The key in office at the ledger's last position (law §7.3); `None` once a migration closed it.
     pub office: Option<String>,
-    /// The keys that have handed off by an anchored succession or migration (law §7.4 retirement).
     pub retired: BTreeSet<String>,
-    /// Each ledger entry's first anchor (law §9.5, kit/2 §6.2): the record behind its bound.
     pub first: BTreeMap<String, FirstAnchor>,
 }
 
 impl Ledger {
-    /// The rows of one report list, the old segment's first: the two reports read as one ledger. Names are the
-    /// report member names both laws share (`anchored`, `missing`, `unanchored`, `excluded`, `findings`, …);
-    /// a list only one law has (`retired`, `discarded`) comes from that report alone.
     pub fn rows(&self, name: &str) -> Vec<Value> {
         let list = |r: &Option<Value>| -> Vec<Value> { r.as_ref().and_then(|r| r.member(name)).and_then(Value::as_arr).cloned().unwrap_or_default() };
         let mut out = list(&self.old_report);
@@ -418,10 +335,6 @@ impl Ledger {
         out
     }
 
-    /// The two reports laid out as one, for pages that show one ledger: the members of law §8.6 in its order,
-    /// each list the old segment's rows then the new segment's ([`Ledger::rows`]), `entries` the count of the
-    /// one list, `continues` and `label` the reading's. This is a page's layout, never a report of either law
-    /// (those are [`Ledger::report`] and [`Ledger::old_report`]).
     pub fn merged(&self) -> Value {
         use zikaron::v2::tokens::Key as K;
         let list = |k: K| (k.as_str().to_string(), Value::Arr(self.rows(k.as_str())));
@@ -453,51 +366,38 @@ impl Ledger {
         ])
     }
 
-    /// The ids of the ledger entries some counted record anchors (the `anchored` rows of both reports).
     pub fn anchored_ids(&self) -> BTreeSet<String> {
         self.rows("anchored").iter().filter_map(|r| r.member("entry_id").and_then(Value::as_str).map(str::to_ascii_lowercase)).collect()
     }
 
-    /// Whether `key` may sign this ledger's next entry: the ledger has a `zikaron/2` segment, the key is the one
-    /// in office there, and it has not handed off (law §7.3, §7.4). A ledger that has not moved takes no new
-    /// entry until it moves.
     pub fn may_write(&self, key: &str) -> bool {
         self.form != Form::Old
             && self.office.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(key))
             && !self.retired.iter().any(|r| r.eq_ignore_ascii_case(key))
     }
 
-    /// The new segment's head (highest `seq`, then smallest id), which the next entry follows; `None` without a
-    /// `zikaron/2` segment.
     pub fn head(&self) -> Option<&Entry> {
         let new = &self.entries[self.old_len..];
         let top = new.iter().map(|e| e.seq).max()?;
         new.iter().find(|e| e.seq == top)
     }
 
-    /// The position of an entry in the one list.
     pub fn position(&self, id: &str) -> Option<usize> {
         self.entries.iter().position(|e| e.id_hex().eq_ignore_ascii_case(id))
     }
 
-    /// An entry of this ledger by id.
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.id_hex().eq_ignore_ascii_case(id))
     }
 
-    /// Whether an entry is of the old segment.
     pub fn is_old(&self, id: &str) -> bool {
         self.position(id).is_some_and(|p| p < self.old_len)
     }
 
-    /// The successions of both segments, in ledger order.
     pub fn successions(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter().filter(|e| e.kind == Kind::Succession)
     }
 
-    /// Whether the two segments join into one line (law §12.6): every `zikaron/2` genesis of this ledger that
-    /// continues its root names, by `continues.entry_id`, a succession of the old segment that closes it
-    /// ([`Entry::closes`]), signed by the genesis's own author. A ledger of one law joins trivially.
     pub fn joined(&self) -> bool {
         let old = &self.entries[..self.old_len];
         self.entries[self.old_len..].iter().filter(|e| e.continues().is_some_and(|(r, _)| r.eq_ignore_ascii_case(&self.root))).all(|g| {
@@ -506,30 +406,77 @@ impl Ledger {
         })
     }
 
-    /// Whether `key` handed the seat to another key under `zikaron/1`: a succession of the old segment it signed
-    /// whose `to` is another key. Such a key closes nothing (law §12.6: its handing off, once anchored, is earlier
-    /// than any cut it could set), even where the seat came back to it.
     pub fn handed_off_old(&self, key: &str) -> bool {
         self.entries[..self.old_len].iter().any(|e| e.law == Law::One && e.author.eq_ignore_ascii_case(key) && e.to().is_some_and(|t| !t.eq_ignore_ascii_case(key)))
     }
 
-    /// Whether a succession may hand this ledger to `to` (law §7.4: one key, one ledger): `to` is not this ledger's
-    /// root and not a key of either segment's lineage, a key that held the seat or holds it now. Handing it to one of
-    /// them leaves the ledger with no key that can write it. The part of the check a ledger alone can tell; every
-    /// road that writes a succession asks it.
     pub fn may_succeed(&self, to: &str) -> bool {
         let bare = |k: &str| k.trim().trim_start_matches("0x").to_ascii_lowercase();
         let t = bare(to);
         bare(&self.root) != t && !self.lineage.iter().any(|k| bare(k) == t)
     }
 
-    /// The old segment's closing succession by `author`, when one is there (law §12.6).
     pub fn closing_by(&self, author: &str) -> Option<&Entry> {
         self.entries[..self.old_len].iter().find(|e| e.closes() && e.author.eq_ignore_ascii_case(author))
     }
 }
 
-/// A scan fragment with no chain: what an offline reading declares.
+pub fn anchored_on(report: &Value, chain: u64) -> BTreeSet<String> {
+    let on = |row: &Value| matches!(row.member("anchors"), Some(Value::Arr(rs)) if rs.iter().any(|r| matches!(r.member("chainId"), Some(Value::Int(c)) if chain == 0 || *c == chain)));
+    let mut out = BTreeSet::new();
+    let mut take = |rows: &[Value]| {
+        for r in rows.iter().filter(|r| on(r)) {
+            if let Some(id) = r.member("entry_id").and_then(|v| v.as_str()) {
+                out.insert(id.to_ascii_lowercase());
+            }
+        }
+    };
+    if let Some(Value::Arr(rows)) = report.member("anchored") {
+        take(rows);
+    }
+    if let Some(Value::Arr(rows)) = report.member("continues").and_then(|c| c.member("report")).and_then(|r| r.member("anchored")) {
+        take(rows);
+    }
+    out
+}
+
+pub fn unanchored_in(l: &Ledger, chain: u64) -> Vec<String> {
+    let mut on = BTreeSet::new();
+    for r in [l.report.as_ref(), l.old_report.as_ref()].into_iter().flatten() {
+        on.extend(anchored_on(r, chain));
+    }
+    l.entries.iter().map(|e| e.id_hex().to_ascii_lowercase()).filter(|id| !on.contains(id)).collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sender {
+    Counted,
+    Retired,
+    Outside,
+}
+
+impl Sender {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Sender::Counted => "COUNTED",
+            Sender::Retired => "RETIRED",
+            Sender::Outside => "NOT_IN_LINEAGE",
+        }
+    }
+}
+
+pub fn sender_now(l: &Ledger, who: &str) -> Sender {
+    let bare = |s: &str| s.trim().trim_start_matches("0x").to_ascii_lowercase();
+    let who = bare(who);
+    if l.retired.iter().any(|k| bare(k) == who) {
+        Sender::Retired
+    } else if l.lineage.iter().any(|k| bare(k) == who) {
+        Sender::Counted
+    } else {
+        Sender::Outside
+    }
+}
+
 pub fn empty_fragment() -> Value {
     Value::Obj(vec![
         ("anchors".to_string(), Value::Arr(Vec::new())),
@@ -541,16 +488,12 @@ fn hex_pile(items: &[Vec<u8>]) -> Vec<String> {
     items.iter().map(|b| hexfmt::encode(b)).collect()
 }
 
-/// The `zikaron/2` audit input of a pile under a fragment (`zikaron_anchor::input::assemble` is the one
-/// assembler), checked to lie in the law's value domain.
 pub fn input_of(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Value, Unread> {
     let input = zikaron_anchor::input::assemble(fragment, root, &hex_pile(items)).ok_or(Unread::Fragment)?;
     json::parse(&json::canon_bytes(&input)).map_err(|t| Unread::Domain(format!("{t:?}")))?;
     Ok(input)
 }
 
-/// The basis spelled as `zikaron/1` §9.4 spells it: a `zikaron/2` basis with empty `bareTx` and `adoptionChains` (law
-/// §12.6); a reading of 0.1.x as it came, for that core to judge.
 fn v1_basis(basis: &Value) -> Value {
     let Value::Obj(members) = basis else { return basis.clone() };
     let mut out = members.clone();
@@ -562,8 +505,6 @@ fn v1_basis(basis: &Value) -> Value {
     Value::Obj(out)
 }
 
-/// The `zikaron/1` core's reading of some byte strings under some records (the empty unavailable set of law §12.6,
-/// the evidence a reading of 0.1.x carries, none otherwise).
 fn v1_read(root: &str, bytes: &[Vec<u8>], anchors: &[Value], basis: &Value, evidence: &[Value]) -> Option<zikaron::audit::Outcome> {
     let input = Value::Obj(vec![
         ("anchors".into(), Value::Arr(anchors.to_vec())),
@@ -576,9 +517,6 @@ fn v1_read(root: &str, bytes: &[Vec<u8>], anchors: &[Value], basis: &Value, evid
     zikaron::audit::audit_full(&input)
 }
 
-/// The key in office after walking `ledger` (in `(seq, entry_id)` order) from `seed` (law §7.3): at each
-/// position the first succession signed by the key in office moves the seat; a `zikaron/2` migration signed by
-/// it closes the ledger.
 fn office_after(seed: &str, ledger: &[Entry]) -> Option<String> {
     let mut at = Some(seed.to_string());
     let mut moved_at: Option<u64> = None;
@@ -601,13 +539,11 @@ fn office_after(seed: &str, ledger: &[Entry]) -> Option<String> {
     at
 }
 
-/// First anchors of an old segment read by the `zikaron/1` core (the kit/1 reading of bounds).
 fn v1_first(outcome: &zikaron::audit::Outcome, anchors: &[Value]) -> BTreeMap<String, FirstAnchor> {
     let fragment = Value::Obj(vec![("anchors".to_string(), Value::Arr(anchors.to_vec()))]);
     crate::recordcheck::first_anchors(outcome, &fragment).into_iter().collect()
 }
 
-/// First anchors of a `zikaron/2` reading (kit/2 §6.2 over both segments).
 fn v2_first(outcome: &zikaron::v2::audit::Outcome) -> BTreeMap<String, FirstAnchor> {
     let view = zikaron_kit::v2::read::view_of(outcome);
     view.ledger
@@ -638,13 +574,11 @@ fn hash_of(r: &Value) -> Option<String> {
     r.member("hash").and_then(Value::as_str).map(str::to_ascii_lowercase)
 }
 
-/// The ledger of a pile under a scan fragment (`{anchors, basis}`; [`empty_fragment`] offline).
 pub fn read(items: &[Vec<u8>], fragment: &Value) -> Result<Ledger, Unread> {
     let root = root_of(items).map_err(Unread::Root)?;
     read_under(&root, items, fragment)
 }
 
-/// [`read`] under a root the caller names (someone else's ledger, read under the address asked for).
 pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Ledger, Unread> {
     let input = input_of(root, items, fragment)?;
     let basis = fragment.member("basis").cloned().unwrap_or(Value::Null);
@@ -653,11 +587,8 @@ pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Led
     let v2_all: Vec<zikaron::v2::entry::Entry> = items.iter().filter_map(|b| zikaron::v2::entry::check(b).ok()).collect();
     let continuing = parsed.iter().any(|e| e.continues().is_some_and(|(r, _)| r.eq_ignore_ascii_case(root)));
     let has_v1 = parsed.iter().any(|e| e.law == Law::One);
-    // Whether this root has moved is its own genesis's to say; a stranger's in the pile says nothing of it.
     let has_v2_genesis = parsed.iter().any(|e| e.law == Law::Two && e.seq == 0 && e.kind == Kind::Genesis && e.author.eq_ignore_ascii_case(root));
 
-    // A `zikaron/1` ledger that has not moved, and a reading of it, are read by the law they were written in: the
-    // `zikaron/1` core alone, a basis or evidence of 0.1.x as they came. This law's audit has nothing to say of them.
     if has_v1 && !continuing && !has_v2_genesis {
         let evidence = fragment.member("evidence").and_then(Value::as_arr).cloned().unwrap_or_default();
         let old_out = v1_read(root, items, &anchors, &basis, &evidence).ok_or(Unread::NoLabel)?;
@@ -720,8 +651,6 @@ pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Led
         });
     }
 
-    // Moved, its closing not read under these records yet: the old segment as the `zikaron/1` core reads it, from the
-    // byte strings that pass its check and the records of them; the rest as this law reads it.
     let v1_bytes: Vec<Vec<u8>> = parsed.iter().filter(|e| e.law == Law::One).map(|e| e.bytes.clone()).collect();
     let v1_ids: BTreeSet<String> = v1_bytes.iter().map(|b| hexfmt::encode(&entry_id(b))).collect();
     let (old_anchors, new_anchors): (Vec<Value>, Vec<Value>) = anchors.iter().cloned().partition(|r| hash_of(r).is_some_and(|h| v1_ids.contains(&h)));
@@ -732,7 +661,6 @@ pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Led
     let old_len = old.len();
     let new_items: Vec<Vec<u8>> = items.iter().filter(|b| !v1_ids.contains(&hexfmt::encode(&entry_id(b)))).cloned().collect();
     let new_fragment = Value::Obj(vec![("anchors".to_string(), Value::Arr(new_anchors)), ("basis".to_string(), basis)]);
-    // Read as the continuation will read it (law §7.3): from the key that signed the continuing genesis.
     let seed = parsed
         .iter()
         .filter(|e| e.continues().is_some_and(|(r, _)| r.eq_ignore_ascii_case(root)))
@@ -763,22 +691,13 @@ pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Led
     })
 }
 
-// ───────────────────────── the next entry ─────────────────────────
-
-/// Why a pile gives no next place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoTip {
-    /// No entry to follow under this root (none, or none that reads).
     Absent,
-    /// More than one entry at the highest `seq` (the lineage forked), or more than one root.
     Forked,
-    /// A `zikaron/1` ledger that has not moved: it takes no entry until it does.
     NotMoved,
 }
 
-/// The tip, every writer's one: the `seq` and `prev` of the next entry under `root`, following the `zikaron/2`
-/// segment's highest `seq` (the one reading's list). More than one entry there means the lineage forked and no writer
-/// can choose ([`NoTip::Forked`]); a ledger of `zikaron/1` entries alone has not moved ([`NoTip::NotMoved`]).
 pub fn tip(root: &str, items: &[Vec<u8>]) -> Result<(u64, String), NoTip> {
     let read = read_under(root, items, &empty_fragment()).map_err(|_| NoTip::Absent)?;
     if read.form == Form::Old {
@@ -795,35 +714,39 @@ pub fn tip(root: &str, items: &[Vec<u8>]) -> Result<(u64, String), NoTip> {
     }
 }
 
-/// What writing `candidate` would newly break, every writer's one gate: one offline reading of this pile and one of
-/// this pile with the candidate, under the same root, and the chain findings only the second has (law §8.3's five,
-/// hard or not, each as its name; both segments). Empty means the candidate adds no finding the pile did not already
-/// have. The root is the one the writer names when given; otherwise the pile's own, and a pile that would hold two
-/// roots cannot be read under one ([`NoTip::Forked`]); a pile with no root has nothing to read and gives none.
-pub fn new_findings(items: &[Vec<u8>], candidate: &[u8], named: Option<&str>) -> Result<Vec<String>, NoTip> {
+pub fn new_findings(items: &[Vec<u8>], candidate: &[u8], named: Option<&str>) -> Result<Vec<String>, Barred> {
     let mut all = items.to_vec();
     all.push(candidate.to_vec());
     let root = match (named, root_of(&all)) {
         (Some(r), _) => r.to_string(),
         (None, Ok(r)) => r,
-        (None, Err(NoRoot::Forked(_))) => return Err(NoTip::Forked),
+        (None, Err(NoRoot::Forked(_))) => return Err(Barred::Tip(NoTip::Forked)),
         (None, Err(_)) => return Ok(Vec::new()),
     };
-    let found = |pile: &[Vec<u8>]| -> Vec<(String, String)> {
+    let found = |read: Option<&Ledger>| -> Vec<(String, String)> {
         let text = |f: &Value, k: &str| f.member(k).and_then(Value::as_str).unwrap_or("").to_string();
-        read_under(&root, pile, &empty_fragment()).map(|r| r.rows("findings").iter().map(|f| (text(f, "name"), text(f, "entry_id"))).collect()).unwrap_or_default()
+        read.map(|r| r.rows("findings").iter().map(|f| (text(f, "name"), text(f, "entry_id"))).collect()).unwrap_or_default()
     };
-    let before = found(items);
-    let mut names: Vec<String> = found(&all).into_iter().filter(|f| !before.contains(f)).map(|(n, _)| n).collect();
+    let with = read_under(&root, &all, &empty_fragment()).ok();
+    if let (Some(l), Ok(e)) = (&with, check(candidate)) {
+        let counted = sender_now(l, &e.author);
+        if counted != Sender::Counted {
+            return Err(Barred::Signer { counted, key: e.author, office: l.office.clone().unwrap_or_default() });
+        }
+    }
+    let before = found(read_under(&root, items, &empty_fragment()).ok().as_ref());
+    let mut names: Vec<String> = found(with.as_ref()).into_iter().filter(|f| !before.contains(f)).map(|(n, _)| n).collect();
     names.sort();
     names.dedup();
     Ok(names)
 }
 
-// ───────────────────────── grants, as read ─────────────────────────
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Barred {
+    Tip(NoTip),
+    Signer { counted: Sender, key: String, office: String },
+}
 
-/// A `zikaron/2` audit input spelled for the `zikaron/1` core: the basis with empty `bareTx` and `adoptionChains`,
-/// the empty evidence and unavailable sets (law §12.6).
 fn v1_input(input: &Value) -> Value {
     let basis = input.member("basis").cloned().unwrap_or(Value::Null);
     Value::Obj(vec![
@@ -836,62 +759,282 @@ fn v1_input(input: &Value) -> Value {
     ])
 }
 
-/// Whether a copy of an issuer's ledger is behind the succession book: the book names a key in office (`key`, for the
-/// copy's root) that no entry of the copy names (the keys of both segments' lineages and every succession's `to`,
-/// [`senders_of`]). Such a copy is not the issuer's ledger as it stands (a revocation may stand after the succession
-/// it lacks), so no grant is judged from it: the checks that need the ledger stay unknown until a copy that holds the
-/// succession is had. No key from the book (none read, or the book names the root itself) is no judgement: the copy
-/// is read as it is.
 pub fn behind_book(copy: &[Vec<u8>], key: Option<&str>) -> bool {
     let bare = |k: &str| k.trim().trim_start_matches("0x").to_ascii_lowercase();
     key.is_some_and(|k| !copy.is_empty() && !senders_of(copy).iter().any(|x| bare(x) == bare(k)))
 }
 
-/// An issuer's audit input as a grant check takes it under the succession book, every reader's one: none when the copy
-/// it carries (its `pile`) is behind the book ([`behind_book`], `key` the book's key in office for the issuer's root),
-/// else the input as given.
 pub fn under_book<'a>(input: Option<&'a Value>, key: Option<&str>) -> Option<&'a Value> {
     let copy: Vec<Vec<u8>> = input.and_then(|i| i.member("pile")).and_then(Value::as_arr).map(|a| a.iter().filter_map(|x| x.as_str().and_then(hexfmt::decode)).collect()).unwrap_or_default();
     input.filter(|_| !behind_book(&copy, key))
 }
 
-/// The six checks of a grant `g` against its issuer's audit input (`None`: no ledger read), and `now`: the one
-/// grant check both the desktop and the command line ask. A `zikaron/2` grant, and a `zikaron/1` grant of a ledger
-/// the input shows continued, go to the `zikaron.kit/2` core, which reads both segments; a `zikaron/1` grant of a
-/// ledger not continued under the input is read under the law it was written in, by the `zikaron.kit/1` core
-/// (client requirement 3: the reader never picks a law). The result object is the core's, unchanged.
-pub fn grant_check(g: &[u8], input: Option<&Value>, now: Option<u64>) -> Value {
+pub fn grant_check(g: &[u8], input: Option<&Value>, notices: Option<&Value>, now: Option<u64>) -> Value {
     let view = input.and_then(|i| zikaron_kit::v2::read::load_view(i, Some(g)));
     if under_old_law(g, view.as_ref()) {
         let v1 = input.map(v1_input);
         return zikaron_kit::check::grant_check(g, v1.as_ref(), now).value;
     }
-    zikaron_kit::v2::read::grant_check(g, view.as_ref(), now).result
+    let notices = notices.and_then(zikaron_kit::v2::read::load_notices);
+    zikaron_kit::v2::read::grant_check(g, view.as_ref(), notices.as_ref(), now).result
 }
 
-/// Whether a grant is read under the law it was written in, by the `zikaron.kit/1` core: a `zikaron/1` grant whose
-/// issuer's ledger the input does not show continued (`view`: that input read with the grant in its pile).
+pub fn withdrawing_notice(g: &[u8], notices: &Value) -> Option<(u64, u64, u64)> {
+    let n = zikaron_kit::v2::read::load_notices(notices)?;
+    zikaron_kit::v2::read::withdrawing_notice(g, None, Some(&n))
+}
+
 fn under_old_law(g: &[u8], view: Option<&zikaron_kit::v2::read::View>) -> bool {
-    check(g).is_ok_and(|e| e.law == Law::One) && !view.is_some_and(|v| v.continued)
+    let carries = zikaron_kit::v2::doc::accept(g).is_ok_and(|e| zikaron_kit::v2::read::member_of(&e).carried);
+    check(g).is_ok_and(|e| e.law == Law::One) && !carries && !view.is_some_and(|v| v.continued)
 }
 
-/// The check of a chain of grants, each hop with its issuer's audit input (`None`: none read). A chain every hop of
-/// which [`grant_check`] reads under the old law (`zikaron/1` grants of ledgers not continued) is read by the
-/// `zikaron.kit/1` core (§10.5), each input spelled for it; every other chain, one of grants of either law
-/// included, by the `zikaron.kit/2` core (§7.5).
-pub fn chain_check(hops: &[(Vec<u8>, Option<Value>)], now: Option<u64>) -> Value {
-    let read: Vec<(Vec<u8>, Option<zikaron_kit::v2::read::View>)> =
-        hops.iter().map(|(g, i)| (g.clone(), i.as_ref().and_then(|i| zikaron_kit::v2::read::load_view(i, Some(g))))).collect();
-    if !read.is_empty() && read.iter().all(|(g, v)| under_old_law(g, v.as_ref())) {
-        let inputs: Vec<Option<Value>> = hops.iter().map(|(_, i)| i.as_ref().map(v1_input)).collect();
-        let old: Vec<zikaron_kit::check::Hop> = hops.iter().zip(inputs).map(|((g, _), input)| zikaron_kit::check::Hop { grant: g, input }).collect();
+pub fn chain_check(hops: &[(Vec<u8>, Option<Value>, Option<Value>)], now: Option<u64>) -> Value {
+    use zikaron_kit::v2::read::{load_notices, load_view, Hop};
+    let read: Vec<Hop> = hops
+        .iter()
+        .map(|(g, i, n)| (g.clone(), i.as_ref().and_then(|i| load_view(i, Some(g))), n.as_ref().and_then(load_notices)))
+        .collect();
+    if !read.is_empty() && read.iter().all(|(g, v, _)| under_old_law(g, v.as_ref())) {
+        let inputs: Vec<Option<Value>> = hops.iter().map(|(_, i, _)| i.as_ref().map(v1_input)).collect();
+        let old: Vec<zikaron_kit::check::Hop> = hops.iter().zip(inputs).map(|((g, _, _), input)| zikaron_kit::check::Hop { grant: g, input }).collect();
         return zikaron_kit::check::chain_check(&old, now);
     }
     zikaron_kit::v2::read::chain_check(&read, now)
 }
 
-/// What a kit that passes says of itself (§4.4 step 7): its id, how many entries and files it lists, how many proof
-/// kits (a `zikaron.kit/1` kit only), and how many listed entries fail `accept`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undecided {
+    OldLaw,
+    Continued,
+}
+
+pub const NO_NODE_WORDS: (&str, &str) = ("未配置节点", "No nodes configured");
+
+pub const OVER_ASKS_WORDS: (&str, &str) = ("各节点都没能在问数上限之内读完这一段。", "No node read this range within the limit on questions.");
+
+pub const OVER_ASKS_NEXT_WORDS: (&str, &str) = ("可到设置「网络」调大「节点最大问数上限」,或添一台读得了整段的节点。", "Raise “Most questions per node” in Settings › Network, or add a node that reads the whole range.");
+pub const NO_LEDGER_WORDS: (&str, &str) = ("缺少签发者账本", "Issuer ledger missing");
+pub const LEDGER_REFUSED_WORDS: (&str, &str) = ("签发者账本读不成", "Issuer ledger unreadable");
+pub const CHAIN_UNREAD_WORDS: (&str, &str) = ("暂时读不到链", "Chain unreadable right now");
+pub const NOT_YET_ANCHORED_WORDS: (&str, &str) = ("未确认上链", "Not yet confirmed on chain");
+pub const NO_TIME_WORDS: (&str, &str) = ("读不到链上时间", "Chain time unavailable");
+pub const LEDGER_BEHIND_WORDS: (&str, &str) = ("签发者账本有更新", "Issuer ledger has updates");
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gap {
+    NoLedger,
+    LedgerRefused(String),
+    NoNode,
+    ChainUnread(String),
+    NotYetAnchored,
+    NoTime,
+    LedgerBehind,
+    NoticesUnread(String),
+    Undecided(Undecided),
+}
+
+impl Gap {
+    pub fn chain_unread(&self) -> bool {
+        matches!(self, Gap::NoNode | Gap::ChainUnread(_) | Gap::NoTime | Gap::NoticesUnread(_))
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            Gap::NoLedger => "NO_LEDGER",
+            Gap::LedgerRefused(_) => "LEDGER_UNREADABLE",
+            Gap::NoNode => "NO_NODE",
+            Gap::ChainUnread(_) => "CHAIN_UNREAD",
+            Gap::NotYetAnchored => "NOT_YET_ANCHORED",
+            Gap::NoTime => "NO_CHAIN_TIME",
+            Gap::LedgerBehind => "LEDGER_BEHIND",
+            Gap::NoticesUnread(_) => "NOTICES_UNREAD",
+            Gap::Undecided(u) => u.code(),
+        }
+    }
+
+    pub fn words(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Gap::NoLedger => Some(NO_LEDGER_WORDS),
+            Gap::LedgerRefused(_) => Some(LEDGER_REFUSED_WORDS),
+            Gap::NoNode => Some(NO_NODE_WORDS),
+            Gap::ChainUnread(_) => Some(CHAIN_UNREAD_WORDS),
+            Gap::NotYetAnchored => Some(NOT_YET_ANCHORED_WORDS),
+            Gap::NoTime => Some(NO_TIME_WORDS),
+            Gap::LedgerBehind => Some(LEDGER_BEHIND_WORDS),
+            Gap::NoticesUnread(_) | Gap::Undecided(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LedgerRead {
+    None,
+    Refused(String),
+    Read { behind: bool },
+    Undecided(Undecided),
+}
+
+pub fn gap_of(token: &str, state: &str, ledger: &LedgerRead, chain: Option<Gap>, missed: Option<String>, no_time: bool) -> Option<Gap> {
+    use zikaron_kit::tokens::{Check as C, State};
+    if state != State::Unknown.as_str() {
+        return None;
+    }
+    let ledger_gap = || match ledger {
+        LedgerRead::None => Some(Gap::NoLedger),
+        LedgerRead::Refused(why) => Some(Gap::LedgerRefused(why.clone())),
+        LedgerRead::Read { behind: true } => Some(Gap::LedgerBehind),
+        LedgerRead::Read { .. } => None,
+        LedgerRead::Undecided(u) => Some(Gap::Undecided(*u)),
+    };
+    if let LedgerRead::Undecided(u) = ledger {
+        return (token != C::Expired.as_str()).then_some(Gap::Undecided(*u));
+    }
+    if token == C::Unanchored.as_str() {
+        return chain.or_else(ledger_gap).or_else(|| missed.map(Gap::ChainUnread)).or(Some(Gap::NotYetAnchored));
+    }
+    if token == C::Expired.as_str() {
+        return match (no_time, chain) {
+            (true, Some(Gap::NoNode)) => Some(Gap::NoNode),
+            _ => Some(Gap::NoTime),
+        };
+    }
+    if token == C::BrokenLedger.as_str() || token == C::NotInLedger.as_str() || token == C::Revoked.as_str() {
+        return ledger_gap();
+    }
+    None
+}
+
+pub fn notices_gap_of(said: Option<&str>, token: &str, state: &str) -> Option<Gap> {
+    use zikaron_kit::tokens::{Check as C, State};
+    let reads_notices = [C::NotInLedger.as_str(), C::Unanchored.as_str(), C::Revoked.as_str()].contains(&token);
+    said.filter(|_| state == State::Unknown.as_str() && reads_notices).map(|w| Gap::NoticesUnread(w.to_string()))
+}
+
+impl Undecided {
+    pub fn code(self) -> &'static str {
+        match self {
+            Undecided::OldLaw => "OLD_LAW",
+            Undecided::Continued => "CONTINUED",
+        }
+    }
+}
+
+pub struct Hold<'a> {
+    pub grant: &'a [u8],
+    pub root: &'a str,
+    pub pile: &'a [Vec<u8>],
+}
+
+#[derive(Clone, Debug)]
+pub struct Decision {
+    grant: Vec<u8>,
+    root: String,
+    pile: Vec<Vec<u8>>,
+    prevs: BTreeMap<[u8; 32], Option<[u8; 32]>>,
+    retiring: BTreeSet<[u8; 32]>,
+    line: BTreeSet<[u8; 32]>,
+    carries: bool,
+    added: BTreeSet<[u8; 32]>,
+}
+
+fn h32(x: &str) -> Option<[u8; 32]> {
+    hexfmt::decode(x).and_then(|b| <[u8; 32]>::try_from(b).ok())
+}
+
+pub fn decision_set(hold: &Hold) -> Result<Decision, Undecided> {
+    let entries: Vec<Entry> = hold.pile.iter().chain(std::iter::once(&hold.grant.to_vec())).filter_map(|b| check(b).ok()).collect();
+    let same = |a: &str, b: &str| a.trim_start_matches("0x").eq_ignore_ascii_case(b.trim_start_matches("0x"));
+    let continued = entries.iter().any(|g| {
+        g.seq == 0
+            && g.continues().is_some_and(|(root, id)| {
+                same(&root, hold.root) && entries.iter().any(|x| x.closes() && same(&x.id_hex(), &id) && same(&x.author, &g.author))
+            })
+    });
+    if continued {
+        return Err(Undecided::Continued);
+    }
+    let carries = crate::notices::carries(hold.grant);
+    if check(hold.grant).is_ok_and(|e| e.law == Law::One) && !carries {
+        return Err(Undecided::OldLaw);
+    }
+    let grant_id = entry_id(hold.grant);
+    let two: Vec<&Entry> = entries.iter().filter(|e| e.law == Law::Two).collect();
+    let prevs: BTreeMap<[u8; 32], Option<[u8; 32]>> = two.iter().map(|e| (e.id, e.prev.as_deref().and_then(h32))).collect();
+    let retiring = two.iter().filter(|e| matches!(e.kind, Kind::Succession | Kind::Migration)).map(|e| e.id).collect();
+    let mut line: BTreeSet<[u8; 32]> = prevs.keys().copied().filter(|f| reaches(&prevs, *f, |x| x == grant_id)).collect();
+    line.insert(grant_id);
+    Ok(Decision { grant: hold.grant.to_vec(), root: hold.root.to_string(), pile: hold.pile.to_vec(), prevs, retiring, line, carries, added: BTreeSet::new() })
+}
+
+fn reaches(prevs: &BTreeMap<[u8; 32], Option<[u8; 32]>>, from: [u8; 32], hit: impl Fn([u8; 32]) -> bool) -> bool {
+    let mut at = Some(from);
+    let mut seen = BTreeSet::new();
+    while let Some(x) = at {
+        if !prevs.contains_key(&x) || !seen.insert(x) {
+            return false;
+        }
+        if hit(x) {
+            return true;
+        }
+        at = prevs.get(&x).copied().flatten();
+    }
+    false
+}
+
+impl Decision {
+    fn tests(&self, hash: &[u8; 32]) -> bool {
+        self.retiring.contains(hash) || self.line.contains(hash) || self.added.contains(hash) || (!self.carries && !self.prevs.contains_key(hash))
+    }
+
+    pub fn pick(&self) -> Pick {
+        pick_of(std::slice::from_ref(self))
+    }
+}
+
+pub fn pick_of(hops: &[Decision]) -> Pick {
+    let hops = hops.to_vec();
+    Pick::only(move |hash| hops.iter().any(|d| d.tests(hash)))
+}
+
+#[derive(Clone, Debug)]
+pub enum Fast {
+    Ready(Value),
+    More,
+}
+
+pub fn fast_input(d: &mut Decision, fragment: &Value) -> Result<Fast, Unread> {
+    let input = input_of(&d.root, &d.pile, fragment)?;
+    let untested = zikaron_anchor::scan::candidates_in(fragment);
+    if untested.is_empty() {
+        return Ok(Fast::Ready(input));
+    }
+    let mut with_grant = d.pile.clone();
+    if !with_grant.contains(&d.grant) {
+        with_grant.push(d.grant.clone());
+    }
+    let Some(outcome) = input_of(&d.root, &with_grant, fragment).ok().and_then(|i| zikaron::v2::audit::audit_full(&i)) else {
+        return Ok(Fast::Ready(input));
+    };
+    let report = &outcome.report;
+    let ids = |list: &str, member: Option<&str>| -> BTreeSet<[u8; 32]> {
+        report.member(list).and_then(Value::as_arr).map(|xs| xs.iter().filter_map(|x| match member { Some(m) => x.member(m), None => Some(x) }).filter_map(Value::as_str).filter_map(h32).collect()).unwrap_or_default()
+    };
+    let retired = ids("retired", Some("entry_id"));
+    let mut have = ids("anchored", Some("entry_id"));
+    have.extend(ids("unanchored", None));
+    let need: BTreeSet<[u8; 32]> = untested
+        .iter()
+        .map(|c| c.hash)
+        .filter(|h| reaches(&d.prevs, *h, |x| retired.contains(&x)) || (!d.carries && !have.contains(h)))
+        .collect();
+    if need.is_empty() {
+        return Ok(Fast::Ready(input));
+    }
+    d.added.extend(need);
+    Ok(Fast::More)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KitCounts {
     pub kit_id: String,
@@ -901,9 +1044,6 @@ pub struct KitCounts {
     pub invalid: usize,
 }
 
-/// A record kit folder's verdict under the law its manifest names (`zikaron_kit::v2::dispatch`: a
-/// `zikaron.kit/1` manifest by that law, every other by `zikaron.kit/2`): its counts, or the verdict token and its
-/// subject.
 pub fn kit_counts(dir: &std::path::Path) -> Result<KitCounts, (String, Option<String>)> {
     use zikaron_kit::v2::dispatch::{read_kit_dir, KitReading};
     match read_kit_dir(dir) {
@@ -916,15 +1056,10 @@ pub fn kit_counts(dir: &std::path::Path) -> Result<KitCounts, (String, Option<St
     }
 }
 
-/// A record kit folder's verdict under the law its manifest names ([`kit_counts`]): its id, or the verdict token
-/// and its subject.
 pub fn kit_verdict(dir: &std::path::Path) -> Result<String, (String, Option<String>)> {
     kit_counts(dir).map(|c| c.kit_id)
 }
 
-// ───────────────────────── writing ─────────────────────────
-
-/// Names of the seven envelope members (law §4.1), shared by both laws.
 pub mod envelope {
     pub const SPEC: &str = "spec";
     pub const ENTRY_TYPE: &str = "entryType";
@@ -935,7 +1070,6 @@ pub mod envelope {
     pub const SIG: &str = "sig";
 }
 
-/// The six members without `sig` (law §5.1) of a new entry, in canonical member order once spelled.
 pub fn six(law: Law, author: &str, entry_type: &str, seq: u64, prev: Option<&str>, body: Value) -> Value {
     Value::Obj(vec![
         (envelope::SPEC.to_string(), Value::Str(law.spec().to_string())),
@@ -947,21 +1081,16 @@ pub fn six(law: Law, author: &str, entry_type: &str, seq: u64, prev: Option<&str
     ])
 }
 
-/// The bytes a signer signs for these six members (law §5.1 preimage).
 pub fn preimage(six: &Value) -> Vec<u8> {
     zikaron::entry::b6_bytes(six)
 }
 
-/// What sealing an entry gave: the signer's own refusal, or the entry check's verdict.
 pub enum Sealed<E> {
     Signer(E),
     Refused(Token),
     Done(Entry),
 }
 
-/// A new entry under `law`: the six members laid out, `sign` given the preimage and the law's domain and
-/// returning the hex65 signature, the seven members spelled canonically and passed through the law's entry
-/// check, so nothing leaves here that the law refuses.
 pub fn seal<E>(
     law: Law,
     author: &str,
@@ -986,15 +1115,10 @@ pub fn seal<E>(
     }
 }
 
-/// The `kind` of a `zikaron/2` succession that hands the ledger to another holder (law §6.5).
 pub const HANDOVER_KIND: &str = "handover";
 
-/// A body member a closing step names: the token `migration` (law §12.6) as the `kind` of the `zikaron/1`
-/// succession that closes a ledger and as the type of nothing else.
 pub const CLOSING_KIND: &str = zikaron::v2::tokens::CLOSING_KIND;
 
-/// The body of the `zikaron/1` succession that closes a ledger for `zikaron/2` (law §12.6): `to` the key in
-/// office itself, `kind` `migration`.
 pub fn closing_body(key: &str, effective: u64, statement_md: &str) -> Value {
     Value::Obj(vec![
         ("effective".to_string(), Value::Int(effective)),
@@ -1004,8 +1128,6 @@ pub fn closing_body(key: &str, effective: u64, statement_md: &str) -> Value {
     ])
 }
 
-/// The body of a `zikaron/2` genesis (law §6.1), continuing `continues` (`root`, closing succession id) when
-/// given.
 pub fn genesis_body(statement_md: &str, continues: Option<(&str, &str)>) -> Value {
     let mut m = Vec::new();
     if let Some((root, id)) = continues {
@@ -1049,34 +1171,19 @@ mod tests {
     }
 }
 
-// ───────────────────────── moving a `zikaron/1` ledger ─────────────────────────
-
-/// What moving a `zikaron/1` ledger to `zikaron/2` writes next (law §12.6), as its reading stands: the one
-/// reading of it, which the desktop's upgrade and the command line's `migrate` both ask.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Move {
-    /// The succession closing the ledger, after the old tip: its `seq`, `prev` and body (signed under
-    /// `zikaron/1`). The genesis follows it ([`genesis_for`]).
     Close { seq: u64, prev: String, body: Value },
-    /// The closing succession by this key is the old tip already: only the genesis continuing it is left (its
-    /// body, signed under `zikaron/2` at `seq` 0).
     Genesis { closing: String, body: Value },
 }
 
-/// Why nothing is left to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoMove {
-    /// The ledger is under `zikaron/2` already (a genesis of its own, or one continuing it).
     Moved,
-    /// No old entry at all.
     TipAbsent,
-    /// More than one old entry at the highest `seq`.
     TipForked,
 }
 
-/// The next entry that moves the ledger `read` for `author`, the key in office: the closing succession after the
-/// old tip (`effective` and `statement`, the token `migration` without one), or, where the tip is this key's
-/// closing succession already, the genesis continuing it.
 pub fn next_move(read: &Ledger, author: &str, effective: u64, statement: Option<&str>) -> Result<Move, NoMove> {
     if read.form != Form::Old {
         return Err(NoMove::Moved);
@@ -1091,8 +1198,6 @@ pub fn next_move(read: &Ledger, author: &str, effective: u64, statement: Option<
     Ok(Move::Close { seq: top + 1, prev: tip.id_hex(), body: closing_body(author, effective, statement.unwrap_or(CLOSING_KIND)) })
 }
 
-/// The body of the genesis continuing the ledger `read` from its closing succession `closing`: what it registers
-/// in `statement`, or in the words its first genesis said them.
 pub fn genesis_for(read: &Ledger, closing: &str, statement: Option<&str>) -> Value {
     let said = statement.map(str::to_string).or_else(|| {
         read.entries

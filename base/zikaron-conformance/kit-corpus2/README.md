@@ -55,13 +55,16 @@ rejection is an answer.
   one file in the one-file form, for `zkk2 kit-verify`.
 - `packages/` (37 cases) - each `gNNN_*/` or `gNNN_*.zkgrant` is one grant
   package for `zkk2 grant-package`.
-- `checks/` (218 cases) - `cNNN_*.grant.zk1` with an optional
-  `cNNN_*.audit.json`; the `args` array carries `--audit` and `--now` where
-  the case uses them.
-- `chains/` (26 cases, plus the misuse cases' hops files) - `hNNN_*.hops.json`
-  names its hops' grant and audit files, which sit beside it.
+- `checks/` (532 cases) - `cNNN_*.grant.zk1` with an optional
+  `cNNN_*.audit.json` and an optional `cNNN_*.notices.json` (a notice input,
+  law sec 6.3); the `args` array carries `--audit`, `--notices` and `--now`
+  where the case uses them.
+- `chains/` (50 cases, plus the misuse cases' hops files) - `hNNN_*.hops.json`
+  names its hops' grant, audit and notices files, which sit beside it.
 - misuse cases (category `misuse`; the hops-file cases own a file each in
-  `chains/m_hops_*`) - argument vectors HARNESS-KIT2.md calls misuse; the
+  `chains/m_hops_*` and `chains/m_d2_hops_*`, and the unreadable notices
+  file is `chains/m_notices_unreadable.json`) - argument vectors
+  HARNESS-KIT2.md calls misuse; the
   prediction is `{"exit": 2}` and both programs must exit 2 with empty stdout
   (a diagnostic may go to stderr).
 - `manifest.json` - every case with its category, its command, its argument

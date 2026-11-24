@@ -13,8 +13,8 @@ works and grants rights, and the user, who holds grants and checks what they rec
 
 The command line `zikaron` offers the same ledger actions as the window, one verb per action. It works on plain
 ledger folders and on the ledger mirrors and record kits the app exports; the local data the app keeps sealed it
-reads and writes only while "With a credential" is on in the app's Settings > Command line and AI control, with the credential
-that switch issues. With `--home`, writing and putting on chain are done by the running desktop app in its own data folder,
+reads and writes only while "With a credential" is on in the app's Settings > Command line and AI control, bringing a
+program key added there. With `--home`, writing and putting on chain are done by the running desktop app in its own data folder,
 and the entries show in its window at once. `zikaron mcp` lets AI apps call its reading, writing and anchoring verbs through the
 Model Context Protocol (MCP), never handing over a private key nor doing what is done on the desktop by hand, by the
 same two ways and with no right of its own; the configuration is copied with "Connect an AI app" in
@@ -154,9 +154,10 @@ the folder `dist/ZIKARON-<version>-windows-x86_64/` only, with no zip and no che
 |---|---|
 | `crates/zikaron` | The zikaron/1 and zikaron/2 cores: canonical bytes, entries, signatures, audit |
 | `crates/zikaron-kit` | The zikaron.kit/1 and zikaron.kit/2 layers: documents, payloads, record kits, grant packages, grant checks |
+| `crates/zikaron-face` | The zikaron.face/1 core: names, the five shapes, a key's consent, entries carried with their anchors, the face input and table |
 | `crates/zikaron-store` | Ledger storage on disk (standard library only) |
-| `crates/zikaron-net` | Transport: one HTTP or HTTPS exchange with a node or a remote file (TLS set up in one place), through a proxy when one is set, and the system's proxy configuration script |
-| `crates/zikaron-anchor` | Chain access: scanning anchors, JSON-RPC, sending anchoring transactions |
+| `crates/zikaron-net` | Transport: one HTTP or HTTPS exchange with a node, a REST API or a remote file (TLS set up in one place), through a proxy when one is set, and the system's proxy configuration script |
+| `crates/zikaron-anchor` | Chain access: scanning anchors, JSON-RPC, REST APIs (Etherscan, Blockscout) read as the same questions, sending anchoring transactions |
 | `crates/zikaron-cli` | The `zikaron` command line |
 | `crates/zikaron-glue` | Reading and writing disclosure kits and grant files, ledger mirrors, and conventions the app and the command line share |
 | `crates/zikaron-seal` | The sealed layer the app and the command line share: the envelope every local file is sealed in, the key vault, a data folder's sealed ledger, the command line's credential |
@@ -178,7 +179,7 @@ No crate depends on `base/` by path.
 The rules the product follows are in `base/docs/zikaron-v2.md` (the ledger law) and
 `base/docs/zikaron-kit-v2.md` (the kit law). The old laws are retired and archived (sha256 `6fd0cff2…`, `7a44c4b3…`);
 the v1 core that reads 0.1.x ledger segments is pinned by the digest `0xbecf…` that `zikaron/2` §12.6 embeds, and the
-kit/1 core that reads 0.1.x documents stays in the product by `zikaron.kit/2` §10.3. Comments in the code cite the laws as `law §N` and `kit law §N`.
+kit/1 core that reads 0.1.x documents stays in the product by `zikaron.kit/2` §10.3.
 
 ## License
 

@@ -1,9 +1,3 @@
-//! `zka`: a small driver binary for the anchoring crate.
-//!
-//! Each verb is one real library call; no decision is made here. Scan decisions live in `scan`, the basis
-//! shape and the report belong to the core's `audit`, the endpoint rule lives in `endpoints`.
-
-// `unsafe` lives in the platform piece (`zikaron-os`) alone: here it does not compile.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
@@ -17,8 +11,6 @@ fn misuse(m: &str) -> ! {
     std::process::exit(2)
 }
 
-/// Print one answer with no trailing newline, as the core does. The byte shape comes from the core's
-/// `canon_bytes` only.
 fn say(v: &Value) -> ExitCode {
     say_bytes(&canon_bytes(v))
 }
@@ -27,7 +19,6 @@ fn say_bytes(b: &[u8]) -> ExitCode {
     say_bytes_as(b, 0)
 }
 
-/// [`say_bytes`] with the exit code the answer carries (a negative answer is not exit 0).
 fn say_bytes_as(b: &[u8], code: u8) -> ExitCode {
     use std::io::Write;
     let mut out = std::io::stdout();
@@ -37,9 +28,6 @@ fn say_bytes_as(b: &[u8], code: u8) -> ExitCode {
     ExitCode::from(code)
 }
 
-/// Exit codes of the verbs that judge: the conclusion stands (0), a replay that answered something other than
-/// what was recorded or a report that is neither green nor red (3, as the shell's `audit`), refused (4, as the
-/// shell's scan refusals), the core's no label or a broken chain (1, as the shell's `audit`).
 const PARTIAL: u8 = 3;
 const DENIED: u8 = 1;
 const REFUSED: u8 = 4;
@@ -85,7 +73,6 @@ fn h20(x: &str) -> [u8; 20] {
     h
 }
 
-/// `--flag value` options; a flag may repeat.
 struct Flags {
     pairs: Vec<(String, String)>,
     words: Vec<String>,
@@ -119,10 +106,8 @@ impl Flags {
     }
 }
 
-/// `--endpoint <chain>=<url>`, several per chain allowed (the endpoint rule).
 fn endpoint_specs(f: &Flags) -> Vec<(u64, String)> {
     let mut out = Vec::new();
-    // The one reading of the spelling, the app's and the command line's too (`rpc::endpoint_spec`).
     for spec in f.many("endpoint") {
         match zikaron_anchor::rpc::endpoint_spec(&spec) {
             Ok(x) => out.push(x),
@@ -136,7 +121,6 @@ fn endpoint_specs(f: &Flags) -> Vec<(u64, String)> {
     out
 }
 
-/// How many rounds a scan runs: the largest endpoint count of any chain.
 fn rounds(specs: &[(u64, String)]) -> usize {
     let mut n = 1;
     for (c, _) in specs {
@@ -167,8 +151,6 @@ fn strings_of(path: Option<String>) -> Vec<String> {
         .collect()
 }
 
-/// The fragment a recording replays to (or the core's no-label value). `scan` and `agree` share this one
-/// replay so they cannot answer differently for the same recording.
 fn replay_fragment(path: &str) -> Result<Value, (String, String)> {
     let (src, fx) = read_wire(path);
     let basis_bytes = match fx.member("basis") {
@@ -195,8 +177,6 @@ fn replay_fragment(path: &str) -> Result<Value, (String, String)> {
     }
 }
 
-/// The conclusion a recording froze when it was made (`expected`, written by `record` as the scan's canonical
-/// fragment); `None` when the recording carries none.
 fn recorded_conclusion(path: &str) -> Option<Value> {
     let (_, fx) = read_wire(path);
     let text = fx.member("expected").and_then(|x| x.as_str())?.to_string();
@@ -206,8 +186,6 @@ fn recorded_conclusion(path: &str) -> Option<Value> {
     zikaron::json::parse(text.as_bytes()).ok()
 }
 
-/// The offline endpoint rule over several recordings (`agree` and `replay` share it): the same recording given
-/// twice is one source; a chain fewer than two distinct sources read is single-source.
 fn agree_recordings(paths: &[String]) -> Result<endpoints::Reading, (String, String)> {
     let mut distinct: Vec<String> = paths
         .iter()
@@ -231,7 +209,6 @@ fn agree_recordings(paths: &[String]) -> Result<endpoints::Reading, (String, Str
     })
 }
 
-/// Which chains a recording names.
 fn chains_in_recording(path: &str) -> Vec<u64> {
     let (_, fx) = read_wire(path);
     let mut out = Vec::new();
@@ -251,7 +228,6 @@ fn main() -> ExitCode {
     let rest: Vec<String> = argv.into_iter().skip(1).collect();
     let f = Flags::parse(&rest);
     match verb.as_str() {
-        // Replay one recording and print the scan's canonical fragment.
         "scan" => {
             let path = f.words.first().cloned().unwrap_or_else(|| misuse("usage: zka scan <fixture.json>"));
             match replay_fragment(&path) {
@@ -259,11 +235,6 @@ fn main() -> ExitCode {
                 Err((code, detail)) => refused(&code, &detail),
             }
         }
-        // The offline side of the endpoint rule: several recordings as several endpoints.
-        //
-        // A recording is everything one endpoint said. Each gives a fragment for the same input; only full
-        // agreement stands; a disagreement is named, never decided by majority. The same recording given
-        // twice is one source: sources are told apart by path, as live endpoints are by url.
         "agree" => {
             let paths = f.many("recording");
             if paths.is_empty() {
@@ -274,13 +245,6 @@ fn main() -> ExitCode {
                 Err((code, detail)) => refused(&code, &detail),
             }
         }
-        // Replay recordings and say whether they come out as recorded. A recording is a frozen run: its
-        // questions, its answers and the conclusion it reached (`expected`). One recording is replayed as `scan`
-        // does; several as `agree` does (the endpoint rule). The conclusion reached now stands only when it is
-        // the one every given recording froze, byte for byte: `ok` true, exit 0. Anything else is said, never a
-        // bare fragment that reads like success: a different conclusion (`E_REPLAY_DIFFERS`, both sides given,
-        // exit 3), a refusal (the scan's own code, exit 4). A recording without a frozen conclusion cannot be
-        // replayed this way (misuse; `scan` replays it).
         "replay" => {
             let paths = f.words.clone();
             if paths.is_empty() {
@@ -310,8 +274,6 @@ fn main() -> ExitCode {
                 ),
             }
         }
-        // The endpoint rule over the facts a decision reads: each `--answer` is what one endpoint said to the
-        // same question (a transaction, a block); each is cut to the `--facts` named and only then compared.
         "agree-facts" => {
             let facts: Vec<String> = f.need("facts").split(',').filter(|x| !x.is_empty()).map(str::to_string).collect();
             let named: Vec<&str> = facts.iter().map(String::as_str).collect();
@@ -333,13 +295,9 @@ fn main() -> ExitCode {
                 ),
             }
         }
-        // Scan live endpoints (the endpoint rule: agreement across endpoints for green, single source
-        // flagged).
         "scan-live" => {
             let (basis_src, _) = read_wire(&f.need("basis"));
             let specs = endpoint_specs(&f);
-            // Single source is counted per chain, by distinct endpoints, not by rounds: one endpoint agreeing
-            // with itself across rounds corroborates nothing.
             let thin: Vec<u64> = chains_of(&specs)
                 .into_iter()
                 .filter(|c| {
@@ -377,7 +335,6 @@ fn main() -> ExitCode {
                 ),
             }
         }
-        // Record: write down every question and answer of a live scan in the fixture shape.
         "record" => {
             let (basis_src, _) = read_wire(&f.need("basis"));
             let specs = endpoint_specs(&f);
@@ -411,7 +368,51 @@ fn main() -> ExitCode {
                 .unwrap_or_else(|e| misuse(&format!("写不下 {out}:{e}")));
             say(&Value::Obj(vec![("ok".into(), Value::Bool(true)), ("recorded".into(), Value::Str(out))]))
         }
-        // The registry anchoring form (law §9.1).
+        "notices-record" => {
+            let specs = endpoint_specs(&f);
+            let (chain, url) = specs[0].clone();
+            let venue = zikaron_anchor::revoke::venue(chain).unwrap_or_else(|| misuse("这条链没有部署表所载的撤销合约与换钥簿"));
+            let out = f.need("out");
+            let mut head = rpc::Http::new(&url).unwrap_or_else(|| misuse("端点只认 http:// 或 https:// 地址"));
+            let to = match f.one("to") {
+                Some(t) => t.parse::<u64>().unwrap_or_else(|_| misuse("--to 不是十进制整数")),
+                None => head.call("eth_blockNumber", &Value::Arr(Vec::new())).ok().and_then(|w| w.as_str().and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok())).unwrap_or_else(|| misuse("读不出链头")),
+            };
+            let mut rec = rpc::Recorder::new(Box::new(rpc::Http::new(&url).unwrap_or_else(|| misuse("端点只认 http:// 或 https:// 地址"))));
+            let n = match scan::notice_input(&mut rec, &venue, to) {
+                Ok(v) => v,
+                Err(r) => return refused(r.code(), &r.detail()),
+            };
+            let fixture = W::of(Body::Obj(vec![
+                ("chain".into(), W::of(Body::Str(chain.to_string()))),
+                ("expected".into(), W::of(Body::Str(String::from_utf8_lossy(&canon_bytes(&n)).into_owned()))),
+                ("rpc".into(), W::of(Body::Arr(rec.exchanges))),
+                ("to".into(), W::of(Body::Str(to.to_string()))),
+            ]));
+            std::fs::write(&out, format!("{}\n", wire::write(&fixture))).unwrap_or_else(|e| misuse(&format!("写不下 {out}:{e}")));
+            say(&Value::Obj(vec![("ok".into(), Value::Bool(true)), ("recorded".into(), Value::Str(out))]))
+        }
+        "notices" => {
+            let path = f.words.first().cloned().unwrap_or_else(|| misuse("usage: zka notices <recording.json>"));
+            let (_, fx) = read_wire(&path);
+            let chain: u64 = fx.member("chain").and_then(|x| x.as_str()).and_then(|x| x.parse().ok()).unwrap_or_else(|| misuse("录制没有链号"));
+            let to: u64 = fx.member("to").and_then(|x| x.as_str()).and_then(|x| x.parse().ok()).unwrap_or_else(|| misuse("录制没有止块"));
+            let recorded = recorded_conclusion(&path).unwrap_or_else(|| misuse("录制没有录下的结论(expected)"));
+            let venue = zikaron_anchor::revoke::venue(chain).unwrap_or_else(|| misuse("这条链没有部署表所载的撤销合约与换钥簿"));
+            let ex = fx.member("rpc").and_then(|x| x.as_arr()).unwrap_or(&[]).to_vec();
+            let mut replay = match rpc::Replay::new(format!("replay:{chain}"), &ex) {
+                Ok(r) => r,
+                Err(e) => return refused_as("E_RECORDING", &format!("{e:?}"), REFUSED),
+            };
+            match scan::notice_input(&mut replay, &venue, to) {
+                Err(r) => refused_as(r.code(), &r.detail(), REFUSED),
+                Ok(v) if canon_bytes(&v) == canon_bytes(&recorded) => say(&Value::Obj(vec![("ok".into(), Value::Bool(true)), ("replayed".into(), v)])),
+                Ok(v) => say_bytes_as(
+                    &canon_bytes(&Value::Obj(vec![("ok".into(), Value::Bool(false)), ("reason".into(), Value::Str("E_REPLAY_DIFFERS".into())), ("recorded".into(), recorded), ("replayed".into(), v)])),
+                    PARTIAL,
+                ),
+            }
+        }
         "anchor" => {
             let specs = endpoint_specs(&f);
             let (chain, url) = specs[0].clone();
@@ -436,14 +437,10 @@ fn main() -> ExitCode {
             if hashes.is_empty() && calldata.is_none() {
                 misuse("至少要一个 --hash,或一段 --calldata");
             }
-            // The caller sets the wait: six seconds is shorter than one block on any real chain, and a fixed
-            // number would set one block time for every chain. Default 90 seconds, `--wait-secs` to change.
             let wait = std::time::Duration::from_secs(
                 f.one("wait-secs").and_then(|x| x.parse().ok()).unwrap_or(90),
             );
             match send::anchor(&mut ep, &key, chain, form, registry, &hashes, calldata, wait) {
-                // Only "included with status 1" is anchored (§9.1); the other three states are named, and the
-                // transaction hash is always printed because the bytes were broadcast.
                 Ok(s) if s.anchored() => {
                     let bn = match s.confirm {
                         send::Confirm::Included { block_number, .. } => Value::Int(block_number),
@@ -465,7 +462,6 @@ fn main() -> ExitCode {
                             fields.push(("reason".into(), Value::Str("E_TX_STATUS".into())));
                             fields.push(("status".into(), Value::Int(*status)));
                         }
-                        // One endpoint is asked here, so a split never comes; were it to, it is "not yet".
                         send::Confirm::NotYet | send::Confirm::Split { .. } => {
                             fields.push(("reason".into(), Value::Str("E_TX_NOT_YET".into())));
                             fields.push(("waitedSeconds".into(), Value::Int(wait.as_secs())));
@@ -481,11 +477,8 @@ fn main() -> ExitCode {
                 Err(e) => refused("E_SEND", &format!("{e:?}")),
             }
         }
-        // Fragment plus two more fields make the audit input.
         "audit-input" => {
             let (_, read) = read_wire(&f.need("fragment"));
-            // Accepts a multi-endpoint reading (the output of `scan-live`) or a bare fragment; the reading
-            // wraps the fragment in `fragment`.
             let frag = read.member("fragment").cloned().unwrap_or(read);
             let frag = wire::to_core(&frag).unwrap_or_else(|| misuse("片段不在法 §3 的值域里"));
             let root = f.need("root");
@@ -495,15 +488,9 @@ fn main() -> ExitCode {
                 None => refused("E_FRAGMENT", "片段缺 anchors / basis 之一"),
             }
         }
-        // Hand to the core for the report.
-        //
-        // The file's raw bytes go in unchanged: this layer does not parse or rewrite them, so the core reads
-        // exactly what it should refuse. An unreadable path is misuse, as on the core's side.
         "audit" => {
             let path = f.words.first().cloned().unwrap_or_else(|| misuse("usage: zka audit <input.json>"));
             let bytes = std::fs::read(&path).unwrap_or_else(|e| misuse(&format!("读不出 {path}:{e}")));
-            // The report goes out unchanged; its label only sets the exit code, by the shell's table (`audit`):
-            // COMPLETE 0, GAPS and UNPROVEN 3, a broken chain, no label or an answer that is no report 1.
             let report = input::audit(&bytes);
             let label = zikaron::json::parse(&report).ok().and_then(|v| v.member("label").and_then(|l| l.as_str()).map(str::to_string));
             use zikaron::v2::tokens::Label;

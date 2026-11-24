@@ -95,6 +95,8 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "sha2",
+ "smithay-client-toolkit 0.19.2",
+ "wayland-client",
  "wgpu",
  "winit",
  "zikaron",
@@ -3815,11 +3817,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "zikaron-glue"
+name = "zikaron-face"
 version = "0.2.0"
 dependencies = [
  "zikaron",
+]
+
+[[package]]
+name = "zikaron-glue"
+version = "0.2.0"
+dependencies = [
+ "unicode-normalization",
+ "zikaron",
  "zikaron-anchor",
+ "zikaron-face",
  "zikaron-kit",
  "zikaron-os",
  "zikaron-store",
@@ -3873,6 +3884,7 @@ dependencies = [
 name = "zikaron-send"
 version = "0.2.0"
 dependencies = [
+ "rustls",
  "zikaron",
  "zikaron-anchor",
  "zikaron-glue",

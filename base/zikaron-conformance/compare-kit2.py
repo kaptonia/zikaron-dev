@@ -7,7 +7,7 @@ strictly (a bool is never an int), the manifest's counts must match its
 cases, every file of the corpus tree is a case's path or argument, a hop
 file a chain names, or lies under a kit's or a package's own directory, and
 the run prints a digest over every corpus byte and case it read, the manifest
-whole included, which ZK2_EXPECT (ZKK2_EXPECT) may pin.  A misuse case predicts {"exit": 2}: both programs exit 2 with
+whole included, which ZKK2_EXPECT may pin.  A misuse case predicts {"exit": 2}: both programs exit 2 with
 no output.  Exits 1 on any divergence or disagreement, 0 otherwise.  Run from
 anywhere; paths in the manifest are relative to the corpus root; ZKK2_OUT
 names the divergence file (default kit-divergences2.json beside this script).
@@ -27,7 +27,7 @@ ALLOWED = {
     'badges': {'path', 'category', 'cmd', 'args', 'note', 'predicted', 'entry_paths'},
     'kits': {'path', 'category', 'cmd', 'args', 'note', 'predicted'},
     'packages': {'path', 'category', 'cmd', 'args', 'note', 'predicted'},
-    'checks': {'path', 'category', 'cmd', 'args', 'note', 'predicted', 'audit_path', 'now'},
+    'checks': {'path', 'category', 'cmd', 'args', 'note', 'predicted', 'audit_path', 'notices_path', 'now'},
     'chains': {'path', 'category', 'cmd', 'args', 'note', 'predicted', 'now'},
     'misuse': {'path', 'category', 'cmd', 'args', 'note', 'predicted'},
 }
@@ -151,8 +151,8 @@ for c in cases:
             named.add(tok.rstrip('/'))
     if c.get('cmd') == 'chain-check':
         try:
-            for h in json.load(open(os.path.join(CORPUS, c['args'][1]))):
-                for k in ('grant', 'audit'):
+            for h in (json.load(open(os.path.join(CORPUS, c['args'][1]))) if os.path.isfile(os.path.join(CORPUS, c['args'][1])) else []):   # a pipe is never opened (D4-4)
+                for k in ('grant', 'audit', 'notices'):
                     if isinstance(h, dict) and isinstance(h.get(k), str):
                         named.add(h[k])
         except Exception:
@@ -199,9 +199,12 @@ for c in cases:
         predmiss.append((c.get('path'), None, None, 'cmd differs from args[0]'))
     if cat in ('checks', 'chains'):
         ap = args[args.index('--audit') + 1] if '--audit' in args else None
+        npth = args[args.index('--notices') + 1] if '--notices' in args else None
         nw = int(args[args.index('--now') + 1]) if '--now' in args and args[args.index('--now') + 1].isdigit() else None
         if cat == 'checks' and not same(c.get('audit_path'), ap):
             predmiss.append((c.get('path'), None, None, 'audit_path differs from args'))
+        if cat == 'checks' and not same(c.get('notices_path'), npth):
+            predmiss.append((c.get('path'), None, None, 'notices_path differs from args'))
         if not same(c.get('now'), nw):
             predmiss.append((c.get('path'), None, None, 'now differs from args'))
     if cat == 'badges' and 'entry_paths' in c and c.get('entry_paths') != args[1:]:
@@ -211,8 +214,8 @@ for c in cases:
             digest_path(t)
     if cat == 'chains' and len(args) > 1:
         try:
-            for h in json.load(open(os.path.join(CORPUS, args[1]))):
-                for k in ('grant', 'audit'):
+            for h in (json.load(open(os.path.join(CORPUS, args[1]))) if os.path.isfile(os.path.join(CORPUS, args[1])) else []):   # a pipe is never opened (D4-4)
+                for k in ('grant', 'audit', 'notices'):
                     if isinstance(h, dict) and isinstance(h.get(k), str) and os.path.lexists(os.path.join(CORPUS, h[k])):
                         digest_path(h[k])
         except Exception:

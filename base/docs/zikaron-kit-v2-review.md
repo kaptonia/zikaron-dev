@@ -1035,3 +1035,1124 @@ nondeterministic answers; counted, as the namings of 2026-10-29 and
 this one descends from, which their naming sections carry.
 `BOUNDARY-AUDIT.md`'s kit2 arms not both-sided, 164 at seed 1, the set of
 the revision of 2026-10-30.
+
+## Revision of 2026-11-09: revocation noticed on the chain
+
+**Why the text moved.** The ZIKARON seat's revision plan of 2026-11-09,
+written at the judge's order from the four-line campaign's problem 16 (board
+z02, step 13) and the prophet's account 33: a grant package of this law, in
+each of its three forms, carried the issuer's whole ledger, so that whoever
+received a grant saw the name and note of every record the issuer ever made
+and every other grant's grantee, work, terms and window. §5.1 asked only for
+the hops and let a package carry the ledgers; what forced the whole ledger
+in was §7.2's check 6, which acquitted on a `COMPLETE` label alone: a
+revocation on the chain is an `Anchored` log of the revocation entry's
+`entry_id` and names no grant, so the only way to learn that a grant stood
+unrevoked was to hold every entry of the ledger, and one anchored entry
+withheld put the label at `GAPS` and the check at `UNKNOWN`. The names could
+not be struck from the bytes either, `note_md` lying inside `B6` and
+`entry_id` being the hash of the entry. The judge set the direction (A of
+the plan; B, salted names, withdrawn) and the promise this revision serves:
+anyone holding a grant package or a badge, with the help of neither party,
+can tell from the chain alone and at any time whether the grant has been
+withdrawn. The inverted form: withdrawal is witnessed by the chain and not
+by a ledger read whole; a grant that carries a `revocation` member names the
+chain and the contract where its issuer notices withdrawals, the key in
+office is read from a succession book on that chain by the order of its
+accessions, and the grant's standing from the anchor set as received; a
+grant carrying no member is read as before. The revision is one in place
+under the standard's general rule 6, the law being named and unreleased;
+`zikaron/2` is untouched (§6.10 admits the member as data, §11 leaves the
+second rail to a reader's law, and §9.1's form is what the new contract's
+first log takes).
+
+**What changed.** The preamble's rule classes gain **[X]**, the chain-facing
+production of a notice input, read like `zikaron/2` §9.4's completeness
+rule. §5.1 says what a package carries for a hop whose grant carries the
+member (the hop, the `history` entry it names where held, the issuer's
+genesis, successions and migrations, and no other entry of that ledger),
+§5.2 and §5.3 unchanged. §6.3 defines the **notice input** `N`: `null` or an
+object of exactly `basis` (`chainId`, `fromBlock`, `toBlock`,
+`revocationContract`, `book`, `bookFromBlock`, the two ranges ordered),
+`revocations` (notice records of eight members, `verdict` among `zikaron/2`
+§9.3's three) and `accessions` (book records of seven), every record on the
+basis's chain and inside its range, positions `(blockNumber, txIndex,
+logIndex)` spelled once per array, no member beyond the lists; the **invalid
+notice input**; and, under **[X]**, the notice form (status 1, the basis's
+contract, three topics, empty data, topic 0
+`keccak256("Revoked(address,bytes32)")`, topic 1 the transaction's sender,
+topic 2 a word of the calldata at a §9.1 offset, the verdict §9.3's codeless
+test) and the accession form (the basis's book, four topics, empty data,
+topic 0 `keccak256("Acceded(address,address,address)")`, `holder`, `to`,
+`root`), with the completeness rule and the reader's declarations. §6.4
+defines the book lineage and the key **in office** at a position and at a
+block (strictly before; a record in the block itself moves nothing at it).
+§7.1 takes `N`, defines carrying the member (the key present), its
+well-formed shape (exactly `chain` and `at`), when `N` **applies** to a
+grant, and the root the book is read under (the audit input's, else the
+grant's `ledger` member, else its author). §7.2 keeps the table for a grant
+carrying no member and adds, for one that does, checks 2 (`BROKEN_CHAIN`
+fails; no `genesis` among the ledger entries is `UNKNOWN`; else `PASS`), 3
+(the **standing records**: the audit's anchor records as received, on the
+member's chain, of the grant's `entry_id`, counted, at or below `toBlock`,
+sent by the key in office at their block; `PASS` where one's block has the
+author in office, `FAIL` where some exist and none does, `UNKNOWN`
+otherwise), 4 (`PASS` iff a standing record exists, `UNKNOWN` otherwise) and
+6 (a counted notice of the grant by the key in office at its position fails,
+an `UNPROVEN` one leaves `UNKNOWN`, none passes; gated by nothing but `N`
+applying). §7.3 adds `notices`. §7.4 reads the link of a downstream grant
+carrying the member from `N_d` where `I_d` is null. §7.5's hops are `(g_k,
+I_k, N_k)`. §9 gains the bullets two rails, building the inputs, a badge
+alone and the book's reach, and amends chains and clocks and the unanchored
+entry. §10.5 returned to its unnamed form; §10.4 keeps the `zikaron/2`
+digest.
+
+**Where the drafting took a reading the plan left open or stated two ways**,
+for the judge and the round-1 readers, each with the alternative. (1) The
+plan's check 2 compared the ledger's spine with the book (every succession's
+`to` in the book lineage, in the book's order) and also said a book entered
+by one declaration and one accession, the generations between unrecorded, is
+compatible with a full spine; the two cannot both hold, since under the
+first every intermediate key is outside the book. Round 0 drops the
+comparison and keeps the plan's `UNKNOWN` for a pile without a genesis: the
+book decides office at checks 3 and 6 and a notice at check 6, so a spine
+the book does not mirror harms nobody but its issuer, which the standard's
+general rule 4 leaves without a mechanism, while the literal rule failed
+every ledger that rotated before the book held it; the plan's new anchors 13
+and 17 fall with it. The alternative, the literal rule, is one sentence and
+the loss of every such ledger's `GREEN`. (2) The plan's check 3 spoke of the
+grant's anchor record in the singular; several may qualify at several blocks
+with different keys in office, so round 0 reads `PASS` where some standing
+record's block has the author in office, `FAIL` where standing records exist
+and none does, which is what the singular says where one record exists and
+is decided where several do. (3) Notice records carry a `verdict` of
+`zikaron/2` §9.3's three: a reader whose node cannot answer for the sender's
+code at one notice keeps the input and marks that notice `UNPROVEN`, which
+leaves check 6 `UNKNOWN` for that grant alone, where dropping the log would
+acquit it and handing in no input would leave every grant on the chain
+`UNKNOWN`. (4) `N` carries no root: the book is read under the audit input's
+root, the terms' statement, and under the grant's own `ledger` or `author`
+where there is none, the derivation §7.1 already gives the caller, so one
+input serves every grant of a chain. (5) `notices` in the result is the
+notice basis whenever a valid input was handed in, whether or not it applies
+to the grant, as `basis` is the audit input's whatever check 1 says. (6)
+§7.4 asks that `N_d` apply to `d`, not merely that it be given: an input
+from another chain says nothing about the downstream issuer. (7) A hop of
+`HARNESS-KIT2.md` is exactly `{grant, audit, notices}`, `notices` a path or
+`null`, so that the closed shape stays closed. (8) The divergence from the
+core named on 2026-10-31 is recorded here and not in §9, by the standard's
+general rule 7: on a grant carrying the member that core answered check 6
+`FAIL` where the ledger holds a revocation entry the chain was never noticed
+of and `PASS` where a notice stands without such an entry; the new corpus
+witnesses both (`m_green_ledger_revocation_unnoticed`,
+`m_c6_notice_counted`). (9) The accession form carries no sender test: the
+book is the reader's declaration, as a registry is, and what its code
+admitted is what it says. (10) §5.1's sentence on what a package carries is
+a producer's statement, as the ledgers were; no step of §5.2 tests which
+entries beyond the hops a package holds, and the plan's new anchor 1 is the
+product's. (11) The family literal table gains the role `code-hash` and the
+revocation contract's code hash at a place of the product's, as the
+2026-10-29 fold named places the desk then created.
+
+**The contract.** `zikaron-core/contracts/src/ZikaronRevocation.sol`:
+`revoke(bytes32 entry, bytes32 grant)` emits `Anchored(msg.sender, entry)`
+and then `Revoked(msg.sender, grant)`, no storage, no owner, no other
+function; under the pinned settings its runtime is 130 bytes and its
+codeHash
+`0x07a2fef228662aa2adc0a273a304ac4372898138ee1a8a8531760207988ddec2`
+(`CODEHASH.md`, second table; the registry's table and codeHash stand). Its
+forge suite (`test/ZikaronRevocation.t.sol`, 31 tests, two of them fuzzed at
+10,000 runs) asserts both logs' shapes and order, the two words at calldata
+offsets 4 and 36, the whole of §9.1 over the first log and of §6.3's notice
+form over the second, caller attribution through a forwarder, the absence of
+state, call and self-destruct opcodes and of any log opcode but two `LOG3`,
+the reverts of value, unknown selectors and short calldata, the
+reverted-transaction case, and the pinned codeHash; `FINDINGS.md` records
+the two notes. The registry is not replaced. The contract enters the audit
+of the standard's section five part two from this round.
+
+The core `kit2-py/zkk2read.py` gained the notice input's reading
+(`load_notices`, `Notices`), the key in office by position and by block,
+`revocation_member`, `applies`, `book_root`, `_member_checks`, the `notices`
+member of the result, and a `ledger_link` and `chain_check` that take the
+notice input; the `View` keeps the anchor set as the audit received it
+(`anchors`). `zkk2.py` takes `--notices` and the three-member hop.
+`zkk2doc.py` and `zkk2kit.py` are unchanged. `HARNESS-KIT2.md` says how a
+notices file is read. `kit2-py/NOTES.md` §9 records the readings.
+
+### Round 0: the checkpoint
+
+The edits were applied with every existing passage drawn from the text and
+occurring once in it, the new prose wrapped at 76 columns. The kit
+generator's predictor took the notice input's well-formedness, the key in
+office, the member, the standing records and the notice walk in its own
+code; `CK` writes a `.notices.json` beside the audit file and registers a
+reversed twin where either input's arrays can be reversed, `CKN_raw` writes
+a notices file as given, `CHN` writes `.nK.json` hop files and three-member
+hop rows. The corpus at seed 1 has 928 cases (from 718): badges 159, kits
+206, packages 37, checks 406 (from 218), chains 37 (from 26), misuse 83; the
+check cases added are the `m_*` family (a grant carrying the member:
+`m_green`, `m_green_ledger_revocation_unnoticed`, the `m_c6_*` notices by
+the key in office, a retired key, a stranger and a successor, at the same
+block and the same transaction before and after an accession, counted beside
+`UNPROVEN`, `VOID`, at `fromBlock` and `toBlock`, without an audit input;
+`m_badge_alone` and its revoked twin; `m_c2_*` spine only, a stranger's
+genesis only, `BROKEN_CHAIN` with and without a notice; `m_c3_*` the
+successor's record with the root's authorship, the successor's grant with
+the book moved and with the book silent, the root's record after, in and one
+block after the accession, beyond and at `toBlock`, `UNPROVEN`, `VOID`,
+another chain, two records with one and with no author in office, a record
+the ledger trims and the book keeps standing, a book record of another root;
+`m_c5_window_now_null`; `m_member_malformed_*` seven shapes; `m_n_other_*`
+chain and contract; `m_n_invalid_*` thirty-four shapes and the raw files
+`null`, not JSON, not UTF-8, a repeated member, an integer as a fraction;
+`m_root_from_*` the ledger member, the author, another root's records, the
+audit input over the author), the `nonmember_*` cases beside a notice input,
+and `m_window_expired_and_notice`; the chain cases two member hops, a member
+hop revoked by notice, links true and false from the downstream grant's
+`ledger` member and true from its author, unknown where the input does not
+apply or is absent and for a hop carrying no member, the audit input's root
+over the member, a mixed chain, and a badge alone; and 11 misuse cases for
+`--notices` and the hop's `notices`. `compare-kit2.py` at seed 1, the
+criterion as candidate: zero divergences, zero disagreements, hand and code
+agreeing on every case (manifest sha256
+`0xb96c555d8274ea689ed7044a372f08a346aca050c8e131dcbe02c44583f44872`, bytes
+read `0x97192163a2e24c080d1e7e49a155a79544d44842770cc28522806afee2465277`);
+at seeds 2 to 6 zero and zero (bytes read
+`0x046376fc2c1a8e2284c01d26357714aa119af82e930883452979f7acd38c13b7`,
+`0xc06582b4f90b47e1ab0d09c5ad9ac3fb944b048a11bfd8c39dd9cbf01393113f`,
+`0x1e9919b585775ba53f89ed19c5892cf8df6443fe425c11eabd94fd463249b7ea`,
+`0x22daafdc5e67fccfe22e8d4f8bfc71c7f71a89c1db566cd2adf7f0dde609c3c6`,
+`0x6ec78868a1c4238743f723cbe20b9f6cc4d11d9ff26e82638bf27c6385b48f06`).
+
+The core named on 2026-10-31 and the round-0 core, over the corpus of
+2026-10-31 (the one the naming measured, regenerated at seed 1) and over the
+round-0 corpus, their answers compared with the result's `notices` member
+set aside, since every check and chain result gained it, and the hops files
+rewritten to each core's harness (the old corpus's two-member hops given
+`notices` null for the new core; the new corpus's hops with null `notices`
+given to the old core without the member): over the old corpus the two agree
+on every one of its 244 check and chain cases; over the round-0 corpus they
+agree on every one of the 245 check and chain cases the old core has an
+input for (no `--notices` and no hop's notices, `m_no_audit_no_notices`
+among them, where both read checks 2 to 4 and 6 `UNKNOWN`), and the 198
+notice-bearing cases are answered by the round-0 core alone, so no answer
+outside the plan moved and every answer the plan moved rests on an input the
+old core could not take; of the misuse exits one differs in substance, the
+two-member hop the old harness accepted and the new refuses
+(`hops_element_without_notices`), and the repeated-member hops file differs
+only because the comparison's rewriting collapsed its repeated member, both
+cores refusing the file as written. `bcov.py kit2` at seed 1: 928 cases,
+1431 arms, 159 not both-sided; at seeds 2 to 6, 163, 160, 160, 161, 161;
+`BOUNDARY-AUDIT.md`'s subsection of this revision names the arms the new
+code adds and says each is taken on both sides, the `kit2-py` arms left
+being the set of the revision of 2026-10-31, line numbers moved.
+
+### Round 1: eleven seats, one fold
+
+Eleven seats at Court `9b832dbf`: readers A (the text), D (the corpus and
+the comparator), E (tooling, records and scripts) and F (the law against the
+contract), the implementers Rust, Node and Python, each writing a complete
+`zkk2` from the text (the scratch area that held the previous revisions'
+programs had been cleared, so no program of an earlier round existed to
+first-test; this round's brief let an implementer call the named `zikaron/2`
+core as a black box through its own harness for `accept`, `canonical` and
+`audit`, which all three did, deriving the kit law's `audit(I)` from the
+report and the input), and the audit seats SEC, VULN, ADV and FUZZ on
+`ZikaronRevocation`. The three implementations, measured as first built,
+read zero divergences and zero disagreements over the round-0 corpus at
+seeds 1 to 6 (Rust after one build, Node after one self-run fixed its
+base64url table, Python as written). Probes against the criterion as a black
+box: Rust 5,307 inputs with 500 reruns; Node 4,406 inputs (two probe seeds
+of 2,200 and a cross-segment probe) with 400 reruns; Python 3,600 inputs
+with 360 reruns and 7 directed ones; A 13 inputs and 24 reading mutants of
+the core (19 caught by the corpus, 5 not); D 30,000 grant checks and 10,002
+two-hop chains in process against the predictor, 20 core mutants (8 caught,
+12 not) and 46 cases of its own that catch all 20; E a conjunct-level tracer
+over 6 seeds, probes of the harness surface, and every round-0 number
+reproduced; F 22 core inputs, a 10,000-run fuzz of the reference book
+against §6.3's accession form and §6.4's office, and the forge suite in a
+copy. Zero disagreements, panics, hangs or nondeterministic answers
+anywhere. The audit seats: SEC 93 forge tests across cancun, prague, paris
+and shanghai and 340,000 fuzz runs (seeds 0x5ec1, 1, 2, 3); VULN 80 tests
+with 50,000 fuzz runs (seed 0x5eed) and the runtime read opcode by opcode
+(no slither on the machine); ADV 17 attack tests, 450,000 fuzz runs (three
+seeds) and a local node's receipts over 409 inner-gas and 4,001
+top-level-gas transactions; FUZZ eleven stateless properties at 10,000 runs
+per seed and a stateful invariant of 100,000 calls per seed over three
+seeds, 330,000 and 300,000 in all, a 30,000-salt CREATE2 sweep and an
+assembly reference model. Every seat recomputed the codeHash from a clean
+build as `0x07a2…dec2`, 130 bytes. **No critical, high, medium or low
+finding against the contract body; this is the first clean round of the
+standard's section five part two.** Informational items: the fork-floor
+sentence of `CODEHASH.md` (SEC I-1: the pinned initcode deploys below
+Shanghai at this codeHash and every call then fails without a log), the
+NatSpec's silence on EIP-7702 callers (SEC I-2, ADV INFO-2), the forge
+recorder's keeping of reverted-frame logs (SEC I-4, ADV INFO-3, FUZZ,
+confirming `FINDINGS.md`), trailing calldata, forced ether, static calls and
+gas (FUZZ), and one parent-law sentence (SEC I-3, for the judge, below). The
+first two were folded as text; the compiled bytes are unchanged.
+
+**`[load-bearing]` items folded, five.** (1) **The root through the book**
+(F-A, with Node's and Python's chain probes): §7.1 derived the book's root,
+where `I` is null or invalid, from the grant's `ledger` member or its
+`author`; for a successor's grant carrying no `ledger` the root was the
+successor itself, no record of the book has that root, and the successor was
+in office at every position for good, so the key in office's notice of its
+grant was a stranger's (F's p1, check 6 `PASS`), a retired key's own notice
+counted (p2), a holder of a retired key read `GREEN` from a badge (p3c), and
+an honest downstream grant failed §7.4 with `CHAIN_LINK` where the old text
+answered unknown (q1). Folded as the inverted form F gave: the root is, in
+order, `I`'s root; the `root` of the least-positioned book record of `N`
+whose `to` is `g.author`, where `N` applies and holds one; the grant's
+`ledger` where hex20; its author; the book itself names the seat a key
+acceded to, and only that key's own transaction puts such a record there, so
+no holder of a retired key reads the book under itself; §7.4 and §9 follow.
+Victim: the relier of every successor-signed grant read without the terms'
+root. Witnesses `f_root_via_book_successor_grant_noticed_by_next`,
+`f_root_via_book_retired_key_notice_ignored`,
+`f_root_via_book_least_position`, `f_root_via_book_before_ledger_member`,
+and the chains `link_true_from_book_root_of_successor` and
+`link_false_book_silent_successor_author`; D's `d_root_from_ledger_member_*`
+cases keep the `ledger` fallback witnessed. (2) **Check 2 reads the genesis
+byte string** (A-L1): a root that handed off without anchoring its genesis
+on its own has, under `zikaron/2` §7.4, a genesis the spine §5.1 carries
+cannot make timely (the succession's `prev` names an entry the spine does
+not hold), so the genesis stood `RETIRED`, no ledger entry held a `genesis`,
+and check 2 read `UNKNOWN` for every member grant of such a seat, against
+§5.1's and §9's promise that the spine reaches `GREEN`. Folded as A's
+inverted form: check 2 is `UNKNOWN` where no byte string of `I'` passing
+`zikaron/2` §4.3 is a `genesis` whose `author` is `auth(0)` of the segment
+this law reads, timely or not; a stranger's genesis has another author.
+Victim: every recipient of a §5.1 package from a rotated issuer. Witnesses
+`a_rotated_issuer_full_pile`, `a_rotated_issuer_spine_green`,
+`a_rotated_issuer_spine_without_genesis`. (3) **A forger does not choose the
+lenient rail** (A-L2, beyond the plan, general rule 8): a stranger's grant
+on the issuer's line that carried the member read `PARTIAL` where the table
+read `FAIL` at check 3 (`EXCLUDED`), the signature in hand convicting
+nothing. Folded as A's inverted form: check 3 for a member grant first
+convicts where check 2 is `PASS`, the grant stands `EXCLUDED` in either
+report and its author is no key of the book lineage of the root; the member
+adds to what the ledger convicts and takes nothing from it; a spine carries
+every succession, so a lawful successor is never `EXCLUDED` beside its
+spine, and a badge alone, check 2 `UNKNOWN`, convicts nobody. Victim: a
+relying party shown a forgery in the neutral state. Witnesses
+`a_forged_member_grant_excluded_fail`,
+`a_excluded_but_seated_by_book_not_convicted`,
+`a_forged_member_grant_badge_alone_not_convicted`. (4) **A `VOID` notice by
+the key in office leaves check 6 `UNKNOWN`** (SEC I-3 and ADV INFO-1 and
+INFO-2, beyond the plan): round 0 dropped a `VOID` notice as no notice and
+acquitted on it, so an issuer whose key carried code, by its own designator
+or by one a third party holding an old authorization landed in the notice's
+block, had its withdrawal read as none and the grant stood `PASS`, a silent
+failure. Folded: a notice of the grant by the key in office whose verdict is
+`UNPROVEN` or `VOID` leaves the check `UNKNOWN`, the law reading it as no
+act of the key and as no acquittal either; a `VOID` notice by a key out of
+office is read nowhere, as before. Inverted form: a notice the codeless test
+does not decide in the key's favour decides nothing. Victim: the issuer
+whose revocation a third party voids, and every relier on the grant it meant
+to withdraw. Witnesses `m_c6_notice_void_unknown` (renamed from
+`m_c6_notice_void_ignored`, `GREEN` to `PARTIAL`),
+`m_c6_void_by_stranger_ignored`, `m_c6_void_by_retired_key_ignored`,
+`m_c6_counted_beside_void`. (5) **Every failure to open a path is misuse**
+(E2): `zkk2.py`'s `read_file` caught `OSError` alone, so a hop path holding
+U+0000 or a lone surrogate killed the criterion with a traceback and exit 1
+against `HARNESS-KIT2.md`'s two exit codes, a defect the core named on
+2026-10-31 already had on the `grant` and `audit` paths; folded in
+`read_file` (`ValueError` and `UnicodeError` too), in the harness contract
+and in two misuse cases.
+
+**Text items folded.** §7.2's lead-in (A-T1, D, Rust 1): "so no check of the
+four waits on a `COMPLETE` label, and check 6, once check 1 has passed,
+waits on nothing but its own inputs". Check 3's standing records (A-T2, D-2,
+F-C, Rust 4, Python F1, Node F1): "as the audit received them, before the
+trim of `zikaron/2` §8.1 (a trim by the ledger's lineage, which this check
+does not read, so that a record's `sender` is tested by the book alone)",
+the clause "whose lineage is the ledger's" gone, and the `PASS` sentence
+"Some standing record has `sender` equal to `g.author`" (Python F4, Node
+F4). Check 4 (A-T4): "is short of `COMPLETE` wherever the seat anchored
+anything else". §7.1 (D, Python F2, Node F2, A-L3): "an extra member under
+either law's §6.10"; "whose value is hex20" in the caller's derivation too
+(D-4, A-T6). §7.4 (D-3, Python F3, Node F3, A-T3): "Where `I_d` is `null` or
+invalid and `N_d` applies to `d`", the root compared being the one §7.1
+derives, and the closing sentence saying what a link from `N_d` is. §6.3
+(F-D1, F-D2, A-T5): `txIndex` and `logIndex` defined (the log's index among
+the logs of its block, as a node reports it), the emitting account read as
+`zikaron/2` §9.1 reads it, and the completeness rule obliging `fromBlock`
+and `bookFromBlock` to lie at or before the blocks in which the two
+contracts' code was placed. §6.4 (D, Rust 3): "the last, in ascending order
+of position". §9: "Building the inputs" has the reader declare the venue it
+reads for the issuer, the terms' statement where held, a member naming
+another venue leaving checks 3, 4 and 6 `UNKNOWN` (F-B's first inversion),
+and the `registries` of the member's chain include every contract the issuer
+anchors through, the member's among them (F-D); "Two rails" says where the
+book's root comes from; "The book's reach" names a contract as `to` (F-D4)
+and the one-chain reading of a book; "An unanchored entry" says the notice
+is the key's own transaction from a key carrying no code and that an issuer
+reads its own notice back as `counted` (ADV INFO-2); the `zikaron/1` bullet
+is scoped to a grant carrying no member (A-L3, Python F2, Node F2).
+`HARNESS-KIT2.md` names the reader of a notices file and of `hops.json`
+(Rust 5) and says what a path the command cannot read is (E2).
+`kit2-py/NOTES.md` §9 and its misuse list (E3) follow the core.
+`compare-kit2.py`'s docstring names `ZKK2_EXPECT` alone (E7).
+`CODEHASH.md`'s fork-floor sentences (SEC I-1), the contract's NatSpec (SEC
+I-2, ADV INFO-2; the bytes and the codeHash unchanged, recomputed) and
+`FINDINGS.md`'s gas basis (F-F) follow the seats.
+
+**Corpus.** Seat D's 46 cases as it wrote them (the `d_*` family: the two
+range equalities and `bookFromBlock`'s lower bound, two logs of one
+transaction as two positions, the last of several accessions, a `holder` out
+of office, the seat returning to the root, a record below the book's first
+block, a descendant's anchor as no standing record, two accessions in one
+block and a record the block after, `UNPROVEN` notices by a stranger and by
+a retired key, `notices` carried under a failing check 1, three `zikaron/1`
+grants carrying the member, a `ledger` member naming another root with and
+without a valid audit input, options in another order, an unreadable notices
+file, and three chains with an invalid `I_d` and an invalid hop notice
+input), the witnesses of the five load-bearing items above, Node's
+`m_c3_successor_record_empty_pile`, A's
+`a_c3_anchor_below_notice_from_block` (M04), E's two cells of §7.4's unknown
+clause (`link_unknown_member_malformed_with_notices`,
+`link_false_from_audit_root_member_notices_null`, with
+`link_true_from_audit_root_notices_not_applying`) and E2's two misuse cases:
+1009 cases at seed 1 (from 928; checks 476, chains 45, misuse 86).
+`compare-kit2.py` at seed 1, the criterion as candidate: zero divergences,
+zero disagreements, hand and code agreeing on every case (manifest sha256
+`0xddcc24bb2a893e632e939b8da9249c196dd73cdc5d5c5b4d7f0ca0e3499fe775`, bytes
+read `0xc78913e5e27a15f9919eddeb1150d116fb331776c902ab66d1678fa2cea6d3ea`);
+at seeds 2 to 6 zero and zero (bytes read
+`0xadd2622ef0a309bcf8f4da844b25e21f43ec7c4321292b1c50a8b61c609250d9`,
+`0xd9a5e0d5609c54a04bd33c3489f855b9624123764206229f7e8fe53bdc5ae208`,
+`0xb34b3624b4ae94c932011bab9294fb98695e9ce3545c893cc88e543c3334c41d`,
+`0x50acc1a13ecbb3a77979d804649a5f680740635219879a78bce20ae3e233dbf9`,
+`0x7b52d80ae982848bdd5ca4bf2fcf5bbda99e51d9559f125cf5b2a9a2afc15069`).
+`bcov.py kit2` at seed 1: 1009 cases, 1440 arms, 158 not both-sided; at
+seeds 2 to 6, 162, 159, 159, 160, 160; the `kit2-py` missed set is the
+round-0 set at every seed, and the branch points the fold added
+(`book_root`'s loop over the book records and its `applies` test,
+`book_lineage`, the `EXCLUDED` conviction, the genesis test over the
+segment's byte strings, the check-6 walk without its `VOID` skip,
+`read_file`'s wider handler) are each taken on both sides.
+
+**The three round-1 programs, unchanged, over the folded corpus at seed 1:**
+Rust 13 divergences, Node 13, Python 14, zero disagreements of the criterion
+with the predictions, every divergence a case the fold moved or added (Rust:
+`a_forged_member_grant_excluded_fail`,
+`a_forged_member_grant_excluded_fail_reversed`,
+`a_rotated_issuer_spine_green`, `a_rotated_issuer_spine_green_reversed`,
+`f_root_via_book_before_ledger_member`,
+`f_root_via_book_before_ledger_member_reversed`,
+`f_root_via_book_retired_key_notice_ignored`,
+`f_root_via_book_retired_key_notice_ignored_reversed`,
+`f_root_via_book_successor_grant_noticed_by_next`,
+`f_root_via_book_successor_grant_noticed_by_next_reversed`,
+`link_true_from_book_root_of_successor`, `m_c6_notice_void_unknown`,
+`m_c6_notice_void_unknown_reversed`; Node:
+`a_forged_member_grant_excluded_fail`,
+`a_forged_member_grant_excluded_fail_reversed`,
+`a_rotated_issuer_spine_green`, `a_rotated_issuer_spine_green_reversed`,
+`f_root_via_book_before_ledger_member`,
+`f_root_via_book_before_ledger_member_reversed`,
+`f_root_via_book_retired_key_notice_ignored`,
+`f_root_via_book_retired_key_notice_ignored_reversed`,
+`f_root_via_book_successor_grant_noticed_by_next`,
+`f_root_via_book_successor_grant_noticed_by_next_reversed`,
+`link_true_from_book_root_of_successor`, `m_c6_notice_void_unknown`,
+`m_c6_notice_void_unknown_reversed`; Python:
+`a_forged_member_grant_excluded_fail`,
+`a_forged_member_grant_excluded_fail_reversed`,
+`a_rotated_issuer_spine_green`, `a_rotated_issuer_spine_green_reversed`,
+`f_root_via_book_before_ledger_member`,
+`f_root_via_book_before_ledger_member_reversed`,
+`f_root_via_book_retired_key_notice_ignored`,
+`f_root_via_book_retired_key_notice_ignored_reversed`,
+`f_root_via_book_successor_grant_noticed_by_next`,
+`f_root_via_book_successor_grant_noticed_by_next_reversed`,
+`hops_notices_path_nul`, `link_true_from_book_root_of_successor`,
+`m_c6_notice_void_unknown`, `m_c6_notice_void_unknown_reversed`). The fold
+moved answers of the criterion, so this round is the next round's previous
+round under the standard's section five part one item 7, and round 2
+first-tests these programs over seeds 1 to 6 before they are brought to the
+text.
+
+**Not taken.** F-B's second inversion, office read across every chain's book
+(a new mechanism; the judge decides, below). A's minimum alternative for L1
+(narrowing the promises) once the inverted form was taken. Python's harder
+form for the `zikaron/1` member ("a `zikaron/1` grant carries no revocation
+member whatever its body holds"): it moves answers for nothing the plan
+asks, and the member path over a `zikaron/1` grant reads the same chain
+under the same root (D's and Python's probes agree). D's proposal that
+`BOUNDARY-AUDIT.md` count answer coverage in place of branch arms: the
+audit's own words already say the measure is a tool and names the clauses;
+the paragraph of this revision says which arms the tool scores and which the
+cases witness (E4). E1, the digest script's not refusing while §10.5 is
+unnamed: the record never said it would; the brief did. **For the judge.**
+(i) F-B: the venue a grant's member names is the signer's choice, so a thief
+holding a root key the seat has rotated away from in its ledger and in one
+chain's book can sign a member grant naming a chain whose book never moved,
+and read `GREEN` there; the fold has the reader declare the venue it reads
+for the issuer (the terms' statement), which answers a member naming a bogus
+contract or another chain than the terms name, and leaves the case where the
+terms name several chains and the book moved on one; the second inversion,
+office read across every book the reader holds, would close it at the cost
+of a reader that must read every chain's book for every grant. (ii) SEC I-3:
+`zikaron/2` §9.3's sentence "voids every anchor sent from that key in that
+block" overstates the in-block case (a designator installed and cleared
+within one block leaves both boundaries codeless), a parent-law text item
+for whenever that law is next touched; its third-party face (an old
+authorization landed after the issuer's `revoke` in the same block) is what
+item (4) above answers with `UNKNOWN`. (iii) A-D1: a grant the root signed
+and only a successor anchored after acceding reads check 3 `FAIL` with check
+4 `PASS` (the plan's rule); the parent reads a successor's anchor of a
+predecessor's entry as ordinary. (iv) Items (3) and (4) above go beyond the
+plan. (v) A `zikaron/1` grant may carry the member and is then read by the
+chain (kept; the alternative is one sentence). (vi) The family literal's
+`at` names a place the desk creates, as the 2026-10-29 fold's entries did;
+the desk's two-way test passes once it exists, and the role `code-hash` must
+reach any closed role list that test holds (F-E, E).
+
+### Round 2: eleven seats, one fold
+
+Eleven seats at Court `7f36e452`, the same four readers, three implementers
+and four audit seats, each in a fresh copy. The three round-1 programs,
+unchanged, first-tested over the round-1 corpus at seeds 1 to 6: Rust 13
+divergences at every seed, Node 13, Python 14, zero disagreements, the same
+cases at every seed and every one a case the round-1 fold moved or added
+(the record's round-1 list; Python's fourteenth is `hops_notices_path_nul`,
+its own reader having refused that path differently); brought to the text,
+each read zero divergences and zero disagreements at seeds 1 to 6. Probes
+against the criterion as a black box, aimed at the five folded items: Rust
+2,130 inputs (a probe built from scratch and 700 mutations of the 95 folded
+cases) with 250 reruns; Node 3,629 (1,433 with 33 unreadable paths in every
+slot, and 2,196 rotated-spine inputs) with 200 reruns; Python 1,499 (199 of
+them path cases) rerun every tenth; zero disagreements, panics, hangs or
+nondeterministic answers, except the one Python named (below). A: 23 reading
+mutants of the core (14 caught by the corpus, 7 real witness gaps, 2
+equivalent) and 15 inputs, core and predictor agreeing on each; D: 42
+mutants (36 killed, 5 real gaps, 1 equivalent), 9,000 random member
+scenarios with 9,000 links in process, every round-1 number reproduced at
+six seeds, and 13 check cases with 5 misuse cases of its own; E: every
+round-1 number reproduced, the first test rerun from the preserved round-1
+copies (the implementers having edited their programs in place), 17 mutants
+(13 caught, 2 equivalent, 2 surviving), 20,000 mutations through the
+notice-input reader, 21 directed checks and 24 harness probes; F: the
+reference book under forge against §6.4 and §7.1 as folded (20,000 runs of
+about 48 declarations and accessions over 8 keys, the law's root and office
+equal to the book's at every step), seven directed probes, and the law read
+against the contract. The audit seats: SEC 23 new tests (94 passing with the
+shipped ones), 340,000 fuzz runs (seeds 0x5ec2, 0x5ec3), the fork floor at
+four forks; VULN 16 tests with 240,000 runs (seed 0x2026110902) and a local
+node; ADV 20 tests, 260,000 runs, a 4,001-step gas sweep and a local node's
+receipts; FUZZ 16 stateless properties (450,000 runs over three seeds) and a
+stateful invariant (300,000 calls). Every seat recomputed the codeHash from
+a clean build as `0x07a2…dec2`, 130 bytes. **No critical, high, medium or
+low finding against the contract body: the second consecutive clean round,
+and the gate of the standard's section five part two is passed; the compiled
+bytes stand, and this fold's NatSpec change was rebuilt to the same 130
+bytes and codeHash.** Informational items, all on the law or the record: the
+notice form admits any sender, so a notice input's size is anyone's to grow
+(SEC I-1, folded as a §9 sentence); §9 gave the wrong reason for a wallet's
+or batcher's call being no notice (SEC I-2, F-T5, folded with the NatSpec);
+the registry's codeHash stands in no literal table, a desk matter (F-E).
+
+**`[load-bearing]` items folded, two.** (1) **The book's root before the
+audit's** (F-L1, E-F1, A-1): round 1 put `I`'s root first, and §7.1 told a
+caller without terms to build `I` under the grant's `ledger` or `author`, so
+a reader building `I` under `g.author` reopened round 1's class whole:
+corpus c456 read `PARTIAL` with `I` under the author and `FAIL` without it,
+a thief's genesis under a retired key read `GREEN`, an honest successor's
+chain failed `CHAIN_LINK` with `I_1` under the author; the core followed the
+text, and the fault lay in what the caller was told to build, so no corpus
+case could witness it. Folded as the inverted form the three seats gave, one
+seat per signing key: §7.1 derives one root for the book, for `I`'s
+comparison and for §7.4, in the order the book's least-positioned record
+naming the author as `to` (where `N` applies and holds one), `I`'s root, the
+hex20 `ledger`, the author; the caller's root is this derivation with `I`
+taken as `null`; check 3 fails where the root of `I` differs from it, after
+the conviction and the gate on `N`; §7.4 compares it; §9's two rails say a
+key accedes to one seat, the first the book records for it, and that a
+terms' root the book contradicts fails check 3. Victim: every relier reading
+a successor's grant through a reader without the terms' root, and the seat
+whose retired key a thief holds. Witnesses
+`f2_audit_under_author_conflicts_with_book`,
+`f2_thief_genesis_under_retired_key_fails`,
+`f2_audit_root_agrees_with_book`,
+`d2_excluded_seated_under_other_root_fails_by_root` and the chain
+`link_true_book_root_over_audit_under_author`; no case of the round-1 corpus
+moved. (2) **The conviction before the gate, over the table's two
+convictions** (E-F2, D2-1, D2-2, A-2): a forger writing a member that names
+another chain, a `revocation` member with value `null`, or a well-formed
+member checked with no notice input escaped check 3's conviction and read
+`PARTIAL` where the table read `FAIL`, and a stranger's `zikaron/1` grant
+anchored after the cut on a continued ledger, `MALFORMED` of the new report
+and not `EXCLUDED`, escaped it too. Folded: the conviction is decided first,
+reads the two cases the table's check 3 fails under any label (`EXCLUDED` of
+either report, a `zikaron/1` entry `MALFORMED` outside the old segment),
+reads the book lineage only where `N` applies and no book where it does not,
+and leaves `RETIRED` to the ledger's rail; `N` not applying is `UNKNOWN`
+after it; check 4 is decided by its own row (Node D1). Victim: a relying
+party shown a forgery in the neutral state. Witnesses
+`d2_forged_member_other_chain_convicted`, `d2_forged_member_null_convicted`,
+`d2_forged_member_notices_null_convicted`,
+`d2_v1_stranger_member_grant_after_cut_convicted`,
+`a2_cont_forged_v1_member_malformed_new`,
+`d2_retired_grant_unseated_key_not_convicted` and
+`a2_forged_excluded_anchored_by_key_in_office` (check 3 `FAIL`, check 4
+`PASS`).
+
+**Witness gaps filled** (A items 3 to 5, D2-3 to D2-5, E-F3 and E-F4): the
+continuation's author as `auth(0)` where it is not the root
+(`d2_continued_member_grant_genesis_of_continuation_author`); the
+least-positioned book record against the last
+(`d2_root_via_book_least_position_decides`,
+`a2_least_position_discriminates`); a `holder` is no key of the lineage
+(`a2_holder_only_not_lineage`); `EXCLUDED` of the old segment's report
+(`d2_v1_stranger_member_grant_old_excluded_fail`,
+`a2_cont_forged_v1_member_excluded_old`); the root key's `zikaron/1` grant
+after the cut, read by the book (`d2_v1_own_key_member_grant_after_cut`); a
+genesis-only pile beside a successor's grant, the book silent and the book
+seating it (`d2_genesis_only_successor_book_silent_fail`,
+`d2_genesis_only_successor_book_seated`); a notice on a continued ledger
+(`a2_cont_member_noticed`); the root key in office on a continued ledger
+until the book moves (`a2_cont_root_key_member_grant_in_office`); a
+`RETIRED` grant read by the book (`a2_retired_member_grant_book_silent`,
+`GREEN`, for the judge below); every path site of a hop under U+0000, a lone
+surrogate and a byte-order mark (`d2_hops_*`, five); and a named pipe at
+`grant-check`'s two paths (`grant_check_path_is_pipe`,
+`notices_path_is_pipe`).
+
+**The core beyond the law.** `zkk2.py`'s `read_file` stats a path before
+opening it and refuses anything but a regular file or a character device
+(Python B2: the criterion blocked on a named pipe, a hang against §10.1,
+which the two misuse cases now witness; `HARNESS-KIT2.md` says what a path
+the command cannot read is, and that a path in `argv` or a hop is handed to
+the platform as it came, Rust 4). **Text items folded.** §6.3's completeness
+rule: `fromBlock` and `bookFromBlock` at or before the first block at whose
+end the address carried code, any range serving for one that carried none by
+`toBlock` (F-T2). §7.1: the caller's root is the section's own derivation
+with `I` taken as `null`; the parenthetical says the book's record is the
+key's own act in a book whose accession is the acceding key's own call, as
+the family's book is, and which book a reader declares is the reader's (A-7,
+F-T4, Python B1). §7.2's lead-in: check 6 waits on nothing but `N` and the
+root §7.1 derives; check 3 opens with its standing records and closes with
+its cases in order (D2-7, D2-8); check 6 reads of `I` its root alone, and
+that where the book names no seat. §7.4 names the hex20 `ledger` (A-9,
+Python B3) and says what a link from the book is. §9: chains and clocks
+scoped to the two kinds of grant (F-T1); the wallet and batcher reason,
+topic 1 (F-T5, SEC I-2); two rails, one seat per key; building the inputs
+from at or before each contract's first block, the member's contract among
+the registries wherever it emits §9.1's form (F-T3), and the notice input's
+size (SEC I-1); a badge alone, with the `zikaron/1` ledger that never moved
+reaching `PARTIAL` at best (A-8). `kit2-py/NOTES.md` §9 follows the core;
+the corpus README names the misuse files' homes (E-F5); the contract's
+NatSpec names topic 1 and the `VOID` notice (bytes unchanged).
+
+**Corpus.** Seat D's 13 cases and 5 misuse cases as it wrote them, four of
+the 13 with the answer the fold gives
+(`d2_v1_stranger_member_grant_after_cut_convicted`, the three
+`d2_forged_member_*_convicted`, `PARTIAL` to `FAIL`) and one renamed for the
+clause that now decides it
+(`d2_excluded_seated_under_other_root_fails_by_root`), the witnesses of the
+two load-bearing items, seat A's and F's cases above, and the two named
+pipes: 1064 cases at seed 1 (from 1009; checks 523, chains 46, misuse 93).
+`compare-kit2.py` at seed 1, the criterion as candidate: zero divergences,
+zero disagreements, hand and code agreeing on every case (manifest sha256
+`0xa97ff851330f58193ca929ccb15487664052bade5d14ece43bc53d4f24d25d86`, bytes
+read `0xafde72a7758f214ca488b3c5012f9a54de83e13266273c5ce3870bb77714712a`);
+at seeds 2 to 6 zero and zero (bytes read
+`0xb8ecaca78521cfeb4afadeb333abda68a8289903060883a74774ef35b4c144f3`,
+`0x7e31eb2720fdc3f9408fec3a56bf35b4ac3e7248ab4fa2ec48df87f92b0d169f`,
+`0xd746d39382b1a5e86ee58d991cfda50c626432c96c292c585ebf0b6b8b01ae2a`,
+`0x1d37411e6e92715fddc4c1c598d43e8054044c0d4fa9630a81f8cda8871387e2`,
+`0xd3dbf7f64160e3e4bb35de6006ed4c8a4f67ed96fd5d07f6f103b5630a6e5d6b`).
+`bcov.py kit2` at seed 1: 1064 cases, 1446 arms, 158 not both-sided; at
+seeds 2 to 6, 162, 159, 159, 160, 160; the `kit2-py` missed set is the
+round-0 set at every seed, and the branch points the fold added
+(`book_root`'s book step before its view step, the conviction's conjunction
+before the gate, the `N`-not-applying arm, the root-conflict arm, check 4's
+conditional on `N`, `read_file`'s kind test) are each taken on both sides.
+
+**The three round-2 programs, unchanged, over the folded corpus at seed 1:**
+Rust 17 divergences, Node 17, Python 15, zero disagreements of the criterion
+with the predictions, every divergence a case this fold added (Rust:
+`a2_cont_forged_v1_member_malformed_new`,
+`a2_cont_forged_v1_member_malformed_new_reversed`,
+`d2_forged_member_notices_null_convicted`,
+`d2_forged_member_notices_null_convicted_reversed`,
+`d2_forged_member_null_convicted`,
+`d2_forged_member_null_convicted_reversed`,
+`d2_forged_member_other_chain_convicted`,
+`d2_forged_member_other_chain_convicted_reversed`,
+`d2_v1_stranger_member_grant_after_cut_convicted`,
+`d2_v1_stranger_member_grant_after_cut_convicted_reversed`,
+`f2_audit_under_author_conflicts_with_book`,
+`f2_audit_under_author_conflicts_with_book_reversed`,
+`f2_thief_genesis_under_retired_key_fails`,
+`f2_thief_genesis_under_retired_key_fails_reversed`,
+`grant_check_path_is_pipe`, `link_true_book_root_over_audit_under_author`,
+`notices_path_is_pipe`; Node: `a2_cont_forged_v1_member_malformed_new`,
+`a2_cont_forged_v1_member_malformed_new_reversed`,
+`d2_forged_member_notices_null_convicted`,
+`d2_forged_member_notices_null_convicted_reversed`,
+`d2_forged_member_null_convicted`,
+`d2_forged_member_null_convicted_reversed`,
+`d2_forged_member_other_chain_convicted`,
+`d2_forged_member_other_chain_convicted_reversed`,
+`d2_v1_stranger_member_grant_after_cut_convicted`,
+`d2_v1_stranger_member_grant_after_cut_convicted_reversed`,
+`f2_audit_under_author_conflicts_with_book`,
+`f2_audit_under_author_conflicts_with_book_reversed`,
+`f2_thief_genesis_under_retired_key_fails`,
+`f2_thief_genesis_under_retired_key_fails_reversed`,
+`grant_check_path_is_pipe`, `link_true_book_root_over_audit_under_author`,
+`notices_path_is_pipe`; Python: `a2_cont_forged_v1_member_malformed_new`,
+`a2_cont_forged_v1_member_malformed_new_reversed`,
+`d2_forged_member_notices_null_convicted`,
+`d2_forged_member_notices_null_convicted_reversed`,
+`d2_forged_member_null_convicted`,
+`d2_forged_member_null_convicted_reversed`,
+`d2_forged_member_other_chain_convicted`,
+`d2_forged_member_other_chain_convicted_reversed`,
+`d2_v1_stranger_member_grant_after_cut_convicted`,
+`d2_v1_stranger_member_grant_after_cut_convicted_reversed`,
+`f2_audit_under_author_conflicts_with_book`,
+`f2_audit_under_author_conflicts_with_book_reversed`,
+`f2_thief_genesis_under_retired_key_fails`,
+`f2_thief_genesis_under_retired_key_fails_reversed`,
+`link_true_book_root_over_audit_under_author`); no case of the round-1
+corpus moved, and the added cases witness what the text now says
+differently. The comparator's timeout (180 seconds) stood in for an answer
+where a program blocked on the named pipe: Rust on
+`grant_check_path_is_pipe`, `notices_path_is_pipe`; Node on
+`grant_check_path_is_pipe`, `notices_path_is_pipe`. The fold moved the
+criterion's answers on inputs the corpus now holds, so this round is the
+next round's previous round under the standard's section five part one item
+7, and round 3 first-tests these programs over seeds 1 to 6 before they are
+brought to the text.
+
+**Not taken.** Node's reading B for check 4 beside a conviction (`UNKNOWN`
+by the table's convention): the member list decides the four checks in order
+and check 4's gates name check 3 nowhere, so reading A stands and one
+parenthesis says so. D's finer restatement of the conviction as "where the
+table's check 3 answers `FAIL` by its `EXCLUDED` or `MALFORMED` clause":
+taken in substance, written out as the two cases, since the member block is
+read without the table. A's narrowing of the promises in place of item (1).
+Convicting a `RETIRED` entry too (D's surviving mutant
+`F_conv_also_retired`, now witnessed by
+`d2_retired_grant_unseated_key_not_convicted`): the two rails of §9. **For
+the judge.** (i) Item (1) makes a key hold one seat, the first the book
+records for it; a key that is to hold a second seat is another key, and the
+§9 sentence says so. (ii) A's item 6, `a2_retired_member_grant_book_silent`:
+a root that handed off in its ledger and never acceded in the book is still
+in office there, so a grant its key signs above its retiring seq and anchors
+reads `GREEN` by the book where the table reads `FAIL`; a thief of such a
+key before the book moves reads the same; the seat's defence is to accede
+before it hands off, and the two rails stay two (the plan's design). (iii)
+E's `p3b`: with the conviction before the gate, a successor's grant checked
+over a genesis-only pile reads `FAIL` whether or not a notice input applies,
+as the table reads it; the §5.1 package carries the spine, and
+`d2_genesis_only_successor_book_seated` shows the book seating the successor
+answers it. (iv) Items (1)'s root-conflict clause and (2) go beyond the
+plan. (v) F-B's residual stands as round 1 left it. (vi) SEC I-1: the cost
+of a flooded notice input falls on the reader, stated in §9 and not bounded
+by the law. (vii) The round-1 items (i) to (vi) stand.
+
+### Round 3: seven seats, one fold
+
+Seven seats at Court `340fff55`: the four readers afresh and the three
+implementers continued; no audit seat, the contract's gate being passed. The
+three round-2 programs, unchanged, first-tested over the round-2 corpus at
+seeds 1 to 6: Rust 17 divergences at every seed, Node 17, Python 15, zero
+disagreements, the same cases at every seed and every one a case the round-2
+fold added (the record's round-2 list; Rust and Node blocked on the two
+named pipes until the comparator's timeout, Python answered them misuse);
+each kept a byte-identical copy of its round-2 program (`rust/zkk2-r2`,
+`node/r3/zkk2.r2.js`, `py/r2prog`), then brought the live program to the
+text and read zero divergences and zero disagreements at seeds 1 to 6.
+Probes against the criterion as a black box, aimed at the round-2 items:
+Rust 2,000 inputs (1,200 built from scratch with 300 path cases, 800
+mutations of 138 folded cases) with 250 reruns; Node 3,188 (2,005 over the
+product of pile, signer, record, accession, `ledger`, notice, audit root,
+`N` and law, with 55 path cases, and 1,183 from its round-2 generator) with
+200 reruns; Python 1,598 (198 path cases) rerun every tenth, and 24
+device-path probes; zero disagreements, panics, hangs or nondeterministic
+answers. A: 26 reading mutants (23 caught by the corpus, two real gaps, one
+equivalent), the §7.1 order, the conviction's two cases, the root-conflict
+clause, the gate, check 4's row, check 6's root and §7.4 each hand-checked
+against the core, the table path confirmed untouched since `bffffb31`, and
+the family book's code read against "one seat per key"; D: 27 core mutants
+(22 killed, four real gaps, one equivalent) at seeds 1 and 2, 9,000 random
+member scenarios in process, every round-2 digest reproduced at six seeds
+and the cross-seed invariance of every case's answer confirmed, and 7 check
+cases, 1 chain and 3 misuse cases of its own; E: every round-2 number
+reproduced (1064 cases, the six digests, bcov at six seeds, the contract's
+codeHash and 71 tests, the digest script), 96 path-kind probes over 12 sites
+and 8 kinds, 13 argument probes, and the one defect of the round (below); F:
+the reference book under forge against §6.4 and §7.1 as folded (20,000 runs
+of 48 steps over 16 keys, the law's root and office equal to the book's at
+every step, no key twice a `to`), the runtime read byte by byte against both
+forms, 981 black-box probes over 195 member cases, and the law read against
+the contract and the book. Every reader said the text can be named as it
+stands, and that no item of theirs moves an answer of the law.
+
+**One item of the core, beyond the text (E3-1).** `HARNESS-KIT2.md` says the
+hops file is read by the audit-input reader; `zkk2.py` read it with
+`json.loads`, which admits lone-surrogate escapes, so a hop path spelled
+`caf\udcc3\udca9.zk1` was re-encoded by the platform to the bytes of an
+existing `café.zk1`, read, and answered with exit 0 where the contract, the
+audit-input reader and all three independent programs make it misuse (exit
+2). Folded: `cmd_chain_check` reads the file through `zk2audit.load_input`
+and takes the hop shape from its value; one reader for every JSON file the
+harness takes. This changes the criterion's answer on one input the corpus
+now holds (`hops_grant_path_surrogate_escape_of_existing_file`, exit 0 to
+exit 2), on no law verdict, and on nothing the three programs answer
+differently; by the standard's section five part one item 7 the round is the
+next round's previous round all the same, and round 4 first-tests the three
+programs over seeds 1 to 6. Measured before the fold: the round-2 core over
+the folded corpus at seed 1 diverges on
+`hops_grant_path_surrogate_escape_of_existing_file` alone.
+
+**Text items folded, none moving an answer.** §5.1: a package for a hop
+whose issuer's ledger continues a `zikaron/1` ledger carries the old
+segment's spine too (A3-7). §6.3: a range from block 0 serves in every case
+(F3-4; the first block at whose end an address carried code needs a trace or
+an archive node where an inner `CREATE` placed it, and nothing in the rule
+needs it). §7.1: the derivation is stated for every grant, so the caller's
+root and §7.4's no longer dangle for a grant carrying no member (A3-3; the
+book step needs `N` to apply, which such a grant never satisfies, so the
+member path is unchanged); "as the family's book is" struck, the law naming
+forms and no contract (F3-1, the judge's rule and general rule 5); "a key
+the book has seated is read under the seat it acceded to, whatever root its
+holder hands a caller" in place of the sentence about a retired key, which
+was true of recorded keys alone (F3-2). §7.2 check 3: the conviction's book
+clause reads "either `N` does not apply to `g`, no book being read, or
+`g.author` is no key of the book lineage of the root", the one sentence the
+three implementers each read twice (Rust 1, Node R1, Python R1; the corpus
+had fixed the reading at every seed). §7.4: "fails its own check 3 wherever
+that check reads the audit" (A3-4). §9: the two rails name the root `I` is
+read under where the book names none, the terms' statement or §7.1's own
+derivation (A3-5); the book lineage in "Building the inputs" is the one of
+the root §7.1 derives (A3-6); "Both forms admit any sender" (F3-5, the
+accessions of the reference book being anyone's to grow too); "The book's
+reach" says that a key that accedes takes every grant it signed into its
+seat, and names the limit F3-3 found: an accession is read as the acceding
+account's call whatever code it carries (§6.3 tests the notice form alone,
+the judge's reading 9), so a root whose key lets another account call for
+it, under EIP-7702, can be acceded by that other into a seat not its own,
+after which its grants fail check 3, a denial and never a forgery (its
+anchors and notices from a code-carrying account are `VOID`), which a seat
+forecloses by entering the book under its own root first in a book that
+admits a key once. `HARNESS-KIT2.md`: the opening sentence points to the
+grant-check section's definition of a path the command cannot read (E3-4,
+HARNESS2 reading a pipe with a writer); a regular file or a character device
+is read to its end, a candidate refusing as misuse what exceeds sixteen
+mebibytes (D3-4, E3-2, Node T2: `/dev/zero` has no end), the `kit-verify`
+and `grant-package` `<path>` excepted (Node T1), and the corpus names no
+character device but `/dev/null`. `kit2-py/NOTES.md`: the hops file's
+reader, and check 3's conviction gated by check 2 alone (E3-5).
+
+**Corpus.** Seat D's 7 check cases, 1 chain and 3 misuse cases as it wrote
+them: the book of an input that does not apply read nowhere, at the
+conviction (`d3_forged_member_other_chain_book_not_read`, D3-1 and A3-1, the
+mutants M08 and M05) and at the link
+(`d3_link_book_of_unapplied_input_not_read`, M03 and A3-2's M10); the
+`MALFORMED` conviction needing a continued ledger
+(`d3_v1_member_grant_uncontinued_v2_ledger_not_convicted` with its table
+twin, D3-2, M12); a `--notices` path resolving to a character device, a
+symbolic link to `/dev/null`, read as zero bytes and an invalid notice input
+(`d3_notices_path_character_device`, D3-3, E3-3, the `S_ISCHR` disjunct
+`bcov.py` does not score); and a named pipe at `--audit` and at a hop's
+`grant` and `notices` (D3-3). Seat A's two chains: a non-applying `N_d`
+whose book seats `d.author` under the grantee, the link false
+(`a3_link_nonapplying_book_ignored`), and the same book beside a `d`
+carrying no member (`a3_link_nonmember_hop_book_ignored`). Seat E's misuse
+case (`hops_grant_path_surrogate_escape_of_existing_file`). 1078 cases at
+seed 1 (from 1064; checks 530, chains 49, misuse 97). `compare-kit2.py` at
+seed 1, the criterion as candidate: zero divergences, zero disagreements
+(manifest sha256
+`0xc8190d50f58a136a67c0e593bcbaff2078b0325a054b95cf9c8760749002c88e`, bytes
+read `0xca49ac1ef7bbbc8b27e1b0c0f4a720e4ed02726fcbd3d1ec67dbd0f8499bac9e`);
+at seeds 2 to 6 zero and zero (bytes read
+`0xffee95031e715215eaf8fce6e77999e19ea0cfa34e9ea64a8a1133fda49068c6`,
+`0xe2ce8e395e87d80044ef68b8415614d00400031e903ae2356a3850ff88785371`,
+`0x8ba7310b9fa6a67463558abeec1ffc7a9f63d30601eca75e7f5fe43cb345ed36`,
+`0xd74060080f8e77e35433a1fe53dbb94a52faf6d9da8f3a9d5427ac530cc845bd`,
+`0x44cd2aaed48d1f9e2b12d6acbdc4a635647c5fc8267c86307cc1617b820ab72a`).
+`bcov.py kit2` at seed 1: 1078 cases, 1441 arms, 156 not both-sided; at
+seeds 2 to 6, 160, 157, 157, 158, 158 (seed 2 counts one arm fewer, as at
+every round); the `kit2-py` missed set is the round-0 set at every seed. No
+case of the round-2 corpus moved.
+
+**The three round-3 programs, unchanged, over the folded corpus at seeds 1
+to 6:** Rust zero at seeds 1 to 6; Node zero at seeds 1 to 6; Python zero at
+seeds 1 to 6; zero disagreements of the criterion with the predictions.
+
+**Not taken.** E3-2's optional cap in the core (reading at most sixteen
+mebibytes and one): the contract lets a candidate refuse and obliges none,
+and the corpus names no endless device. D's and A's duplicate witnesses of
+one scenario (A3-1's `P1` beside D3-1): one witness suffices. The optional
+rewording of §7.4's parenthesis "for any `d`" (D): A3-3 closes the same gap
+at its source. **For the judge.** (i) F3-3: the accession form carries no
+codeless test (reading 9), so a free root whose key signed an EIP-7702
+authorization to a delegate that lets another call for it can be acceded
+into another's seat, a permanent denial of its member grants under this law;
+the inverted form, a verdict on each book record's `to` under `zikaron/2`
+§9.3 with a non-counted record seating nobody, adds a member and moves
+answers, so it is outside this round and named in §9 instead. (ii) E3-1 is a
+core change in the closing round that moves no law verdict and one harness
+exit code; the standard's appendix item 3 leaves such a round to the judge,
+and the record applies item 7's first clause. (iii) The round-2 items (i) to
+(vii) stand.
+
+### Round 4: seven seats, one fold, closing
+
+Seven seats at Court `5fab845e`, the four readers afresh and the three
+implementers continued (the orchestrating session was interrupted once
+mid-round; every seat resumed from its own files). The three round-3
+programs, unchanged, first-tested over the round-3 corpus at seeds 1 to 6:
+Rust zero divergences and zero disagreements at every seed, Node zero,
+Python zero (Python's first run discarded, a probe of its own reading
+`/dev/zero` having starved the machine; the second run clean), each keeping
+a byte-identical copy of its program (`rust/zkk2-r3`, `node/r4/zkk2.r3.js`,
+`py/r3prog`); none found a sentence of the round-3 fold that obliged a
+change, and none changed a byte. Probes against the criterion as a black
+box, aimed at the round-3 items: Rust 1,660 inputs (300 of them paths of
+every kind at every site, `/dev/null` among them) with 300 reruns; Node
+2,930 (2,147 over the product of ledger shape, signer, law, member shape,
+`N`, book, record and notice, with 33 hops-file variants and `/dev/null` at
+every site, and 783 from its round-2 generator) with 200 reruns; Python
+1,630 (300 hops-file variants, 69 hops naming `/dev/null`) rerun every
+tenth; zero disagreements, panics or nondeterministic answers, and no hang
+on any input but the endless character devices named below. A: 20 reading
+mutants, every one caught by the corpus at seed 1 (the answers of every case
+being seed-invariant, D's finding of round 3), every folded sentence read
+against the core, the table path confirmed untouched, and 1,169 black-box
+probes of the three invariances the text states (array order, a stranger's
+notices, another root's accession); D: 35 core mutants (28 killed by the
+corpus, one equivalent, six surviving, all six on path kinds at sites the
+corpus had not named, killed by its six cases), 3,000 random member
+scenarios in process, the seed-invariance of every answer confirmed again,
+every round-3 digest reproduced; E: every round-3 number reproduced (1078
+cases, the six digests, bcov at six seeds, the three programs' re-test, the
+round-2 core's one divergence, the contract's codeHash and 71 tests, the
+candidate digest `0x5905…125d` recomputed by hand), 236 matrix probes over
+12 path sites and 14 kinds with 28 hops-reader variants, the three programs
+byte-identical to the criterion on all of them; F: the runtime read against
+both forms byte by byte, the reference book under forge against §6.4 and
+§7.1 as they stand (20,000 runs of 48 steps over 16 keys, the law's root and
+office equal to the book's at every step, no key twice a `to`, six directed
+probes of the book's own doors), and 989 black-box probes over 197 member
+cases. Every reader said the text can be named as it stands, and that no
+item of theirs moves an answer of the criterion.
+
+**Text items folded, none moving an answer.** §7.2 check 3: "either `N` does
+not apply to `g`, so that no book is read, or …" (D4-2; Node, Python and
+Rust each read the gloss twice, both readings giving one answer). §9 two
+rails: where the reader holds no valid `I`, the root is the grant's own
+hex20 `ledger` or its `author` (A T1). §9 the book's reach: §6.3 asks the
+sender and its code of the notice form alone (F4-1); a seated root's grants
+fail check 3 wherever that check reads an audit under its own root (F4-3);
+and the door a root closes by entering the book first is the narrower one,
+since an account the root lets call for it can still declare the root's seat
+on to a key of its choosing, as the root itself can, so a seat that lets any
+account call for it has handed that account its seat in the book (F4-2, the
+reference book's `declare` requiring the caller to be in office and nothing
+more). `HARNESS-KIT2.md`: the opening sentence points to the paragraph on
+audit and notice files (Node); a candidate may refuse what exceeds sixteen
+mebibytes, the clause being permission and never obligation (E4-2), which a
+character device without end exceeds, such a device lying outside the corpus
+and outside §10.1's count (Rust and Python: the criterion and every program
+read `/dev/zero` without end; a bound in the core would move the criterion's
+answer above sixteen mebibytes and is for the judge, below).
+`compare-kit2.py` opens a hops file only where it is a regular file (D4-4, a
+named pipe at that path having blocked the comparator).
+`BOUNDARY-AUDIT.md`'s round-3 paragraph names the right witnesses of the
+hops reader's refusing arm (E4-1: the NUL-path cases pass the reader and are
+refused at the open).
+
+**Corpus.** Seat D's six cases, the path-kind test at every site the corpus
+had not named (D4-1): `d4_audit_path_character_device` (`--audit` a link to
+`/dev/null`, an invalid audit input, check 6 `FAIL` on the notice of the key
+in office), `d4_grant_path_character_device` (zero bytes failing `accept`),
+the chain `d4_hop_paths_character_device` (a hop's three paths), and the
+misuse cases `hops_audit_path_is_pipe`, `chain_hops_path_is_pipe` and
+`chain_hops_path_character_device` (`/dev/null` as the hops file, zero bytes
+the audit-input reader refuses). 1084 cases at seed 1 (from 1078; checks
+532, chains 50, misuse 100). `compare-kit2.py` at seed 1, the criterion as
+candidate: zero divergences, zero disagreements (manifest sha256
+`0xb21486526aac54361ab8c105ea312435661d46d3b9ecd029c7dea6882535831d`, bytes
+read `0x25922707f623bfefdd2b3a355c8a5ea602c1ec6ff92ef8fcf095fb5cefda5c79`);
+at seeds 2 to 6 zero and zero (bytes read
+`0xe1924dca16465e866ff26f342c13619d26d82562dc0253f96dc2cc41df0c0c10`,
+`0xfa755923a7656ffba4bb9a7f1cde269f021665bf09a54e97542680965e4f999b`,
+`0x1ee65a348b19aae9b1a782bf470df44b0095404c12ba344511e3e6ebb1a3cb04`,
+`0xfa5c421d069b243d19e98bb3ba62a66feaaa89f5351eb51627819d2b5c8d8fa7`,
+`0xa044aada4cb2ec0ba7946983b21cf2b293d7657a9c13ed4512582784a9b20d06`).
+`bcov.py kit2` at seed 1: 1084 cases, 1441 arms, 155 not both-sided; at
+seeds 2 to 6, 159, 156, 156, 157, 157; the `kit2-py` missed set is the
+round-0 set at every seed. No case of the round-3 corpus moved, and the
+criterion's four files are the round-3 files.
+
+**Closing.** The fold moved no answer of the criterion: prose, six corpus
+cases, the harness's wording and the comparator. The three round-3 programs,
+unchanged, re-measured over the folded corpus: Rust zero divergences and
+zero disagreements at seeds 1 to 6, Node zero, Python zero. By the
+standard's section five part one, items 2, 4, 5, 7 and 8 hold: the previous
+round's programs first-tested at zero and re-measured at zero, the criterion
+at zero against the predictions at six seeds, every closed boundary
+witnessed at every seed, the readers saying the text can be named, and every
+folded sentence read once more with one reading. Item 3 holds by the probes
+above and of rounds 1 to 3 (Rust 5,307 + 2,130 + 2,000 + 1,660 = 11,097
+inputs; Node 4,406 + 3,629 + 3,188 + 2,930 = 14,153; Python 3,600 + 1,499 +
+1,598 + 1,630 = 8,327; 33,577 in all, zero disagreements), and item 6's
+§10.1 count across the revisions of this law stands as the naming section
+records. The revision closes here, and §10.5 is named.
+
+**Not taken.** A bound on the criterion's reading at sixteen mebibytes
+(Rust, Python): it would make the criterion refuse an input it answers today
+and so move an answer, the contract leaves refusal above the bound to each
+candidate, and the corpus holds no such input; for the judge. **For the
+judge.** (i) Whether the harness should oblige every candidate, the
+criterion included, to refuse above sixteen mebibytes, which would end the
+endless-device hang at the cost of one more core change and digest. (ii)
+F4-2: a root that lets an account call for it has, in a book whose `declare`
+asks the caller to be in office and nothing more, handed that account its
+seat; the law names the limit, and a book whose `declare` demanded more
+would be another book. (iii) The round-3 items stand.
+
+### Naming (2026-11-09, revocation noticed on the chain)
+
+On 2026-11-09 §10.5 named the release digest
+`0x5905333068c04ec2c4b096269f8baa0f2864925dc31910ae4e528e0c0899125d`,
+computed by `zikaron-conformance/criterion-digest-kit2.sh` over the four
+files of `zikaron-conformance/kit2-py/` (`zkk2.py`
+`60e786266bbadc278055dad5b16178bee859753dd4c7dbd1ba7231c891bb74a5`,
+`zkk2doc.py`
+`1587474e3f3ecd79d67c249d2e37d4dbf7e734750b6e685c174c52b3f8d8e3ee`,
+`zkk2kit.py`
+`319dc3468be4044c8d4ef5ca83dd09ba48519cce24b180b4f5f42e09cf86a6b1`,
+`zkk2read.py`
+`784636fd41d9c9303e9d4b291d7509da4ac0318e4983bb22fc077a2ff45f1fa4`) and the
+`zikaron/2` digest §10.4 carries,
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a`, named
+in that law's §12.5 on 2026-10-31 and untouched by this revision.
+`zkk2doc.py` and `zkk2kit.py` are the files named on 2026-10-31 byte for
+byte; `zkk2.py` moved (the `--notices` option, the three-member hop,
+`read_file`'s kind test, the hops file read through the audit-input reader)
+and `zkk2read.py` moved (the notice input, the key in office, the member
+path of §7.2 and §7.4) as the rounds above say. The digest supersedes
+`0xa1eca3cb48587edbe35ee238b05608bd67a00af55d9a5c476e9fd950270c788f`, named
+on 2026-10-31 and unnamed by this revision at its round 0. The law's text at
+the naming has sha256
+`d4baa1e3f67ea7975e4c97f344c088814dba954528c339b1e1498bb5b4638a83`. How it
+converged: a round 0 (the judge's plan of 2026-11-09 applied to the
+preamble, §5.1, the new §6.3 and §6.4, §7.1 to §7.5, §9 and §10.5 with the
+eleven readings the record lists, the core, the harness, the predictor, the
+corpus and the new contract, Court `9b832dbf`); a round 1 of eleven seats
+whose five load-bearing items moved answers, folded once (Court `7f36e452`);
+a round 2 of eleven seats whose two load-bearing items moved answers, folded
+once (Court `340fff55`), the contract's two consecutive clean audit rounds
+closing the standard's section five part two gate at the same bytes; a round
+3 of seven seats whose items were prose, corpus and one core correction
+toward the harness contract (the hops file read through the audit-input
+reader), folded once (Court `5fab845e`) and counted as the previous round of
+the next under item 7; and a round 4 of seven seats whose items were prose,
+six corpus cases and the comparator, folded once, after which the three
+round-3 programs, unchanged, read zero divergences and zero disagreements
+over the folded corpus at seeds 1 to 6, closing the revision. The three
+implementers' programs, written afresh from the text at round 1 (the earlier
+programs having been lost with the scratch area), were first-tested
+unchanged at the start of every round and read divergences only on the cases
+the previous fold had moved or added (13, 13 and 14 at round 2; 17, 17 and
+15 at round 3; zero at round 4), and brought to the text read zero at seeds
+1 to 6 in every round; the comparator with the criterion as candidate read
+zero at every seed of every round, hand and code agreeing on every case. The
+kit corpus at seed 1 has 1084 cases. §10.1's fuzzing against the core named,
+the probes of rounds 1 to 4 with the criterion as a black box: Rust 11,097
+inputs (5,307 with 500 reruns, 2,130 with 250, 2,000 with 250, 1,660 with
+300); Node 14,153 (4,406 with 400 reruns, 3,629 with 200, 3,188 with 200,
+2,930 with 200); Python 8,327 (3,600 with 360 reruns and seven directed,
+1,499, 1,598 and 1,630 each rerun every tenth, with 24 device-path probes);
+33,577 in all, zero disagreements, panics or nondeterministic answers, and
+no hang on any input but a character device without end, which the harness
+names as outside the corpus and outside this count; counted, as the namings
+of 2026-10-29, 2026-10-30 and 2026-10-31 count them, with the previous
+revisions' probes against the cores this one descends from, which their
+naming sections carry. `BOUNDARY-AUDIT.md`'s kit2 arms not both-sided, 155
+at seed 1 of 1441, the `kit2-py` missed set that of the revision of
+2026-10-31.
+
+### After the naming: the judge's rulings and the parent's sentence (2026-11-09)
+
+The judge read the items the rounds above left to the judge and ruled on
+2026-11-09 that each stands as the text has it, the law, the contract and
+the core unmoved: the readings the drafting took where the plan left a
+choice; the load-bearing folds beyond the plan (the conviction ahead of the
+gate, a `VOID` notice of the key in office read `UNKNOWN`, the book's root
+ahead of `I`'s and a conflict a `FAIL`, one key acceding to one seat, the
+hops file read through the audit-input reader); the cost of the two tracks
+in the window between a ledger's migration and the book's move; the venue a
+signer names in the member (F-B's residue); the accession form's untested
+sender (F3-3, F4-2: a key whose holder lets another account call for it has
+handed that account its seat by the holder's own act, for which general rule
+4 sets no mechanism); the notice input any sender may enlarge (SEC I-1); the
+sixteen-mebibyte bound a candidate may apply and the criterion does not, a
+character device without end being a path few will ever name; and the three
+smaller readings (a `zikaron/1` grant carrying the member, A-D1, the family
+literal table's place for `at`). The one item that named another text, SEC
+I-3 on `zikaron/2` §9.3's consequence sentence, was taken the same day as a
+textbook revision of that law, which its own record carries (the text's
+sha256 after it,
+`349f8b82ea5be546fb8ebe20215e72ab3a5034ffcef4a136584fdc1b4e525bf6`; the core
+digest §10.4 carries unchanged). This law's text, core, corpus and digest
+are as the naming above left them.
+
+## Textbook revision of 2026-11-16: the logs a check reads
+
+The joint campaign measured on Sepolia that the first reading of a ledger
+grows with the number of its anchors: a caller tests every log the basis
+enumerates against the parent's §9.1 and §9.3, each anchor costing two
+account-state queries, while the result rests on a few of them. The judge
+ruled on 2026-11-16 that the next round builds a fast path for the checks
+that decide admission, and that the text first carries the permission for
+it, a conditional sentence that leaves every predicate as it is.
+
+One bullet was added to §9, after «Chains and clocks.», under the name «A
+check may test only the logs it reads.». A caller that obtained every log
+the completeness rule of `zikaron/2` §9.4 enumerates may hand §7 an audit
+input whose anchor set carries a record only for each log it tested against
+`zikaron/2` §9.1 and §9.3, where no check of §7.2 would take another state
+whichever of the untested logs are anchors and whatever verdicts `zikaron/2`
+§9.3 gives them; the result of §7.3 is the six states and the two bases, so
+the result does not then depend on the logs left untested. Whether that
+holds is decided before §7 runs, from the pile, the hashes the untested logs
+name and the records in hand; where it cannot be so decided, the grant is
+checked on a conforming anchor set or is not checked, so a check that cannot
+decide shows that and starts no audit of its own. For the remark of «Chains
+and clocks.», an anchor whose log was obtained and left untested is in hand.
+The bullet reaches the audit input alone, a notice input being read as §6.3
+says. Such an input serves §7 alone: it is no anchor set of `zikaron/2`
+§9.4, a log it leaves untested is no failure of the scan, and the label, the
+entry count and the lists of a report taken over it are presented as no
+report of the parent's. The bullet names the label beside the entry count
+and the lists, as `galeed.papers/1` §12 names them for its door, by the
+judge's ruling of the same day.
+
+The bullet states no predicate: §6 and §7 are as they were, and so is every
+check's condition. `zikaron/2` and `zikaron.face/1` are untouched; the
+parent's completeness rule binds what a verifier obtains, and the bullet
+names the input it allows as no anchor set of that rule. The core is the one
+§10.5 names: `criterion-digest2.sh` recomputes
+`0x2a6564e126c632c70b51c602b92bdee47ab2a86118b955d32e2dd5c0f1af567a` and
+`criterion-digest-kit2.sh` recomputes
+`0x5905333068c04ec2c4b096269f8baa0f2864925dc31910ae4e528e0c0899125d` over
+`kit2-py` unchanged in every byte; `corpus2/gen.py --seed 1` rebuilds the
+committed corpus byte for byte; `compare2.py` and `compare-kit2.py`, the
+criterion as candidate, read zero divergences and zero disagreements at
+seeds 1 to 6, the bytes read pinned at every seed to the digests this record
+and the record of `zikaron/2` carry; the 69 recordings of
+`zikaron-core/fixtures` replay through `scan-py/scan_replay.py` to their
+expected outputs. No corpus input, prediction or answer moved. The text's
+own sha256 after this revision is
+`0x81ed54fc3ffb9405c2d27e6d763c82449be9edee6bf9501bf82e166ae10d2e69` (before
+it, `0xd4baa1e3f67ea7975e4c97f344c088814dba954528c339b1e1498bb5b4638a83`).

@@ -1,20 +1,5 @@
-//! The audit input: the scan's output plus two fields gives the core's three inputs and the basis.
-//!
-//! `{basis, anchors}` comes from this crate's scan; `root` and `pile` come from the ledger side (the pile is the
-//! storage crate's strict read). Together they are the audit-input shape of `HARNESS2.md`, handed to the core
-//! for the report.
-//!
-//! This module only assembles; it never judges. Every audit conclusion comes from the core's report.
-
 use zikaron::json::{canon_bytes, Value};
 
-/// Assemble the scan fragment and the two ledger-side fields into an audit input.
-///
-/// A public entry point, so it emits a trace mark: a caller that only drives assembly would otherwise look
-/// like it touched only the core.
-///
-/// `fragment` is the output of [`crate::scan::fragment`] (or a byte-identical recording); `pile` uses the
-/// transport spelling of `HARNESS2.md`.
 pub fn assemble(fragment: &Value, root: &str, pile: &[String]) -> Option<Value> {
     crate::seam();
     let anchors = fragment.member("anchors")?.clone();
@@ -27,13 +12,6 @@ pub fn assemble(fragment: &Value, root: &str, pile: &[String]) -> Option<Value> 
     ]))
 }
 
-/// Hand to the core for the report. The only audit outlet: it takes the caller's raw file bytes and returns
-/// the bytes the core writes.
-///
-/// It takes bytes because rewriting a parsed value first would launder what the core must refuse: a leading
-/// zero in an ignored member, a lone surrogate, a BOM or non-UTF-8 would disappear before the core saw them.
-/// The core reads the exact input; the transport reader of this crate serves only the scan side (node answers
-/// are outside the §3 value domain).
 pub fn audit(bytes: &[u8]) -> Vec<u8> {
     crate::seam();
     match zikaron::json::parse_tests_1_3(bytes) {

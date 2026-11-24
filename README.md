@@ -8,7 +8,7 @@
 
 一个面向 zikaron/2 账本法的桌面工作台（zikaron/1 的账本照读、一键升级）。它保管一本签名的、只增不改的内容哈希账本，把账本锚定到以太坊链上，为已记录的证据和作品签发、核验授权，并核验别人交来的东西。一个应用服务两种角色：记录者，记录证据和作品并授予权利；使用方，持有授权并核验收到的东西。
 
-命令行 `zikaron` 提供与窗口相同的账本操作，一个动作一个动词。它读写普通的账本文件夹，以及应用导出的账本镜像和记录包；应用加封保存的本机数据，命令行只在应用的「设置 > 命令行与 AI 控制」里打开「经凭据操作」时，凭这个开关签发的凭据去读写。带 `--home` 时，写入与上链交给正在运行的桌面应用在它自己的数据目录里去做，条目随即出现在窗口里。`zikaron mcp` 让 AI 应用经模型上下文协议（MCP）调用其中的读、写与上链动词，不交出私钥，须在桌面亲手做的也不在内；走的是同样两条路，不另开权限；接入配置在「设置 > 命令行与 AI 控制」的「接入 AI 应用」复制。
+命令行 `zikaron` 提供与窗口相同的账本操作，一个动作一个动词。它读写普通的账本文件夹，以及应用导出的账本镜像和记录包；应用加封保存的本机数据，命令行只在应用的「设置 > 命令行与 AI 控制」里打开「经凭据操作」时，带上在那里为它添的程序钥去读写。带 `--home` 时，写入与上链交给正在运行的桌面应用在它自己的数据目录里去做，条目随即出现在窗口里。`zikaron mcp` 让 AI 应用经模型上下文协议（MCP）调用其中的读、写与上链动词，不交出私钥，须在桌面亲手做的也不在内；走的是同样两条路，不另开权限；接入配置在「设置 > 命令行与 AI 控制」的「接入 AI 应用」复制。
 
 ## 下载
 
@@ -126,9 +126,10 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 |---|---|
 | `crates/zikaron` | zikaron/1 与 zikaron/2 两核：规范字节、条目、签名、审计 |
 | `crates/zikaron-kit` | zikaron.kit/1 与 zikaron.kit/2 两层：文书、载荷、记录包、授权包、授权核验 |
+| `crates/zikaron-face` | zikaron.face/1 的核：名字、五形、钥之同意、带原文的锚、面输入与面表 |
 | `crates/zikaron-store` | 账本的盘上存储（只用标准库） |
-| `crates/zikaron-net` | 传输：到节点与远端档的一趟 HTTP/HTTPS 问答（TLS 配置只此一处），设了代理时经代理，以及系统的代理配置脚本 |
-| `crates/zikaron-anchor` | 链访问：扫描锚、JSON-RPC、发送锚定交易 |
+| `crates/zikaron-net` | 传输：到节点、REST API 与远端档的一趟 HTTP/HTTPS 问答（TLS 配置只此一处），设了代理时经代理，以及系统的代理配置脚本 |
+| `crates/zikaron-anchor` | 链访问：扫描锚、JSON-RPC、REST API（Etherscan、Blockscout）译成同一套问答、发送锚定交易 |
 | `crates/zikaron-cli` | 命令行 `zikaron` |
 | `crates/zikaron-glue` | 披露包与授权文件的读写、账本镜像，以及应用与命令行共用的约定 |
 | `crates/zikaron-seal` | 应用与命令行共用的封存层：每个本机文件的加封、密钥库、数据目录里加封的账本、命令行的凭据 |
@@ -147,7 +148,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 
 ## 法
 
-产品遵循的规则在 `base/docs/zikaron-v2.md`（账本法）和 `base/docs/zikaron-kit-v2.md`（kit 法）；旧法已退场存档（sha256 `6fd0cff2…`、`7a44c4b3…`）；读 0.1.x 账段的 v1 核由 `zikaron/2` §12.6 所嵌摘要 `0xbecf…` 钉，读 0.1.x 文书的 kit/1 核照 `zikaron.kit/2` §10.3 留在产品里。代码注释以 `law §N` 和 `kit law §N` 引用它们。
+产品遵循的规则在 `base/docs/zikaron-v2.md`（账本法）和 `base/docs/zikaron-kit-v2.md`（kit 法）；旧法已退场存档（sha256 `6fd0cff2…`、`7a44c4b3…`）；读 0.1.x 账段的 v1 核由 `zikaron/2` §12.6 所嵌摘要 `0xbecf…` 钉，读 0.1.x 文书的 kit/1 核照 `zikaron.kit/2` §10.3 留在产品里。
 
 ## 许可
 

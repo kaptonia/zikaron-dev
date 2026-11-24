@@ -1,34 +1,9 @@
-//! The "delete" reading convention, built on the open entry types of law §6.9.
-//!
-//! Law §6.9 makes `entryType` an open enumeration: types beyond the seven are fully verified per §4, the body
-//! need only be an object, §4.3 step 12 never fails because of it, and the audit lists it under §8.7's
-//! `UNKNOWN_TYPE` without changing the label. This desk adds one entry type through that opening, as a reading
-//! only: readers that know it (this desk) apply the convention table; other readers list it as an unknown type
-//! per the law. The core, the kit crate and the law text are unchanged.
-//!
-//! The convention table (type literal, body keys, body shape, reading table, production rule) lives in
-//! [`zikaron_glue::retraction`], because deletes have two producers (this desk and the CLI's `zikaron retract`)
-//! that must write and read the same shape. This file only maps this desk's ledger rows ([`Row`]) onto it.
-//!
-//! Reading:
-//!
-//! * Well formed and pointing at a `history` in this ledger that was not already deleted: that entry reads as
-//!   "deleted".
-//! * A repeated delete, a delete of a non-record, one pointing at an entry outside this ledger (including
-//!   other people's ledgers), or a malformed one: the delete entry reads as invalid, with the reason. The
-//!   ledger is never refused, and no error is added to §4.3.
-//!
-//! A deleted record is marked "deleted" in the record list and record bundle list, cannot be the subject of a
-//! new grant, and leaves the anchor queue if not yet anchored. The delete entry itself is queued and anchored
-//! as usual; grants already issued are not affected.
-
 use crate::ledgerx::Row;
 use zikaron_glue::book::Kind as EntryType;
 use zikaron_glue::retraction as convention;
 
 pub use convention::{body, shape_ok, Invalid, Reading, ENTRY_TYPE, SUBJECT};
 
-/// How a row of this desk's ledger table looks to the convention.
 pub fn line(r: &Row) -> convention::Line {
     convention::Line {
         id: r.id.clone(),
@@ -40,41 +15,35 @@ pub fn line(r: &Row) -> convention::Line {
     }
 }
 
-/// The rows as the convention's lines: what every writing rule over this ledger reads (`zikaron_glue::retraction`,
-/// `revocation`, `annotation`).
 pub fn lines(rows: &[Row]) -> Vec<convention::Line> {
     rows.iter().map(line).collect()
 }
 
-/// Whether this row is a delete-convention entry.
 pub fn is_retraction(row: &Row) -> bool {
     convention::is_retraction(row.kind, &row.facts.raw_type)
 }
 
-/// How many retractions of the old segment the ledger holds: `zikaron/1` named no such type, so its report lists
-/// them among unknown types, and this desk recognizes them as its own.
 pub fn old_retractions(rows: &[Row]) -> usize {
     rows.iter().filter(|r| r.law == zikaron_glue::book::Law::One && is_retraction(r)).count()
 }
 
-/// Read a ledger with the convention table.
 pub fn read(rows: &[Row]) -> Reading {
     convention::read(&lines(rows))
 }
 
-/// The valid delete pairs: (delete entry id, deleted entry id).
+pub fn deleted_by(rows: &[Row], reading: &Reading, id: &str) -> Option<u64> {
+    let (_, (pos, by)) = reading.deleted.iter().find(|(k, _)| k.eq_ignore_ascii_case(id.trim()))?;
+    Some(rows.iter().find(|r| r.id.eq_ignore_ascii_case(by)).map(|r| r.seq).unwrap_or(*pos & ((1u64 << 62) - 1)))
+}
+
 pub fn pairs(rows: &[Row]) -> Vec<(String, String)> {
     read(rows).deleted.into_iter().map(|(subject, (_, retraction))| (retraction, subject)).collect()
 }
 
-/// Production rule (from the convention table): whether this ledger can delete `subject` now. On success,
-/// returns that record's id.
 pub fn may_retract(rows: &[Row], subject: &str) -> Result<String, Invalid> {
     convention::may_retract(&lines(rows), subject)
 }
 
-/// Whether this record (content hash) is deleted in this ledger: it has records, and every one is deleted.
-/// Having no record at all (someone else's record, a relicense's upstream) does not count as deleted.
 pub fn work_deleted(rows: &[Row], work: &str) -> bool {
     let histories: Vec<String> = rows.iter().filter(|r| r.kind == EntryType::History && r.work.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(work.trim()))).map(|r| r.id.clone()).collect();
     convention::work_deleted(&lines(rows), &histories)
@@ -107,8 +76,19 @@ mod tests {
         format!("0x{}", format!("{n:02x}").repeat(32))
     }
 
-    /// A valid delete deletes its target; repeated, non-record, outside-ledger and malformed deletes read as
-    /// invalid, and none of them refuses the ledger.
+    #[test]
+    fn a_deletion_is_named_by_the_deleting_entrys_seq() {
+        let rows = vec![
+            row(0, EntryType::Genesis, EntryType::Genesis.as_str(), &h(1), None, false),
+            row(1, EntryType::History, EntryType::History.as_str(), &h(2), None, false),
+            row(7, EntryType::Retraction, ENTRY_TYPE, &h(4), Some(&h(2)), true),
+        ];
+        let reading = read(&rows);
+        assert_eq!(reading.deleted.get(&h(2)).map(|x| x.0), Some((1u64 << 62) + 7), "the reading orders by the one list");
+        assert_eq!(deleted_by(&rows, &reading, &h(2)), Some(7), "the page names #7");
+        assert_eq!(deleted_by(&rows, &reading, &h(4)), None, "an entry not deleted names none");
+    }
+
     #[test]
     fn the_reading_table_holds() {
         let rows = vec![

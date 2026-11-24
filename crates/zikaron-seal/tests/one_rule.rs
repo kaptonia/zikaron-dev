@@ -1,8 +1,3 @@
-//! The judgements every road that writes or exports from a home asks, laid in this crate once: what a
-//! delete does to the queue (`Queue::retracting`), whether a grant may be issued (`terms::may_grant`), what a grant
-//! package carries from its home (`terms::package_parts`), which original it delivers (`records::take`), and how a
-//! plain export is listed and the kits index read (`exports::listed`, `exports::index_at`).
-
 use zikaron::json::Value;
 use zikaron_glue::book::{self, Law};
 use zikaron_seal::queue::{Queue, Step};
@@ -25,7 +20,6 @@ fn h32(b: u8) -> String {
     format!("0x{}", format!("{b:02x}").repeat(32))
 }
 
-/// One `zikaron/2` entry by `A`, after `prev`.
 fn entry(kind: &str, seq: u64, prev: Option<&[u8]>, body: Value) -> Vec<u8> {
     let prev = prev.map(|p| zikaron::hexfmt::encode(&book::entry_id(p)));
     let sealed = book::seal::<()>(Law::Two, &addr(&A), kind, seq, prev.as_deref(), body, |pre, domain| {
@@ -54,9 +48,6 @@ fn grant(seq: u64, prev: &[u8], work: &str, window: (u64, u64)) -> Vec<u8> {
     entry("grant", seq, Some(prev), obj(&[("grantee", s(&format!("0x{}", "33".repeat(20)))), ("terms", s(&h32(0x55))), ("window", obj(&[("from", Value::Int(window.0)), ("to", Value::Int(window.1))])), ("work", s(work))]))
 }
 
-/// A record published (in flight, or in the last self-audit's anchored set) has its delete queued; one this queue holds
-/// and no audit names stays on this machine with its delete; one nobody can tell about, where the home anchors, is
-/// refused; and the record leaves the queue unless a transaction of it is in flight.
 #[test]
 fn what_a_delete_does_to_the_queue_is_one_rule() {
     let (r, d) = (h32(1), h32(2));
@@ -78,8 +69,6 @@ fn what_a_delete_does_to_the_queue_is_one_rule() {
     assert!(flying.publish && !flying.drop, "in flight: published, and left to finish");
 }
 
-/// A grant of a deleted work is withheld; one whose window overlaps an exclusive grant of the same work is withheld by
-/// that grant's id; not exclusive, revoked or apart, it goes.
 #[test]
 fn a_grant_is_withheld_by_one_gate() {
     use zikaron_seal::terms::{may_grant, Record, Withheld};
@@ -89,15 +78,15 @@ fn a_grant_is_withheld_by_one_gate() {
     let first = grant(2, &h, &work, (100, 200));
     let pile = vec![g.clone(), h.clone(), first.clone()];
     let exclusive = vec![Record { grant: id(&first), terms: h32(0x55), exclusive: true, doc: None, name: None }];
-    assert_eq!(may_grant(&pile, &exclusive, &work, Some((150, 300))), Err(Withheld::Clash(vec![id(&first)])), "overlapping an exclusive grant");
-    assert_eq!(may_grant(&pile, &exclusive, &work, Some((201, 300))), Ok(()), "apart");
-    assert_eq!(may_grant(&pile, &[], &work, Some((150, 300))), Ok(()), "not exclusive (a plain folder keeps no record)");
+    assert_eq!(may_grant(&pile, &exclusive, &work, Some((150, 300)), None), Err(Withheld::Clash(vec![id(&first)])), "overlapping an exclusive grant");
+    assert_eq!(may_grant(&pile, &exclusive, &work, Some((201, 300)), None), Ok(()), "apart");
+    assert_eq!(may_grant(&pile, &[], &work, Some((150, 300)), None), Ok(()), "not exclusive (a plain folder keeps no record)");
+    assert_eq!(may_grant(&pile, &exclusive, &work, Some((100, 200)), Some(&id(&first).to_ascii_uppercase())), Ok(()), "standing in for it");
+    assert_eq!(may_grant(&pile, &exclusive, &work, Some((100, 200)), Some(&h32(0x77))), Err(Withheld::Clash(vec![id(&first)])), "standing in for another");
     let gone = entry("retraction", 3, Some(&first), zikaron_glue::retraction::body(&id(&h), ""));
-    assert_eq!(may_grant(&[g, h, first, gone], &[], &work, None), Err(Withheld::Deleted), "every record of the work deleted");
+    assert_eq!(may_grant(&[g, h, first, gone], &[], &work, None, None), Err(Withheld::Deleted), "every record of the work deleted");
 }
 
-/// A grant package from a home carries each hop's kept terms, where the home anchors, its last self-audit's anchors and
-/// its publish address.
 #[test]
 fn a_grant_package_carries_its_home_by_one_assembly() {
     let g = entry("genesis", 0, None, obj(&[("statement_md", s("开端"))]));
@@ -108,15 +97,13 @@ fn a_grant_package_carries_its_home_by_one_assembly() {
     let ground = zikaron_seal::ground::Ground { chain_id: Some(7), registry: Some([0x11; 20]), from_block: 3, publish: Some("https://example.org/p/".into()), ..Default::default() };
     let last = zikaron_seal::lastaudit::Anchored { rows: vec![(id(&g), (7, h32(9)))], at: 1, whole: true };
     let terms = |hid: &str| -> Result<Option<(String, Vec<u8>)>, ()> { Ok((hid == id(&first)).then(|| ("terms/t.txt".to_string(), b"t".to_vec()))) };
-    let p = zikaron_seal::terms::package_parts(&[first.clone()], &pile, &pile, "code".into(), terms, &ground, Some(&last)).expect("parts");
+    let p = zikaron_seal::terms::package_parts(&[first.clone()], &pile, &pile, &[], "code".into(), terms, &ground, Some(&last)).expect("parts");
     assert_eq!(p.publish.as_deref(), Some("https://example.org/p/"), "the publish address");
     assert_eq!(p.terms.len(), 1, "the kept terms");
     assert_eq!(p.anchors.len(), 1, "the last self-audit's anchors");
     assert_eq!(p.anchored_on.as_ref().map(|a| (a.chain_id, a.from_block)), Some((7, 3)), "where it anchors");
 }
 
-/// The original a grant package delivers is the first place the index lists that still holds the work; places listed
-/// before it that do not are left out.
 #[test]
 fn the_original_is_taken_by_one_rule() {
     let dir = std::env::temp_dir().join(format!("zk-take-{}", std::process::id()));
@@ -139,8 +126,6 @@ fn the_original_is_taken_by_one_rule() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A plain export is listed by its place, a row at the same place replaced; a kits index that does not read is refused,
-/// never read as none.
 #[test]
 fn a_plain_export_is_listed_and_the_index_read_by_one_rule() {
     use zikaron_seal::exports::{index_at, listed, Kind};

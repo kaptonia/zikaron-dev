@@ -1,8 +1,3 @@
-//! A refresh keeps what is shown until the new reading is in hand: the ledger table stays drawn while it is read
-//! again ("not read" belongs only to a table never read), and the ledger's state keeps its last conclusion while
-//! a new report waits for the table read for its lamps (it is judged only from one generation, never from a new
-//! report and an old table or the other way round). Read frame by frame over the window's own pages.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -15,8 +10,6 @@ use zikaron_ui::egui;
 
 type Frame = Vec<String>;
 
-/// Every frame's texts, as the window drew them (egui's output hook on the probe's own context); after `hold`
-/// frames it lets the held table read go.
 struct Capture {
     frames: Arc<Mutex<Vec<Frame>>>,
     hold: usize,
@@ -59,9 +52,6 @@ fn settle(shell: &mut Shell) {
     shell.drain();
 }
 
-/// A home whose ledger was moved to the new law: the old segment a first entry, a record, that record deleted
-/// here (a type the old law does not know, which this desk recognizes as its own deletion) and the succession
-/// closing it, then the new law's first entry continuing it; its table read.
 fn a_home(tag: &str) -> Shell {
     use zikaron_glue::book::{self, Law};
     super::vault_open();
@@ -98,13 +88,10 @@ fn a_home(tag: &str) -> Shell {
     shell
 }
 
-/// A report of this ledger with nothing wrong but the one deletion the core does not know (`UNKNOWN_TYPE`, which
-/// this desk counts as its own), landed as an audit pass lands.
 fn land_a_report(shell: &mut Shell) {
     land_a_report_naming(shell, zikaron::v2::tokens::Key::UnknownType);
 }
 
-/// As [`land_a_report`], the one item it names being `item`.
 fn land_a_report_naming(shell: &mut Shell, item: zikaron::v2::tokens::Key) {
     use zikaron::json::Value;
     let entries = shell.rows.as_ref().map(|(r, _)| r.len()).unwrap_or(0);
@@ -115,23 +102,19 @@ fn land_a_report_naming(shell: &mut Shell, item: zikaron::v2::tokens::Key) {
         broken: false,
         entries,
         report,
-        unanswered: Vec::new(),
+        unanswered: Vec::new(), unproven: Vec::new(),
         asked: 1,
         single_source: true,
         fragment: app::auditx::empty_fragment(),
+        recounted: false,
     };
     assert_eq!(shell.tasks.spawn(Kind::Audit, move || Ok(done)), app::task::Spawned::Started);
     settle(shell);
 }
 
-/// The probe settles this many frames (0.1 s apart) before its own steps: by then the page's entrance is over.
 const SETTLE: usize = 5;
-/// Frames the table's new reading is held back, from the first.
 const HELD: usize = 20;
 
-/// Draw `place` frame by frame from now with the table's new reading in flight and held back for the first
-/// `HELD` frames (it is the current table read again, at the current generation, so it lands as any read does),
-/// then let go; each frame's texts and the shell.
 fn frames(mut shell: Shell, place: Place, n: usize) -> (Shell, Vec<Frame>) {
     let release = Arc::new(AtomicBool::new(false));
     let (rows, strays) = shell.rows.clone().expect("a table held");
@@ -141,7 +124,7 @@ fn frames(mut shell: Shell, place: Place, n: usize) -> (Shell, Vec<Frame>) {
         while !go.load(Ordering::SeqCst) {
             std::thread::yield_now();
         }
-        Ok(Done::Ledger { rows, strays, handed, office: None, upgrade, r#gen })
+        Ok(Done::Ledger { rows, strays, handed, office: None, upgrade, upgrade_read: false, seats: Default::default(), faces: Default::default(), places: Default::default(), r#gen })
     });
     assert_eq!(started, app::task::Spawned::Started);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -151,8 +134,6 @@ fn frames(mut shell: Shell, place: Place, n: usize) -> (Shell, Vec<Frame>) {
     let steps = (0..n).map(|_| (0.1, Vec::new())).collect();
     let (mut shell, _) = app::window::probe_shell_input(&ctx, shell, place, steps, 1180.0, 760.0);
     settle(&mut shell);
-    // The window's own clock may have started another read meanwhile (it looks at the disk), which leaves the
-    // held one behind; what is current is read once more, as the next frame would.
     if !shell.rows_current() {
         let _ = apply(&mut shell, Action::ReadLedger);
         settle(&mut shell);
@@ -163,8 +144,6 @@ fn frames(mut shell: Shell, place: Place, n: usize) -> (Shell, Vec<Frame>) {
 
 const LEDGER: Place = Place::View(View::Log, 0);
 
-/// The table stays drawn while it is read again: every frame from the refresh on shows the entry count, and the
-/// new reading lands.
 #[test]
 fn a_refreshed_table_is_drawn_until_the_new_reading_lands() {
     if super::alone_in(module_path!(), "a_refreshed_table_is_drawn_until_the_new_reading_lands") {
@@ -184,8 +163,6 @@ fn a_refreshed_table_is_drawn_until_the_new_reading_lands() {
     assert!(shell.rows_current(), "the new reading landed");
 }
 
-/// The ledger's state holds its conclusion while a new report waits for its table: no frame says "problems",
-/// though the report alone (with no table of its generation) would count this desk's own deletion as unknown.
 #[test]
 fn the_ledger_state_holds_its_conclusion_while_a_new_report_is_paired() {
     if super::alone_in(module_path!(), "the_ledger_state_holds_its_conclusion_while_a_new_report_is_paired") {
@@ -196,7 +173,6 @@ fn the_ledger_state_holds_its_conclusion_while_a_new_report_is_paired() {
     let _ = apply(&mut shell, Action::ReadLedger);
     settle(&mut shell);
     assert_eq!(shell.ledger_ok, Some(true), "judged from one generation: the deletion is this desk's own");
-    // A second pass lands: the table goes stale, and the state is judged again once its table is read.
     land_a_report(&mut shell);
     assert!(!shell.rows_current(), "the table waits for its new reading");
     assert_eq!(shell.ledger_ok, Some(true), "the last conclusion stands meanwhile");
@@ -212,8 +188,6 @@ fn the_ledger_state_holds_its_conclusion_while_a_new_report_is_paired() {
     }
 }
 
-/// A problem the report names by itself is judged the moment the report lands, without waiting for its table;
-/// a report about an older ledger (an entry written while it ran) is not paired with a table of the newer one.
 #[test]
 fn a_report_is_judged_on_what_it_says_alone_and_never_against_a_newer_ledger() {
     if super::alone_in(module_path!(), "a_report_is_judged_on_what_it_says_alone_and_never_against_a_newer_ledger") {
@@ -224,9 +198,9 @@ fn a_report_is_judged_on_what_it_says_alone_and_never_against_a_newer_ledger() {
     let _ = apply(&mut shell, Action::ReadLedger);
     settle(&mut shell);
     assert_eq!(shell.ledger_ok, Some(true));
-    // Asked at this mark; the ledger moves on before the report lands.
     shell.audit_asked = Some(shell.book_mark);
     shell.book_changed();
+    shell.count_here();
     land_a_report(&mut shell);
     assert_ne!(shell.audit.as_ref().map(|a| a.mark), Some(shell.book_mark));
     shell.ledger_ok = None;
@@ -234,15 +208,12 @@ fn a_report_is_judged_on_what_it_says_alone_and_never_against_a_newer_ledger() {
     settle(&mut shell);
     assert!(shell.rows_current(), "the table of the report's generation landed");
     assert_eq!(shell.ledger_ok, None, "an older ledger's report is not counted against the newer table");
-    // A report naming a missing entry: a problem before its table is read.
     shell.audit_asked = None;
     land_a_report_naming(&mut shell, zikaron::v2::tokens::Key::Missing);
     assert!(!shell.rows_current(), "its table not read yet");
     assert_eq!(shell.ledger_ok, Some(false), "judged on the report alone");
 }
 
-/// A home whose ledger holds old-law entries alone (a first entry and a record, not moved): it has its root, so
-/// the wizard's ledger step is done; a write is refused by name and not one byte of the ledger moves.
 #[test]
 fn a_ledger_not_moved_has_its_root_and_takes_no_new_entry() {
     if super::alone_in(module_path!(), "a_ledger_not_moved_has_its_root_and_takes_no_new_entry") {
@@ -279,4 +250,42 @@ fn a_ledger_not_moved_has_its_root_and_takes_no_new_entry() {
     };
     assert_eq!(f.which(), Some(app::fault::Known::NotMoved), "{} · {}", f.said(), f.tail());
     assert_eq!(ledger.pile().expect("the pile").items.len(), before, "not one entry landed");
+}
+
+#[test]
+fn an_upgrade_step_queues_without_the_send_card() {
+    if super::alone_in(module_path!(), "an_upgrade_step_queues_without_the_send_card") {
+        return;
+    }
+    use zikaron_glue::book::Law;
+    super::vault_open();
+    let ctx = egui::Context::default();
+    let mut shell = Shell::boot(zikaron_ui::skin::dress(&ctx));
+    shell.reread_vault();
+    let base = std::env::temp_dir().join(format!("zk-upgrade-step-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("home");
+    super::seated(&mut shell, &root);
+    assert!(matches!(apply(&mut shell, Action::OpenHome { root: root.display().to_string() }), Applied::Homed { .. }));
+    settle(&mut shell);
+    let secret = app::key::load(app::register::account_now().ok().flatten().as_deref()).expect("the vault").expect("a key");
+    let ledger = shell.home.as_ref().expect("a home").ledger().expect("its ledger");
+    let st = |x: &str| zikaron::json::Value::Str(x.to_string());
+    let g = app::entryx::seal_under(Law::One, &secret, "genesis", 0, None, zikaron::json::Value::Obj(vec![("statement_md".into(), st("old"))])).expect("sealed");
+    ledger.append(&zikaron_store::EntryName::parse(g.id.trim_start_matches("0x")).expect("a name"), &g.bytes).expect("laid");
+    assert!(matches!(apply(&mut shell, Action::OpenHome { root: root.display().to_string() }), Applied::Homed { .. }));
+    settle(&mut shell);
+    shell
+        .commit_settings(|s| {
+            s.chain_id = Some(31337);
+            s.registry = Some(app::key::Address([0x11; 20]));
+            s.endpoints = vec!["31337=http://127.0.0.1:9".into()];
+            s.auto_anchor = true;
+        })
+        .expect("the settings");
+    shell.endpoints = app::chainx::nodes_of(&shell.settings);
+    shell.upgrade = Some(app::upgradex::Stage::Anchor { owed: 1 });
+    let (shell, up) = app::window::probe_upgrade_step(shell);
+    assert!(!shell.queue.items.is_empty(), "the step queued what it owes: {:?}", shell.faults);
+    assert!(!up, "and no send card came up");
 }

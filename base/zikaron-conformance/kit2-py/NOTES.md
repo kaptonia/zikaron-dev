@@ -108,5 +108,62 @@ token carries, or `null` for `E_BADGE_PREFIX`, `E_BADGE_CAP`,
 
 A file that cannot be read; a `kit-verify` or `grant-package` argument that
 is neither a directory nor a regular file; `badge-encode` with no path; a
-`--now` outside the integer universe; a `hops.json` that is not an array of
-`{grant, audit}`.
+`--now` outside the integer universe; a `hops.json` that the audit-input reader
+(`zk2audit.load_input`) refuses or that is not an array of `{grant, audit,
+notices}` objects; a `--notices` path, or a hop path, that
+cannot be opened, a path holding U+0000 or a lone surrogate among them.
+
+## 9. The notice input, and a grant carrying a revocation member
+
+`load_notices` reads a notices file with the parent's `load_input` (UTF-8,
+no repeated member name, §3.2 integers, no fractions) and then decides §6.3:
+exactly `basis`, `revocations`, `accessions`; the basis's six members and
+two range rules; each record's closed member set, forms, chain equal to the
+basis's, block inside its range, and a position `(blockNumber, txIndex,
+logIndex)` spelled at most once per array. Any failure is `NoNotice`, the
+invalid notice input, read as `null` by every check and written as `null` in
+`notices`. The records are kept sorted by position.
+
+`revocation_member` reads the grant's body: the key present is the member
+carried, whatever its value; well-formed is an object of exactly `chain`
+(an int, which the canonical bytes already bound to §3.2's universe) and
+`at` (hex20). `applies` compares the basis's `chainId` and
+`revocationContract` to the member. The root the book is read under
+(`book_root`) is, in order, the `root` of the least-positioned book record
+whose `to` is the author, where the notice input applies and holds one; the
+view's root where the audit input is valid; the grant's `ledger` where
+hex20; its author. `in_office_at_position` and
+`in_office_at_block` walk the sorted book records of that root and take the
+`to` of the last one strictly before, the root where none.
+
+`_member_checks` decides checks 2, 3, 4 and 6 for such a grant and
+`grant_check` runs check 5 as for any grant: check 2 passes where some byte string of the new segment passing §4.3
+(`View.seg_entries`) is a `genesis` whose author is the segment's seed
+(`View.seed`), timely or not, is `UNKNOWN` otherwise, `FAIL` on
+`BROKEN_CHAIN`; the standing records are read from `view.anchors`, the
+anchor set as the audit received it (`Result.anchors` of the embedded core,
+before its §8.1 trim), on the member's chain, of the grant's `entry_id`,
+counted, at or below the notice basis's `toBlock`, whose sender is in
+office at their block; check 3 first convicts (`FAIL`) a grant that check 2 passed, that the
+table's check 3 fails (neither a ledger entry nor `RETIRED`, and not a
+`zikaron/1` entry under an uncontinued audit: `EXCLUDED` of either
+segment, or `MALFORMED` outside the old segment) and whose author no book
+lineage seats (no book read where the notice input does not apply), then
+is `UNKNOWN` where the notice input does not apply, `FAIL` where the
+view's root differs from the root `book_root` derives, `PASS` where some
+standing record's sender is the author, `FAIL` where standing records exist
+and none is, `UNKNOWN` otherwise; check 4 is `PASS` iff a standing record exists;
+check 6 walks the notice records naming the grant in position order,
+skipping those whose sender is out of office at their position, `FAIL` at
+the first counted one, `UNKNOWN` where only `UNPROVEN` or `VOID` ones by a
+key in office remain, `PASS` where none. Check 3's conviction is gated by
+check 2 alone, the rest of checks 3 and 4 by check 2 and by the notice
+input applying; check 6 by the latter alone.
+`ledger_link` compares the root `book_root` derives for the downstream
+grant, the book's for its author where the notice input names one, the
+view's where one is valid, and the grant's `ledger` or author otherwise;
+with no valid view it is unknown unless the grant carries the member and
+the notice input applies to it. `read_file` in `zkk2.py` stats the path
+first and treats anything but a regular file or a character device, and
+every failure to open (`OSError`, `ValueError`, `UnicodeError`), as
+misuse, exit 2.

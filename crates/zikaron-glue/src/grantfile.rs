@@ -1,67 +1,33 @@
-//! Grant packages and the grant files of 0.1.x, read and written in one place for the app and the CLI.
-//!
-//! A grant package (`zikaron.kit/2` §5) is a record kit in the one-file form ([`crate::container`]) whose `files/`
-//! carry the grant code (`files/zikaron-grant.txt`), the terms documents (`files/terms/…`), a publish pointer
-//! (`files/publish.txt`) and, where delivered, the originals the grant is over (`contents`); whose `entries/` carry
-//! every hop of the grant chain and the issuer's ledger; and whose manifest's `root` names the ledger root of the
-//! first hop's issuer. Every grant package this program writes is one of these ([`build`]). A grant file of 0.1.x
-//! (a `zikaron.kit/1` kit of the same layout, read only) still opens. This module decides nothing itself: kit
-//! validity, the package's verdict (§5.2), grant code decoding and whether every named hop is carried are the kit
-//! cores' answers, passed on unchanged.
-
-/// The grant code text file in the bundle (under `files/`).
 pub const CODE_FILE: &str = "zikaron-grant.txt";
-/// The publish address pointer file (under `files/`).
 pub const PUBLISH_FILE: &str = "publish.txt";
-/// The terms folder (under `files/`, and in a home's kits folder).
 pub const TERMS_ROOM: &str = "terms";
 
-/// Which law the package was read under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
-    /// A grant package (`zikaron.kit/2` §5).
     Package,
-    /// A grant file of 0.1.x (`zikaron.kit/1`, read only).
     File,
 }
 
-/// An opened grant package (or grant file of 0.1.x).
 #[derive(Clone, Debug)]
 pub struct Opened {
     pub form: Form,
-    /// The grant chain, from the root (the segment order in the grant code).
     pub hops: Vec<Vec<u8>>,
-    /// Every entry in the bundle that passes the core (each chain hop and the issuer's ledger).
     pub ledger: Vec<Vec<u8>>,
-    /// Terms documents: (path under `files/`, bytes).
     pub terms: Vec<(String, Vec<u8>)>,
-    /// Publish address pointer (when present).
     pub publish: Option<String>,
-    /// The ledger root of the first hop's issuer (§5.2 `GP_OK` `root`); `None` for a grant file of 0.1.x.
     pub root: Option<String>,
-    /// The originals the package delivers (`contents`: content, path), each over the grant's work (§5.2 step 6).
     pub contents: Vec<(String, String)>,
-    /// The bundle id (`doc_id` of the manifest, `0x` and sixty-four hex digits).
     pub kit_id: String,
-    /// How many items in the bundle (including the manifest).
     pub files: usize,
 }
 
-/// Why a grant package did not open, with the refusing layer's answer unchanged.
 #[derive(Debug)]
 pub enum Refused {
-    /// The single-file bundle shape (this crate's own format): its code and subject.
     Shape(crate::container::Bad),
-    /// The kit core's verdict on the kit inside, and its subject.
     Kit(String, Option<String>),
-    /// No grant code file in the bundle (its path).
     NoCode(String),
-    /// The kit core refused the grant code.
     Code(zikaron_kit::v2::doc::DecodeReject),
-    /// The kit core found a hop of the grant code that the bundle does not carry (its entry id).
     Uncarried(String),
-    /// A grant package's own verdict (`zikaron.kit/2` §5.2: `E_GP_NO_CODE`, `E_GP_ROOT`, `E_GP_UNCARRIED` with the
-    /// hop's entry id, `E_GP_CONTENT` and `E_GP_TERMS` with the path) and its subject.
     Package(String, Option<String>),
 }
 
@@ -69,16 +35,12 @@ fn under(rel: &str) -> String {
     format!("{}/{rel}", crate::names::FILES_DIR)
 }
 
-/// Open a grant package's bytes (or a grant file's of 0.1.x), under the law its manifest names.
 pub fn open(bytes: &[u8]) -> Result<Opened, Refused> {
     crate::seam_v2();
     let pairs = crate::container::decode(bytes).map_err(Refused::Shape)?;
     open_pairs(&pairs)
 }
 
-/// What a package asked to carry its work's original names as left out: the places listed and not taken; where it
-/// delivered nothing and no place is listed (the index of signed files lists no folder), the work itself. Asked and
-/// not delivered is never said by silence.
 pub fn left_out(work: &str, delivered: bool, places: Vec<String>) -> Vec<String> {
     if delivered || !places.is_empty() {
         places
@@ -87,14 +49,10 @@ pub fn left_out(work: &str, delivered: bool, places: Vec<String>) -> Vec<String>
     }
 }
 
-/// Whether an enumeration carries a grant code (`files/zikaron-grant.txt`): a grant package, to be read as one
-/// ([`open_pairs`]), rather than a record package.
 pub fn is_package(pairs: &[(String, Vec<u8>)]) -> bool {
     pairs.iter().any(|(p, _)| *p == under(CODE_FILE))
 }
 
-/// Open a grant package given as an enumeration (a folder walked, one file read, a package opened from its seal),
-/// under the law its manifest names.
 pub fn open_pairs(pairs: &[(String, Vec<u8>)]) -> Result<Opened, Refused> {
     crate::seam_v2();
     let pairs = pairs.to_vec();
@@ -141,10 +99,23 @@ pub fn open_pairs(pairs: &[(String, Vec<u8>)]) -> Result<Opened, Refused> {
     Ok(Opened { form, hops, ledger, terms, publish, root, contents, kit_id, files: pairs.len() })
 }
 
-/// A grant package's verdict (`zikaron.kit/2` §5.2) as one of [`Refused`], or its id, root and `contents` rows.
-/// Every `E_GP_*` verdict is [`Refused::Package`] under its own name (the two names a grant file of 0.1.x answers
-/// with, [`Refused::NoCode`] and [`Refused::Uncarried`], are that reading's alone); a kit verdict is
-/// [`Refused::Kit`], a badge token [`Refused::Code`] (read again below for its index).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Granted {
+    pub id: String,
+    pub work: String,
+}
+
+pub fn granted(pairs: &[(String, Vec<u8>)]) -> Option<Granted> {
+    let o = open_pairs(pairs).ok()?;
+    let read: Vec<crate::book::Entry> = o.hops.iter().map(|h| crate::book::check(h).ok()).collect::<Option<_>>()?;
+    let work_of = |e: &crate::book::Entry| e.body.member(crate::names::Field::Work.as_str()).and_then(zikaron::json::Value::as_str).map(str::to_ascii_lowercase);
+    let work = work_of(read.first()?)?;
+    if read.iter().any(|e| work_of(e).as_deref() != Some(work.as_str())) {
+        return None;
+    }
+    Some(Granted { id: read.last()?.id_hex(), work })
+}
+
 fn package_verdict(en: &zikaron_kit::v2::kit::Enumeration) -> Result<(Form, String, Option<String>, Vec<(String, String)>), Refused> {
     use zikaron::json::Value;
     use zikaron_kit::v2::tokens::GpToken;
@@ -172,7 +143,6 @@ fn package_verdict(en: &zikaron_kit::v2::kit::Enumeration) -> Result<(Form, Stri
     if verdict.starts_with("E_KIT") {
         return Err(Refused::Kit(verdict, subject));
     }
-    // A badge token: decoded again below by the same core, which names it with its index.
     let code = en.get(&under(CODE_FILE)).cloned().unwrap_or_default();
     let trimmed: Vec<u8> = code.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
     match zikaron_kit::v2::doc::badge_decode(&trimmed) {
@@ -181,40 +151,29 @@ fn package_verdict(en: &zikaron_kit::v2::kit::Enumeration) -> Result<(Form, Stri
     }
 }
 
-/// What a grant package carries ([`build`]).
 #[derive(Default)]
 pub struct Parts {
-    /// The grant chain, from the root.
     pub hops: Vec<Vec<u8>>,
-    /// The issuer's ledger (every entry this program holds of it), carried beside the hops.
     pub ledger: Vec<Vec<u8>>,
-    /// The ledger root of the first hop's issuer (the manifest's `root`, §5.1).
     pub root: Option<String>,
-    /// The grant code text (`badge` of the hops).
     pub code: String,
-    /// Terms documents: (path under `files/`, under [`TERMS_ROOM`]; bytes).
     pub terms: Vec<(String, Vec<u8>)>,
     pub publish: Option<String>,
-    /// The original the grant is over, when delivered: a file (its name, bytes) or a directory (its name, its files
-    /// by path in it), put in as every package puts originals ([`crate::kitnames`]).
     pub original: Option<Original>,
     pub anchored_on: Option<crate::anchoredon::AnchoredOn>,
     pub anchors: Vec<crate::pack::Anchor>,
+    pub upstream: Vec<Vec<Vec<u8>>>,
 }
 
-/// An original a grant package delivers.
 pub enum Original {
     File(String, Vec<u8>),
     Dir(String, Vec<(String, Vec<u8>)>),
 }
 
-/// A grant package's bundle: the hops and the issuer's ledger as entries, the grant code, terms, publish pointer and
-/// original as files, the root and anchoring as the manifest names them. Written by [`crate::pack`], which lays it
-/// out and self-verifies it as a kit; [`check_built`] judges it again as a package.
 pub fn build(p: Parts) -> Result<crate::pack::Bundle, String> {
     crate::seam_v2();
     let mut entries: Vec<Vec<u8>> = p.hops.clone();
-    for b in p.ledger {
+    for b in carried(&p.hops, &p.ledger, &p.upstream) {
         if !entries.contains(&b) {
             entries.push(b);
         }
@@ -241,8 +200,35 @@ pub fn build(p: Parts) -> Result<crate::pack::Bundle, String> {
     Ok(b)
 }
 
-/// The ledger root of a chain's first hop's issuer (kit/2 §5.1, §7.1): the root of `ledger` when the hop is in it;
-/// else the hop's `ledger` member; else its author. The one reading both ends name a package's `root` by.
+pub fn carried(hops: &[Vec<u8>], ledger: &[Vec<u8>], upstream: &[Vec<Vec<u8>>]) -> Vec<Vec<u8>> {
+    let mine: Vec<&Vec<u8>> = hops.iter().filter(|h| ledger.contains(h) && crate::notices::carries(h)).collect();
+    let mut out = if mine.is_empty() { ledger.to_vec() } else { spine_beside(&mine, ledger) };
+    for h in hops.iter().filter(|h| !ledger.contains(h) && crate::notices::carries(h)) {
+        for theirs in upstream.iter().filter(|p| p.contains(h)) {
+            for b in spine_beside(&[h], theirs) {
+                if !out.contains(&b) {
+                    out.push(b);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn spine_beside(mine: &[&Vec<u8>], ledger: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let read: Vec<(usize, crate::book::Entry)> = ledger.iter().enumerate().filter_map(|(i, b)| crate::book::check(b).ok().map(|e| (i, e))).collect();
+    let mut take: Vec<usize> = read.iter().filter(|(_, e)| mine.iter().any(|h| **h == e.bytes)).map(|(i, _)| *i).collect();
+    let named: Vec<String> = mine.iter().filter_map(|h| crate::book::check(h).ok()).filter_map(|e| e.body.member("history").and_then(|v| v.as_str()).map(str::to_ascii_lowercase)).collect();
+    for (i, e) in &read {
+        if named.contains(&e.id_hex()) && !take.contains(i) {
+            take.push(*i);
+        }
+    }
+    crate::select::pull_lineage(&read, &mut take);
+    take.sort_unstable();
+    take.into_iter().map(|i| ledger[i].clone()).collect()
+}
+
 pub fn first_root(chain: &[Vec<u8>], ledger: &[Vec<u8>]) -> Option<String> {
     let first = chain.first()?;
     if ledger.contains(first) {
@@ -254,20 +240,49 @@ pub fn first_root(chain: &[Vec<u8>], ledger: &[Vec<u8>]) -> Option<String> {
     Some(e.body.member("ledger").and_then(|v| v.as_str()).map(str::to_ascii_lowercase).unwrap_or(e.author))
 }
 
-/// Why a grant package was not laid out.
+pub fn hop_inputs(o: &Opened, fragment: &zikaron::json::Value) -> Vec<(Option<String>, Option<zikaron::json::Value>)> {
+    let mut out = Vec::with_capacity(o.hops.len());
+    for k in 0..o.hops.len() {
+        let root = hop_root(&o.hops, &o.ledger, o.root.as_deref(), k);
+        let input = root.as_deref().and_then(|r| crate::book::input_of(r, &o.ledger, fragment).ok());
+        out.push((root, input));
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Judged {
+    pub root: Option<String>,
+    pub input: Option<zikaron::json::Value>,
+    pub late: bool,
+}
+
+pub fn hops_judged(o: &Opened, fragment: &zikaron::json::Value, book: &dyn Fn(&str) -> Option<String>) -> Vec<Judged> {
+    o.hops
+        .iter()
+        .zip(hop_inputs(o, fragment))
+        .map(|(h, (root, input))| {
+            let copy: Vec<Vec<u8>> = crate::book::check(h).ok().and_then(|e| crate::book::ledger_of(&o.ledger, &e.id_hex(), &e.author)).unwrap_or_default();
+            let late = root.as_deref().is_some_and(|r| !crate::notices::copy_stands(h, &copy, book(r).as_deref()));
+            Judged { root, input: input.filter(|_| !late), late }
+        })
+        .collect()
+}
+
+pub fn hop_root(hops: &[Vec<u8>], ledger: &[Vec<u8>], root: Option<&str>, k: usize) -> Option<String> {
+    if k == 0 {
+        return root.map(str::to_string).or_else(|| first_root(hops, ledger));
+    }
+    crate::book::check(hops.get(k - 1)?).ok().and_then(|u| u.body.member("grantee").and_then(zikaron::json::Value::as_str).map(str::to_ascii_lowercase))
+}
+
 #[derive(Debug)]
 pub enum Unbuilt {
-    /// A name that cannot be made kit-legal.
     Name(String),
-    /// The kit did not lay out or verify (`crate::pack`).
     Kit(crate::pack::Trouble),
-    /// It laid out as a kit and does not pass as a package (§5.2): its verdict and subject.
     Package(String, Option<String>),
 }
 
-/// Lay a grant package out in memory, as one file's bytes, and its landing reading: built ([`build`]), laid out and
-/// self-verified as a kit (`pack::enumerate`, only on KIT_OK), judged as a package ([`check_built`], only on GP_OK).
-/// Both ends write a package through here, so a package that would not open is never written.
 pub fn lay(parts: Parts) -> Result<(Vec<u8>, crate::pack::Landed), Unbuilt> {
     let b = build(parts).map_err(Unbuilt::Name)?;
     let (pairs, landed) = crate::pack::enumerate(b).map_err(Unbuilt::Kit)?;
@@ -275,8 +290,6 @@ pub fn lay(parts: Parts) -> Result<(Vec<u8>, crate::pack::Landed), Unbuilt> {
     Ok((crate::container::encode(&pairs), landed))
 }
 
-/// Judge a laid-out grant package's enumeration as a package (§5.2): `Ok` on `GP_OK`, else its verdict and subject.
-/// Every writer runs it before a package leaves, so a package that would not open is never written.
 pub fn check_built(pairs: &[(String, Vec<u8>)]) -> Result<(), (String, Option<String>)> {
     let en: zikaron_kit::v2::kit::Enumeration = pairs.iter().cloned().collect();
     match package_verdict(&en) {
@@ -287,4 +300,10 @@ pub fn check_built(pairs: &[(String, Vec<u8>)]) -> Result<(), (String, Option<St
         Err(Refused::Code(r)) => Err((r.token.as_str().to_string(), r.index.map(|i| i.to_string()))),
         Err(Refused::Shape(b)) => Err((b.code().to_string(), Some(b.subject()))),
     }
+}
+
+pub fn chain_pool(held: impl IntoIterator<Item = Vec<u8>>, ledger: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = held.into_iter().collect();
+    out.extend(ledger.iter().filter(|b| crate::book::check(b).is_ok_and(|e| e.kind == crate::book::Kind::Grant)).cloned());
+    out
 }

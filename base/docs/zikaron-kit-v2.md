@@ -17,16 +17,21 @@ named in §10.4, and agrees with the core named in §10.5 of this text on
 every input; until that core is named this text is the criterion. Evolution
 goes through `zikaron.kit/3`.
 
-**Rule classes.** Two classes appear, and every rule below is marked:
+**Rule classes.** Three classes appear, and every rule below is marked:
 
 - **[D]** document predicates: decided offline from the byte strings the
-  predicate is given (one document, several documents, or the enumeration
-  of a directory), and nothing else.
+  predicate is given (one document, several documents, or the enumeration of
+  a directory), and nothing else.
 - **[R]** reading predicates: decided offline from documents together with
   one or more `zikaron/2` audit inputs (the three inputs of `zikaron/2` §8)
-  and, where stated, a caller-supplied `now`. No predicate of this law
-  consults a chain or a clock; what a chain said is inside the audit input,
-  and what time it is comes from the caller.
+  and, where stated, a notice input (§6.3) and a caller-supplied `now`. No
+  predicate of this law consults a chain or a clock; what a chain said is
+  inside the audit input and the notice input, and what time it is comes
+  from the caller.
+- **[X]** chain-facing rules: how a notice input is read from a chain
+  (§6.3). They are the work of the reader that builds the input, as the
+  completeness rule of `zikaron/2` §9.4 is for an anchor set, and the freeze
+  of §10 reaches them only through the inputs they produce.
 
 ## 1. Notation
 
@@ -305,7 +310,14 @@ under `files/`, `zikaron-grant.txt` (a badge payload, §3), and may hold
 `terms/<path>` (the terms documents the chain's grants hash) and
 `publish.txt` (by convention one https address, the issuer's publish
 address; no step reads it); whose `entries/` hold every hop of the payload
-and may hold the ledgers of the hops' issuers; whose `contents` rows, where
+and may hold the ledgers of the hops' issuers, a package carrying, for a hop
+whose grant carries a revocation member (§7.1), that hop, the `history`
+entry its `history` names where the package's author holds it, and the
+genesis, successions and migrations of that issuer's ledger, of its old
+segment too where it continues a `zikaron/1` ledger (`zikaron/2` §12.6), and
+no other entry of that ledger, since §7 reads such a grant's standing from
+the chain the member names and its withdrawal from the notices of §6.3, and
+never from that ledger's other entries; whose `contents` rows, where
 present, name the delivered originals; and whose manifest's `root` names the
 ledger root of the first hop's issuer, as the terms name it, which the first
 hop's `author` need not equal once that ledger has changed hands
@@ -402,6 +414,99 @@ the bound is relative to that basis. This is `zikaron/2` §9.5 read as a
 predicate: an anchor of a later entry bounds every earlier entry on its line
 and none off it.
 
+**[R] 6.3 Notice input.** A **notice input** `N` is `null`, the caller
+holding no notices, or a value of `zikaron/2` §3's universe that is an
+object with exactly the members `basis`, `revocations`, and `accessions`:
+
+- `basis` is an object with exactly the members `chainId` (int), `fromBlock`
+  (int), `toBlock` (int), `revocationContract` (hex20), `book` (hex20), and
+  `bookFromBlock` (int), with `fromBlock` ≤ `toBlock` and `bookFromBlock` ≤
+  `toBlock`: the one chain the input was read from, the contract whose logs
+  of the notice form were read over the blocks `fromBlock` to `toBlock`
+  inclusive, and the succession book whose logs of the accession form were
+  read over the blocks `bookFromBlock` to `toBlock` inclusive.
+- `revocations` is an array of **notice records**, each an object with
+  exactly the members `chainId` (int, equal to the basis's), `blockNumber`
+  (int, from `fromBlock` to `toBlock` inclusive), `txIndex` (int, the
+  transaction's index in its block), `logIndex` (int, the log's index among
+  the logs of its block, as a node reports it), `tx` (hex32), `sender`
+  (hex20), `grant` (hex32), and `verdict` (one of the three tokens of
+  `zikaron/2` §9.3).
+- `accessions` is an array of **book records**, each an object with exactly
+  the members `chainId` (int, equal to the basis's), `blockNumber` (int,
+  from `bookFromBlock` to `toBlock` inclusive), `txIndex` (int) and
+  `logIndex` (int) as a notice record's, `holder` (hex20), `to` (hex20), and
+  `root` (hex20).
+
+A record's **position** is `(blockNumber, txIndex, logIndex)`, compared
+member by member numerically; two records of one array at one position are
+one log spelled twice, and an input holding them is no notice input. Every
+member named here must carry the form named for it, and `zikaron/2` §6.10
+reaches no object of this section: an object bearing a member beyond its
+list is no notice input. An `N` that is not `null` and fails this paragraph
+is an **invalid notice input**, and every reading predicate names its
+outcome for one; neither array carries an order that reaches any output, and
+the input has no root, so one input serves every grant read on its chain.
+
+**[X]** A notice record records a log of the **notice form**: a log in the
+receipt of a transaction with status 1, whose `address` field, the account
+whose storage context executed the emitting instruction as `zikaron/2` §9.1
+reads it, is the basis's `revocationContract`, carrying exactly three topics
+and empty data, topic 0 byte-equal to
+`keccak256("Revoked(address,bytes32)")`, topic 1 the transaction's sender's
+20 bytes preceded by 12 zero bytes, and topic 2 a 32-byte value that also
+appears as 32 consecutive bytes of the transaction's calldata, lying wholly
+within it and beginning at an offset that is a multiple of 32 or 4 plus a
+multiple of 32, `zikaron/2` §9.1 fixing what the transaction's sender and
+calldata are, so that a creation transaction, a transaction without a
+recoverable signature and one whose signature names no chain carry no such
+log; the record's `tx` is the transaction's hash, its `sender` the
+transaction's sender, its `grant` topic 2, and its `verdict` the codeless
+test of `zikaron/2` §9.3 asked of the sender at the log's block, `counted`,
+`UNPROVEN` or `VOID` as that section gives it, a log whose topic 1 is not
+the sender or whose topic 2 lies at no such offset being no notice whatever
+contract emitted it. A book record records a log of the **accession form**:
+a log in the receipt of a transaction with status 1, whose `address` field,
+read the same way, is the basis's `book`, carrying exactly four topics and
+empty data, topic 0 byte-equal to
+`keccak256("Acceded(address,address,address)")` and topics 1, 2 and 3 each
+20 bytes preceded by 12 zero bytes, the record's `holder`, `to` and `root`
+in that order. A conforming notice input carries a record for every log of
+the notice form in the basis's blocks and a record for every log of the
+accession form in the book's blocks, and no other record, its `fromBlock` at
+or before the first block at whose end the address `revocationContract`
+carried code and its `bookFromBlock` at or before the first block at whose
+end `book` carried code, any range serving for an address that carried none
+by `toBlock` and a range from block 0 serving in every case, so that no
+notice and no accession lies below what was read; a reader that did not
+obtain every such log, or whose ranges begin above those blocks, has not
+read the basis and produces no notice input under it, handing §7 `null`
+instead, as `zikaron/2` §9.4 says of a scan it could not complete. The law
+reads the two forms and never a contract's code: which contract a reader
+names in `revocationContract`, which in `book`, and the block each was
+deployed at are the reader's declarations, as `registries` are in
+`zikaron/2` §9.4, and a grant's own `revocation` member (§7.1) says which
+declaration applies to it.
+
+**[R] 6.4 In office, as the book says.** Under a root `r` and a notice input
+`N` that is neither `null` nor invalid, the **book lineage** of `r` is the
+sequence whose first member is `r` and whose later members are the `to` of
+each book record of `N` whose `root` is `r`, in ascending order of position.
+The key **in office at a position** `p` is the `to` of the last, in
+ascending order of position, of the book records of `N` whose `root` is `r`
+and whose position is less than `p`, and `r` where there is none; the key
+**in office at a block** `b` is the `to` of the last, in that order, of the
+book records of `N` whose `root` is `r` and whose `blockNumber` is less than
+`b`, and `r` where there is none, so that a record in block `b` itself moves
+nothing at `b`, and a reader with an anchor record, which carries a block
+and no position (`zikaron/2` §9.2), decides by the block alone. The book
+lineage is read from the records as the input carries them and tests nothing
+about them: a `holder` that is not the key in office before it, a `to` seen
+before, or a `root` no record enters are the declared book's affair, and
+this law orders what the book the reader named said. What a key signed at a
+`seq`, and `zikaron/2` §7.3's authority at a position of the ledger, are
+read by that law; this section reads a chain's order and never a ledger's.
+
 ## 7. Grant check
 
 Whether a grant is good to rely on, read from its issuer's ledger and the
@@ -411,16 +516,41 @@ complete.
 
 **[R] 7.1 Inputs.** A byte string `g`; an audit input `I` whose root is the
 issuer's ledger root, as the terms name it or, where the caller holds no
-such statement, `g.body.ledger` where `g` carries one and `g.author`
-otherwise, a ledger that continues an earlier one being read under the root
+such statement, the root this section derives below for `g` with `I` taken
+as `null`, a ledger that continues an earlier one being read under the root
 it continues (`zikaron/2` §7.3); or `null` when the caller holds no audit
-input for the issuer; `now`. When `I` is given, the audit is taken over
-`I'`, which is `I` with `g` added to its pile: the parent's audit then
-decides whether `g` is a ledger entry under the root and what findings name
-it. The parent's §9.4 test reads the root, the anchor records, and the basis
-and never the pile, so `I'` is an invalid input exactly when `I` is, and
-every check below that gates on `I` being invalid gates on the same state it
-later reads from the report of `I'`.
+input for the issuer; a notice input `N` (§6.3), or `null` when the caller
+holds none; `now`. When `I` is given, the audit is taken over `I'`, which is
+`I` with `g` added to its pile: the parent's audit then decides whether `g`
+is a ledger entry under the root and what findings name it. The parent's
+§9.4 test reads the root, the anchor records, and the basis and never the
+pile, so `I'` is an invalid input exactly when `I` is, and every check below
+that gates on `I` being invalid gates on the same state it later reads from
+the report of `I'`.
+
+`g` **carries a revocation member** iff its entry's `body` has a member with
+key `revocation`, whatever its value (`zikaron/2` §6's presence rule), an
+extra member under either law's §6.10 (`zikaron/2` §6.10, or `zikaron/1`
+§6.10 for a `zikaron/1` grant) that this law reads as the issuer's statement
+of where its withdrawals are noticed; the member is **well-formed** iff its
+value is an object with exactly the members `chain` (int) and `at` (hex20).
+`N` **applies to** `g` iff `N` is neither `null` nor invalid, the member is
+well-formed, and `N`'s basis has `chainId` equal to `chain` and
+`revocationContract` equal to `at`; a notice input read from another chain
+or another contract says nothing about `g`. The **root** this section
+derives for `g`, under which §6.4 reads the book and against which check 3
+reads the root of `I` for a grant that carries the member, is, in this
+order: the `root` of the book record of `N`, least in position, whose `to`
+is `g.author`, where `N` applies to `g` and holds one (the book itself names
+the seat a key acceded to; in a book whose accession is the acceding key's
+own call, a record naming a key as `to` is that key's own act, so a key the
+book has seated is read under the seat it acceded to, whatever root its
+holder hands a caller, and which book a reader declares is the reader's,
+§6.3); otherwise `I`'s root where `I` is given and not invalid; otherwise
+`g.body.ledger` where `g` carries one whose value is hex20; and `g.author`
+otherwise. A grant that carries no member is read by its issuer's ledger
+alone, whatever `N` the caller holds: the issuer's own signed bytes decide
+which way a grant is read, and no package, badge, or input does.
 
 **[R] 7.2 Checks and verdict.** Six checks, each yielding `PASS`, `FAIL`, or
 `UNKNOWN`, decided in this order. The result is the object of §7.3; its
@@ -436,53 +566,145 @@ later reads from the report of `I'`.
 | 5 | `EXPIRED` | `g.body.window` absent: `PASS`. Else `now` is `null`: `UNKNOWN`. Else `now` < `from` or `now` > `to`: `FAIL`. Else `PASS`. |
 | 6 | `REVOKED` | `I` is `null` or invalid, or check 3 left this check `UNKNOWN`: `UNKNOWN`. Else some ledger entry of `I'` of type `revocation` has `body.grant` = `hex32(entry_id(g))` and carries no `AUTHORITY_MISMATCH` finding: `FAIL`. Else the label of the report of `I'` is `COMPLETE`: `PASS`. Else `UNKNOWN` (a withheld revocation is exactly what an incomplete record hides). |
 
+**For a grant that carries a revocation member** (§7.1), checks 1 and 5 are
+the rows above and checks 2, 3, 4, and 6 are the four below, decided in the
+same order: the issuer's standing is read from the chain the member names
+and its withdrawal from the notices read there, so no check of the four
+waits on a `COMPLETE` label, and check 6, once check 1 has passed, waits on
+nothing but `N` and the root §7.1 derives.
+
+- **2 `BROKEN_LEDGER`.** `I` is `null` or invalid: `UNKNOWN`. Else the
+  report of `I'` labels `BROKEN_CHAIN`: `FAIL`, which leaves checks 3 and 4
+  `UNKNOWN`. Else no byte string of `I'` that passes `zikaron/2` §4.3 is a
+  `genesis` whose `author` is `auth(0)` of the segment this law reads
+  (`zikaron/2` §7.3: the root, or the continuation's author), whether the
+  report lists it as a ledger entry or as `RETIRED`: `UNKNOWN` (the pile
+  holds no spine for the walk to start from, a badge alone being one such
+  pile; what it held showed no fault, and the reader who wants this check
+  decided takes the issuer's genesis, successions and migrations into the
+  pile, §5.1; the check reads the byte string and not the report's lists
+  because a root that handed off without anchoring its genesis on its own
+  has, under `zikaron/2` §7.4, a genesis that a spine alone cannot make
+  timely, and the spine is what §5.1 carries). Else `PASS`.
+- **3 `NOT_IN_LEDGER`.** The **standing records** of `g` are the anchor
+  records of `I` as the audit received them, before the trim of `zikaron/2`
+  §8.1 (a trim by the ledger's lineage, which this check does not read, so
+  that a record's `sender` is tested by the book alone), with `chainId`
+  equal to the member's `chain`, `hash` equal to `hex32(entry_id(g))`,
+  `verdict` `counted`, `blockNumber` not greater than `N`'s `toBlock`, and
+  `sender` the key in office at their block (§6.4) under the root §7.1
+  derives. `I` is `null` or invalid, or check 2 is `FAIL`: `UNKNOWN`. Else
+  check 2 is `PASS`, `g`'s entry stands in `EXCLUDED` of either report or is
+  a `zikaron/1` entry standing in `MALFORMED` of the report of `I'` where
+  that report carries `continues` not `null` (the two cases the table's
+  check 3 fails under any label; `RETIRED` is the ledger's rail and convicts
+  nothing here, §9), and either `N` does not apply to `g`, so that no book
+  is read, or `g.author` is no key of the book lineage of the root (§6.4,
+  the root itself among its keys): `FAIL` (a key that neither the ledger's
+  successions nor the book the reader read ever seated signed in the
+  issuer's name, and the member takes nothing from what the ledger convicts
+  of such a key, whatever chain the member names and whatever notice input
+  the reader holds; a spine carries every succession, so a lawful successor
+  beside its spine is never so convicted, and a badge alone, with check 2
+  `UNKNOWN`, convicts nobody here; check 4 is decided by its own row). Else
+  `N` does not apply to `g`: `UNKNOWN`. Else the root of `I` differs from
+  the root §7.1 derives: `FAIL` (the ledger audited is not the seat the book
+  gave the key that signed). Else some standing record has `sender` equal to
+  `g.author`: `PASS`. Else some standing record exists: `FAIL` (the key in
+  office anchored a grant that a key not then in office signed). Else
+  `UNKNOWN`: the key in office has anchored no such bytes within what the
+  reader read, a record beyond `toBlock`, a record by a key not in office,
+  an `UNPROVEN` record, and a basis whose `senders` omit the key in office
+  (§9) each being this case.
+- **4 `UNANCHORED`.** `I` is `null` or invalid, check 2 is `FAIL`, or `N`
+  does not apply to `g`: `UNKNOWN`. Else `g` has a standing record: `PASS`.
+  Else `UNKNOWN`: a pile that holds a spine alone is short of `COMPLETE`
+  wherever the seat anchored anything else, so absence convicts nothing
+  here; what anchors on other chains, and anchors of later entries on `g`'s
+  line, bound `g` under §6.2 for a reader who asks, and this check reads the
+  member's chain alone.
+- **6 `REVOKED`.** `N` does not apply to `g`: `UNKNOWN`. Else some notice
+  record of `N` has `grant` equal to `hex32(entry_id(g))`, `verdict`
+  `counted`, and `sender` the key in office at its position (§6.4): `FAIL`.
+  Else some notice record of `N` has that `grant`, `verdict` `UNPROVEN` or
+  `VOID`, and `sender` the key in office at its position: `UNKNOWN` (a
+  notice of this grant by the key in office exists, and its codeless test
+  was not decided or was decided against it, so the law cannot read it as
+  that key's own act and reads it as no acquittal either: a key that carries
+  code, by its own designator or by one a third party landed in the notice's
+  block, notices again from a block where it carries none). Else `PASS`: the
+  reader read every notice of the member's contract over the basis's blocks
+  (§6.3) and no key in office withdrew the grant. A `revocation` entry of
+  the ledger naming `g` is data here, the notice being the act this law
+  reads; a notice by a key not in office at its position, a retired key's
+  among them, withdraws nothing and leaves no doubt, whatever its verdict;
+  and this check reads of `I` its root alone, and that only where the book
+  names no seat for the signer (§7.1), so a badge with no ledger at all is
+  answered.
+
 A verifier shows every check's state; a green mark appears only for `GREEN`,
 and `PARTIAL` is shown as its own state, never as green and never as red.
 The window test is inclusive at both ends and reads `now` alone. Every
-verdict is relative to the basis of `I`: `GREEN` says that under the chains,
-registries, and senders the reader declared, every check passed; a
-revocation anchored on a chain the basis does not name is outside the record
-the reader read, and the result carries the basis so that a reader who wants
-a wider record sees what was read.
+verdict is relative to the basis of `I` and, for a grant that carries the
+member, to the basis of `N`: `GREEN` says that under the chains, registries,
+and senders the reader declared, and under the contract, book and blocks it
+read notices from, every check passed; a revocation anchored on a chain the
+basis does not name is outside the record the reader read, and the result
+carries both bases so that a reader who wants a wider record sees what was
+read.
 
 **[R] 7.3 Result form.** The result is a canonical object with exactly:
 `verdict` (`GREEN`, `PARTIAL`, or `FAIL`); `basis`, the basis of `I` as a
-canonical value, or `null` when `I` is `null` or invalid; `checks`, an array
-of six objects in check order, each with exactly `{n, token, state,
-reason}`: `n` the check number, `token` the check's token, `state` one of
-`PASS`, `FAIL`, `UNKNOWN`, and `reason` the `zikaron/2` token or
-`NOT_A_GRANT` for check 1 in state `FAIL` and `null` otherwise; and
-`failed`, the array of the tokens of the checks in state `FAIL`, in check
-order (empty unless the verdict is `FAIL`).
+canonical value, or `null` when `I` is `null` or invalid; `notices`, the
+basis of `N` as a canonical value, or `null` when `N` is `null` or invalid,
+whether or not `N` applies to `g`; `checks`, an array of six objects in
+check order, each with exactly `{n, token, state, reason}`: `n` the check
+number, `token` the check's token, `state` one of `PASS`, `FAIL`, `UNKNOWN`,
+and `reason` the `zikaron/2` token or `NOT_A_GRANT` for check 1 in state
+`FAIL` and `null` otherwise; and `failed`, the array of the tokens of the
+checks in state `FAIL`, in check order (empty unless the verdict is `FAIL`).
 
 **[R] 7.4 Ledger link.** Between an upstream grant `u` and a downstream
-grant `d` read under audit input `I_d`, the ledger link is decided in this
-order: the byte link of §3.3 fails: **false**; `I_d` is `null` or invalid:
-**unknown**; `I_d.root` ≠ `u.body.grantee`: **false**; otherwise **true**:
-the downstream issuer's ledger is the one the upstream grantee opened,
-whatever key signs it now.
+grant `d` read under audit input `I_d` and notice input `N_d`, the ledger
+link is decided in this order: the byte link of §3.3 fails: **false**; `I_d`
+is `null` or invalid, and `N_d` does not apply to `d` (§7.1, which a `d`
+carrying no revocation member never satisfies): **unknown**; the root of
+`d`, which is the root §7.1 derives for `d` (the book's root for `d.author`
+where `N_d` applies to `d` and the book names one, otherwise `I_d`'s root
+where `I_d` is given and not invalid, otherwise `d`'s hex20 `ledger` or its
+`author`), ≠ `u.body.grantee`: **false**; otherwise **true**: the downstream
+issuer's ledger is the one the upstream grantee opened, whatever key signs
+it now. Where `N_d` applies to `d` and the book names a seat for `d.author`,
+the root compared is that seat, whatever root the reader audited `d` under,
+so a successor's grant links to the seat its key acceded to, and a hop
+audited under another root fails its own check 3 wherever that check reads
+the audit; where the book names none and `I_d` is `null` or invalid, the
+root compared is the one `d`'s own `ledger` member or `author` states, the
+link is then the downstream grant's own statement of its seat, and the hop's
+checks 3 and 4 say whether the key in office stands behind the grant.
 
-**[R] 7.5 Chain check.** Inputs: a list of hops `(g_k, I_k)` for `k` = 0 …
-`m`, ordered from the original author's grant to the grant relied on, and
-`now`. An empty list yields verdict `FAIL` with token `CHAIN_EMPTY`, `hops`
-and `links` empty, and `failing` `{"kind": "empty", "index": 0}`. Otherwise
-every hop is checked by §7.2 in order, and every link `k` = 1 … `m` is
-decided by §7.4 in order, a link being **undecided** (`null`) when either of
-its two grants failed check 1, and `null` also where §7.4 answers
-**unknown**, one `null` covering both. Then, in this order, the first that
-applies is the chain's **failing** point: `g_0` passed check 1 and
-`g_0.body` has a member with key `upstream`, whatever its value: kind
-`incomplete`, index 0, token `CHAIN_INCOMPLETE`; some link `k` is false:
-kind `link`, the smallest such `k`, token `CHAIN_LINK`; some hop `k` has
-verdict `FAIL`: kind `hop`, the smallest such `k`, token `null`. The **chain
-verdict** is decided in this order: `FAIL` when a failing point exists; else
-`GREEN` when every hop is `GREEN` and every link is true; else `PARTIAL`. A
-chain whose only failing point is `incomplete` is `FAIL` though every hop be
-`GREEN`: a payload that does not start at a grant stating no upstream proves
-nothing about what stands above it. The result is a canonical object with
-exactly: `verdict`; `hops`, the array of §7.3 results in hop order; `links`,
-the array for `k` = 1 … `m` of `true`, `false`, or `null`; `token`, the
-token named above or `null`; and `failing`, `null` or `{kind, index}`.
+**[R] 7.5 Chain check.** Inputs: a list of hops `(g_k, I_k, N_k)` for `k` =
+0 … `m`, ordered from the original author's grant to the grant relied on,
+and `now`. An empty list yields verdict `FAIL` with token `CHAIN_EMPTY`,
+`hops` and `links` empty, and `failing` `{"kind": "empty", "index": 0}`.
+Otherwise every hop is checked by §7.2 in order over its own `I_k` and
+`N_k`, and every link `k` = 1 … `m` is decided by §7.4 in order under `I_k`
+and `N_k`, a link being **undecided** (`null`) when either of its two grants
+failed check 1, and `null` also where §7.4 answers **unknown**, one `null`
+covering both. Then, in this order, the first that applies is the chain's
+**failing** point: `g_0` passed check 1 and `g_0.body` has a member with key
+`upstream`, whatever its value: kind `incomplete`, index 0, token
+`CHAIN_INCOMPLETE`; some link `k` is false: kind `link`, the smallest such
+`k`, token `CHAIN_LINK`; some hop `k` has verdict `FAIL`: kind `hop`, the
+smallest such `k`, token `null`. The **chain verdict** is decided in this
+order: `FAIL` when a failing point exists; else `GREEN` when every hop is
+`GREEN` and every link is true; else `PARTIAL`. A chain whose only failing
+point is `incomplete` is `FAIL` though every hop be `GREEN`: a payload that
+does not start at a grant stating no upstream proves nothing about what
+stands above it. The result is a canonical object with exactly: `verdict`;
+`hops`, the array of §7.3 results in hop order; `links`, the array for `k` =
+1 … `m` of `true`, `false`, or `null`; `token`, the token named above or
+`null`; and `failing`, `null` or `{kind, index}`.
 
 ## 8. Tokens and vocabularies
 
@@ -507,18 +729,137 @@ kinds `empty`, `incomplete`, `link`, `hop`; link values `true`, `false`,
 ## 9. Outside the grammar, and the openings by name
 
 - **Chains and clocks.** This law consults no chain and reads no clock; the
-  audit input carries what the chain said, and `now` carries what the caller
-  trusts of the time. Which root is the issuer's is the terms' statement: a
-  reader who audits under another root reads another ledger, and the
-  analysis of §7 shows that a ledger a stranger assembles around an author's
-  key reaches `PARTIAL` at best, never `GREEN`, unless every anchor of every
-  key in its lineage is in hand.
-- **An unanchored entry binds nobody who did not see it.** Check 6 acquits
-  on a `COMPLETE` record, and a revocation the issuer never anchored is
-  outside every anchor set; likewise a succession never anchored leaves
-  the successor's keys outside every basis a stranger can declare. The
-  doctrine's answer is to anchor revocations and successions, and this
-  law states the limit by name.
+  audit input and the notice input carry what the chain said, and `now`
+  carries what the caller trusts of the time. Which root is the issuer's is
+  the terms' statement: a reader who audits under another root reads another
+  ledger. For a grant that carries no revocation member, the analysis of §7
+  shows that a ledger a stranger assembles around an author's key reaches
+  `PARTIAL` at best, never `GREEN`, unless every anchor of every key in its
+  lineage is in hand; for a grant that carries the member, a ledger a
+  stranger assembles under its own key reaches `GREEN` under that key and
+  under no other root, so the root the reader declares is what the verdict
+  is about.
+- **A check may test only the logs it reads.** The parent's completeness
+  rule binds what a verifier obtains: every log it enumerates under the
+  basis, or no anchor set (`zikaron/2` §9.4). A caller that obtained every
+  such log may hand §7 an audit input whose anchor set carries a record only
+  for each log it tested against `zikaron/2` §9.1 and §9.3, the other logs
+  left untested and carrying no record, where no check of §7.2 would take
+  another state whichever of the untested logs are anchors and whatever
+  verdicts `zikaron/2` §9.3 gives them: the result does not then depend on
+  the logs left untested, and stands under the basis it names. Whether that
+  holds is decided before §7 runs, from the pile, the hashes the untested
+  logs name, and the records in hand; where it cannot be so decided, the
+  input does not serve §7, and the grant is checked on a conforming anchor
+  set or is not checked. For the remark of the bullet above, an anchor whose
+  log was obtained and left untested under this one is in hand. This bullet
+  reaches the audit input alone: a notice input is read as §6.3 says. An
+  input so drawn serves §7 alone: it is not the conforming anchor set of
+  `zikaron/2` §9.4, a log it leaves untested is not a log its scan failed to
+  read, and the label, the entry count, and the lists of a report taken
+  over it are not the parent's report of that basis and are presented as
+  none. No check's condition moves.
+- **An unanchored entry binds nobody who did not see it.** For a grant that
+  carries no revocation member, check 6 acquits on a `COMPLETE` record, and
+  a revocation the issuer never anchored is outside every anchor set;
+  likewise a succession never anchored leaves the successor's keys outside
+  every basis a stranger can declare. The doctrine's answer is to anchor
+  revocations and successions, and this law states the limit by name. For a
+  grant that carries the member, the act this law reads as withdrawal is the
+  notice (§6.3): a `revocation` entry the issuer wrote into its ledger and
+  never noticed through the member's contract withdraws nothing under check
+  6, and the issuer notices through that contract, which anchors the
+  revocation entry in the same transaction where the contract is built to.
+  The notice is the key's own transaction from a key carrying no code: one
+  sent through a wallet contract or a batcher names that contract in topic
+  1, which is no transaction's sender, and one sent from a delegated account
+  carries code and is `VOID`, and an issuer reads its own notice back in a
+  notice input, as `counted`, before it holds the grant withdrawn.
+- **Two rails, read apart.** For a grant that carries a revocation member,
+  who is in office is read from the book the reader declared (§6.4), by the
+  order of its accessions on the member's chain; `zikaron/2` §7.3 and §7.4
+  read authority and lineage from the ledger's own successions and the block
+  times of the records that anchor them, and that law's §11 leaves a
+  disagreement between the two rails to a reader's law, which this one is.
+  The two agree wherever a seat accedes in the book before it signs or
+  notices under the new key and anchors nothing under the old key
+  afterwards, and they disagree in the window between a succession's anchor
+  and its successor's accession, where the ledger has moved and the book has
+  not: a seat that writes grants carrying the member closes that window on
+  its own side, and a grant checked inside it reads the book. The two rails
+  meet in one place, the issuer's root: the book is read under the root §7.1
+  derives, the root the book itself names for the signing key where it names
+  one, and otherwise the root `I` is read under, the terms' statement or
+  §7.1's own derivation, or, where the reader holds no valid `I`, the
+  grant's own hex20 `ledger` or its `author`, so a seat enters the book
+  under its root key or not at all, a key the book has seated under a root
+  is read under that root wherever its grant travels, a key accedes to one
+  seat, the first the book records for it, and a terms' root the book
+  contradicts fails check 3.
+- **Building the inputs for a grant that carries the member.** The reader
+  builds `N` first, for the chain, contract and book it declares for the
+  issuer, the terms' statement where the terms name them, from at or before
+  each contract's first block to one `toBlock`: the member says where the
+  issuer notices, the reader says which venues it reads, and a member naming
+  another chain or contract than the reader declares gets an input that does
+  not apply, so that checks 3, 4 and 6 stay `UNKNOWN` and never `GREEN`. The
+  reader then builds `I`: the `senders` of the `chains` object for the
+  member's chain in `I`'s basis include every key of the book lineage (§6.4)
+  of the root §7.1 derives, since `zikaron/2` §9.4 yields no record for a
+  sender outside `senders`, so a reader whose `senders` come from the
+  ledger's pile alone reads no anchor by a key the book admitted and the
+  pile does not name, and checks 3 and 4 stay `UNKNOWN`; and the
+  `registries` of that object include every contract through which the
+  issuer anchors, the member's contract among them wherever it emits
+  `zikaron/2` §9.1's form, as a contract that anchors the revocation entry
+  beside its notice does, since a revocation entry anchored through that
+  contract alone is otherwise outside the basis and the ledger's label reads
+  past it. A reader with no node for the member's chain builds no `N`, and
+  check 6 stays `UNKNOWN` for every grant carrying that chain. Both forms
+  admit any sender, so the size of a notice input is anyone's to grow; a
+  notice by a key out of office decides nothing, and the cost of reading it
+  is the reader's, who reads in parts where its node bounds a scan and hands
+  §7 `null` where it could not read them all.
+- **A badge alone.** For a grant that carries the member, a reader holding
+  the badge and a node builds `N`, then `I` from the chain alone, with the
+  root §7.1 derives, an empty pile, and the basis and anchor records of its
+  scan; checks 1, 3, 4, 5, and 6 are then decided, check 2 is `UNKNOWN` for
+  want of a spine, and the verdict is `PARTIAL` at best, `FAIL` where a
+  notice stands; a reader that takes the issuer's spine into the pile (§5.1)
+  reaches `GREEN`. A `zikaron/1` ledger that never moved has no `zikaron/2`
+  genesis, so a grant of its key carrying the member has check 2 `UNKNOWN`
+  under any pile and reads `PARTIAL` at best, as §7.2 check 3 reads such a
+  grant without the member. A grant carrying no member still needs its
+  issuer's ledger for checks 2 to 4 and 6, and a chain mixing the two kinds
+  names, hop by hop, which issuer's ledger it still needs.
+- **The book's reach.** A book records what was declared and acceded in it;
+  a seat whose key moved before the book held it enters the book under its
+  root key, by one declaration and one accession, and the book then holds
+  the root and the key now in office and none of the keys between them.
+  Under §6.4 the root is in office until that accession: a grant an
+  intermediate key anchored before it has no standing record and reads
+  `UNKNOWN` at checks 3 and 4, a grant the root key anchored reads as the
+  root's, and a grant the key now in office anchors after it reads as that
+  key's. A seat whose root key is gone, lost or handed on without the book,
+  enters the book under no key, and its grants carry no member; the ledger
+  reads them as before. A `to` that is a contract address holds the seat as
+  any key does and notices nothing, no transaction being its own, so a seat
+  that names one has given its withdrawals to nobody until the book moves
+  again. The book of one chain is read for that chain: a key that lost the
+  seat in one chain's book holds it in another chain's until that book moves
+  too, and the reader's declared venue is what keeps a grant's member from
+  choosing a chain where the book never moved. A key that accedes takes
+  every grant it signed into the seat it acceded to; and an accession is
+  read as the acceding account's call whatever code that account carries
+  (§6.3 asks the sender and its code of the notice form alone), so a root
+  whose key lets another account call for it can be acceded by that other
+  into a seat not its own, after which its grants fail check 3 wherever that
+  check reads an audit under its own root: the law names the limit; entering
+  the book under its own root first, in a book that admits a key once, keeps
+  a root out of another's seat, and an account a root lets call for it can
+  still declare the root's seat on to a key of its choosing, as the root
+  itself can, so a seat that lets any account call for it has handed that
+  account its seat in the book.
 - **A retired key's stray anchor enters no reconciliation at a record at
   which the key has retired.** Under a basis whose anchor set holds a record
   anchoring the succession or migration that retired the key, every anchor
@@ -543,23 +884,22 @@ kinds `empty`, `incomplete`, `link`, `hop`; link values `true`, `false`,
   passed, and never that the pile is the whole ledger; a reader who wants
   that silence closed reads the parent's `DISCARDED` and `RETIRED` lists
   beside the result.
-- **A verdict reaches as far as its basis.** The parent scans what a
-  basis declares and nothing else; a grant `GREEN` under a basis of one
-  chain may be revoked on another. Which chains a reader should declare
-  is the terms' statement, and the result carries the basis it was read
-  under.
-- **A `zikaron/1` grant under an audit that shows no continuation.** Check 3
-  leaves it `UNKNOWN` with checks 4 and 6 where the report of `I'` carries
-  `continues` `null`: the issuer's ledger is a `zikaron/1` ledger that never
-  moved, or one that moved and whose continuation this input does not show
-  (no byte string of the input meets `zikaron/2` §12.6's candidate
-  condition; the closing succession's record or bytes, or the genesis that
-  continues it, being absent, and a closing key that handed off, are among
-  the ways), and this law's audit reads it as no ledger at all. A reader who
-  supplies what §12.6 asks of a continuation reads the ledger under this
-  law; for a ledger that never moved, `zikaron.kit/1` §10.2 over the
-  `zikaron/1` core is the check, a reader that holds that core runs it, and
-  this law names the limit.
+- **A verdict reaches as far as its basis.** The parent scans what a basis
+  declares and nothing else; a grant `GREEN` under a basis of one chain may
+  be revoked on another. Which chains a reader should declare is the terms'
+  statement, and the result carries the basis it was read under.
+- **A `zikaron/1` grant carrying no revocation member, under an audit that
+  shows no continuation.** Check 3 leaves it `UNKNOWN` with checks 4 and 6
+  where the report of `I'` carries `continues` `null`: the issuer's ledger
+  is a `zikaron/1` ledger that never moved, or one that moved and whose
+  continuation this input does not show (no byte string of the input meets
+  `zikaron/2` §12.6's candidate condition; the closing succession's record
+  or bytes, or the genesis that continues it, being absent, and a closing
+  key that handed off, are among the ways), and this law's audit reads it as
+  no ledger at all. A reader who supplies what §12.6 asks of a continuation
+  reads the ledger under this law; for a ledger that never moved,
+  `zikaron.kit/1` §10.2 over the `zikaron/1` core is the check, a reader
+  that holds that core runs it, and this law names the limit.
 - **Terms.** What a grant permits, whether its window's ends mean what a
   party hoped, and exclusivity: the terms and the forum.
 - **Encryption.** A kit addressed to one key travels inside a family
@@ -645,13 +985,13 @@ named in that law's §12.5 on 2026-10-31. A kit core built on any other
 
 **10.5 The core's identity.** Naming a release digest here is the freeze,
 and it is the only act that performs it. The release digest is
-`0xa1eca3cb48587edbe35ee238b05608bd67a00af55d9a5c476e9fd950270c788f`,
+`0x5905333068c04ec2c4b096269f8baa0f2864925dc31910ae4e528e0c0899125d`,
 computed by `zikaron-conformance/criterion-digest-kit2.sh` over the four
 source files of the pure Python implementation in
 `zikaron-conformance/kit2-py/` (`zkk2.py`, `zkk2doc.py`, `zkk2kit.py`,
 `zkk2read.py`; the language's standard library and the `zikaron/2` core of
 §10.4, nothing else) and the `zikaron/2` core digest of §10.4, named on
-2026-10-31; the kit corpus, `HARNESS-KIT2.md`, and the review record beside
+2026-11-09; the kit corpus, `HARNESS-KIT2.md`, and the review record beside
 it say how it converged. From the naming the core binds and this text is its
 textbook; a dispute about what `zikaron.kit/2` says on some input is settled
 by running the core on it. A change to any of the four files is a new core

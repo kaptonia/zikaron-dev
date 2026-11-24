@@ -1,23 +1,14 @@
-//! The last self-audit's anchored set, as a home keeps it (`settings/last-audit.json`, sealed as `Doc::LastAudit`):
-//! each ledger entry some counted record anchors, with the chain and transaction of its earliest anchor, the audit's
-//! time, and whether that audit read everything it was to read. The desktop writes it after every self-audit; the
-//! desktop and the command line read it alike (the start-up lamps, a record package's `anchors`).
-
 use zikaron::json::Value;
 
-/// The file's name in the home's settings room.
 pub const FILE: &str = "last-audit.json";
 
-/// What the file holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Anchored {
-    /// Entry id, and the (chain id, transaction) of its earliest anchor.
     pub rows: Vec<(String, (u64, String))>,
     pub at: u64,
     pub whole: bool,
 }
 
-/// The file's plain bytes for these rows (canonical JSON).
 pub fn bytes(a: &Anchored) -> Vec<u8> {
     let arr: Vec<Value> = a
         .rows
@@ -37,8 +28,6 @@ pub fn bytes(a: &Anchored) -> Vec<u8> {
     ]))
 }
 
-/// Read the file's plain bytes. Anything but this shape is refused (a row without its three cells, no `whole`):
-/// never read as an empty set.
 pub fn parse(plain: &[u8]) -> Result<Anchored, String> {
     let v = zikaron::json::parse(plain).map_err(|t| format!("{t:?}"))?;
     let (Some(Value::Arr(rows)), Some(Value::Int(at))) = (v.member("anchored"), v.member("at")) else {

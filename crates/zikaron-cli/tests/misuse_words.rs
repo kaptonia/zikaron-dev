@@ -1,7 +1,3 @@
-//! Misuse wording: flag combinations are checked before any node is contacted; a run over recorded fixtures
-//! accepts no flag it would ignore; human-readable lines follow the system language, and arbitrary user words
-//! are never echoed. Real-binary runs against local listeners that count connections.
-
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -28,14 +24,11 @@ fn run(args: &[&str], env: &[(&str, &str)]) -> Ran {
     Ran { code: o.status.code().unwrap_or(-1), out: o.stdout, err: String::from_utf8_lossy(&o.stderr).to_string() }
 }
 
-/// A separate user home per run: `anchor` records what it sent under the user's home (`zikaron_cli::sent`), so
-/// runs never share a record or touch the real one.
 fn own_home() -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     std::env::temp_dir().join(format!("zk-cli-home-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)))
 }
 
-/// A listener that counts connections and answers none.
 fn counting_node() -> (String, Arc<AtomicUsize>) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", l.local_addr().expect("addr"));
@@ -54,8 +47,6 @@ fn first_line(r: &Ran) -> &str {
     r.err.lines().next().unwrap_or("")
 }
 
-/// `--form registry` without `--registry` is misuse naming `--registry`, refused before any node is contacted (no
-/// connection, nothing on stdout).
 #[test]
 fn the_registry_flag_goes_with_the_registry_form_and_is_judged_before_any_node() {
     let (url, asked) = counting_node();
@@ -67,7 +58,6 @@ fn the_registry_flag_goes_with_the_registry_form_and_is_judged_before_any_node()
     assert_eq!(asked.load(Ordering::SeqCst), 0, "no node asked");
 }
 
-/// With `--fixture`, `--basis` and `--proxy` are misuse, once or repeated, each named.
 #[test]
 fn a_run_over_recordings_takes_no_flag_it_would_not_read() {
     for (flag, value) in [("--basis", "b.json"), ("--proxy", "none")] {
@@ -82,8 +72,6 @@ fn a_run_over_recordings_takes_no_flag_it_would_not_read() {
     }
 }
 
-/// The second line follows the locale (first set of `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`): Chinese for
-/// `zh…`, English otherwise or when none is set; the first line and the exit code do not change.
 #[test]
 fn the_lines_for_people_follow_the_systems_language() {
     let args = ["scan", "--fixture", "rec.json", "--basis", "b.json"];
@@ -105,8 +93,6 @@ fn the_lines_for_people_follow_the_systems_language() {
     }
 }
 
-/// A word where a flag belongs, an unknown verb and a non-UTF-8 argument are reported by position and length,
-/// never echoed.
 #[test]
 fn a_word_that_may_be_anything_is_never_echoed() {
     let secret = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
@@ -129,9 +115,6 @@ fn a_word_that_may_be_anything_is_never_echoed() {
     }
 }
 
-/// `--endpoint` uses the shared parser: outer whitespace is accepted; inner whitespace, an empty address and a
-/// chain id that is not a u64 are misuse (exit 2), reported by position and length, never echoed (the chain id
-/// only when it parses).
 #[test]
 fn the_endpoint_flag_is_read_by_the_one_reader() {
     let hash = format!("0x{}", "11".repeat(32));
@@ -142,8 +125,6 @@ fn the_endpoint_flag_is_read_by_the_one_reader() {
     assert_eq!((r.code, first_line(&r)), (2, "E_ARGS #3 (22 bytes)"));
     let r = anchor("31337");
     assert_eq!((r.code, first_line(&r)), (2, "E_ARGS #3 (5 bytes)"));
-    // Outer whitespace is accepted (the absent node leaves it unanswered); whitespace around the `=` is inside
-    // the value, so misuse.
     let closed = { let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind"); format!("http://{}", l.local_addr().expect("addr")) };
     let r = anchor(&format!(" 31337={closed} "));
     assert_eq!(r.code, 4, "{}", r.err);
@@ -152,9 +133,6 @@ fn the_endpoint_flag_is_read_by_the_one_reader() {
     assert_eq!((r.code, first_line(&r)), (2, format!("E_ARGS #3 ({} bytes)", inside.len()).as_str()));
 }
 
-/// An effective time or window end past the spec's integer ceiling (within 64 bits or beyond) is misuse naming
-/// the flag and the ceiling; a node address whose port is not a 16-bit number is misuse about the port, not the
-/// scheme.
 #[test]
 fn a_number_past_the_ceiling_and_a_bad_port_are_said_as_that() {
     let dir = std::env::temp_dir().join(format!("zk-cli-e-{}", std::process::id()));
@@ -179,10 +157,6 @@ fn a_number_past_the_ceiling_and_a_bad_port_are_said_as_that() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A misuse's first line never contains user-typed text: known flags by name, anything else by position and
-/// length. Cases: `--key=…` where a flag is expected, alone and followed by a value; an unknown flag in both
-/// spellings; unparsable values (`--hash`, `--form`, `--entry`); an unreadable path; a word where a flag belongs;
-/// an unknown verb. The key, value and path appear on no stderr line.
 #[test]
 fn no_misuse_line_echoes_a_word_the_person_typed() {
     let secret = &KEY[2..];

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Arc-level branch witnessing of a criterion program over its corpus (a measure,
 never a criterion; see BOUNDARY-AUDIT.md).
-Usage: bcov.py core|kit|core2|kit2|scan <out.json>
+Usage: bcov.py core|kit|core2|kit2|face|scan <out.json>
 Records every (prev_line -> line) arc executed inside the criterion files, then
 lists every branch point (if/elif, while, for, try-handler) whose arms were not
 both taken. Tooling only; the criterion is never modified."""
@@ -20,6 +20,8 @@ elif mode == 'kit2':
     FILES = [os.path.join(ROOT, 'kit2-py', f) for f in ('zkk2.py','zkk2doc.py','zkk2kit.py','zkk2read.py')] + \
             [os.path.join(ROOT, 'impl2-py', f) for f in ('zk2entry.py','zk2audit.py')] + \
             [os.path.join(ROOT, 'impl-py', f) for f in ('zkcanon.py','zkcrypto.py','zkentry.py','zkaudit.py')]
+elif mode == 'face':
+    FILES = [os.path.join(ROOT, 'face-py', f) for f in ('zkf.py','zkfentry.py','zkftable.py')]
 else:
     FILES = [os.path.join(ROOT, 'scan-py', 'scan_replay.py')]
 TARGET = set(FILES)
@@ -105,6 +107,14 @@ elif mode == 'kit2':
     sys.settrace(tracer)
     for c in m['cases']:
         run_main(zkk2.main, ['zkk2'] + c['args']); cases += 1
+    sys.settrace(None)
+elif mode == 'face':
+    sys.path.insert(0, os.path.join(ROOT, 'face-py')); import zkf
+    C = os.path.join(ROOT, 'face-corpus'); os.chdir(C)
+    m = json.load(open('manifest.json'))
+    sys.settrace(tracer)
+    for c in m['cases']:
+        run_main(zkf.main, ['zkf'] + c['args']); cases += 1
     sys.settrace(None)
 else:
     sys.path.insert(0, os.path.join(ROOT, 'scan-py')); import scan_replay

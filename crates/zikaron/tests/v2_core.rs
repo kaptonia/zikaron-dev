@@ -1,6 +1,3 @@
-//! The `zikaron/2` core on the forms whose mishandling has a reader who pays for it. Each test names the form it
-//! guards and who is harmed when it goes wrong.
-
 use zikaron::cryptox;
 use zikaron::entry as v1;
 use zikaron::hexfmt;
@@ -27,7 +24,6 @@ fn obj(ms: Vec<(&str, Value)>) -> Value {
     Value::Obj(ms.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-/// A signed entry's canonical bytes under `spec` (`zikaron/1` or `zikaron/2`), signed by key `n`.
 fn entry(spec: &str, n: u8, etype: &str, seq: u64, prev: Option<&str>, body: Value) -> Vec<u8> {
     let six = obj(vec![
         ("spec", s(spec)),
@@ -104,7 +100,6 @@ fn label(v: &Value) -> &str {
     v.member("label").and_then(Value::as_str).unwrap_or("")
 }
 
-/// A `zikaron/1` ledger closed by its migration succession, and the `zikaron/2` genesis that continues it.
 struct Upgraded {
     g1: Vec<u8>,
     h1: Vec<u8>,
@@ -156,9 +151,6 @@ fn upgraded() -> Upgraded {
     Upgraded { g1, h1, close, genesis, h2 }
 }
 
-/// §12.6: an upgraded ledger whose closing succession is anchored reads as one ledger of two segments: the old
-/// anchors land in `continues.report.anchored`, the new ones in the report's own `anchored`, the label is
-/// `COMPLETE`. Victim: every user who upgrades; read wrong, their old anchors vanish from the audit.
 #[test]
 fn an_upgraded_ledger_reads_as_one_ledger_of_two_segments() {
     let u = upgraded();
@@ -188,9 +180,6 @@ fn an_upgraded_ledger_reads_as_one_ledger_of_two_segments() {
     assert!(ids_of(&rep, "malformed", Some("entry_id")).is_empty(), "the old segment's bytes are not this law's junk");
 }
 
-/// §12.6: with no record of the closing succession the ledger is read offline as an uncontinued root: `continues`
-/// is `null` and the old entries are this law's `MALFORMED`. Victim: a reader who would otherwise be shown a
-/// continuation nothing on any chain fixes the cut of.
 #[test]
 fn without_a_record_of_the_close_nothing_continues() {
     let u = upgraded();
@@ -200,8 +189,6 @@ fn without_a_record_of_the_close_nothing_continues() {
     assert_eq!(rep.member("entries").and_then(Value::as_int), Some(2));
 }
 
-/// §7.4, §8.1: a key that handed the seat on retires at the first record of its succession; what it signs and
-/// anchors after is `RETIRED` and `DISCARDED`, never a fault of the seat. Victim: the seat whose old key leaked.
 #[test]
 fn a_retired_key_writes_nothing_into_the_seat() {
     let g = entry("zikaron/2", 1, "genesis", 0, None, obj(vec![("statement_md", s(""))]));
@@ -231,8 +218,6 @@ fn a_retired_key_writes_nothing_into_the_seat() {
     assert!(rep.member("findings").and_then(Value::as_arr).is_some_and(|f| f.is_empty()));
 }
 
-/// The ledger of the second-of-handing-off forms (§7.4): the root's genesis, its succession at seq 1 to key 2, and
-/// what the root signed after it at seq 2.
 fn handing_off() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let g = entry("zikaron/2", 1, "genesis", 0, None, obj(vec![("statement_md", s(""))]));
     let succ = entry(
@@ -247,9 +232,6 @@ fn handing_off() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     (g, succ, late)
 }
 
-/// §7.4: the root's entry above its retiring seq, anchored by the root in the very second of its succession, is
-/// `RETIRED` and its record `DISCARDED`, as one second later. Victim: the seat whose old key's second machine sent
-/// once more in the second of the change: read by the second alone, its ledger is `BROKEN_CHAIN`.
 #[test]
 fn what_a_key_signs_above_its_retiring_seq_counts_for_nothing_in_that_second() {
     let (g, succ, late) = handing_off();
@@ -262,8 +244,6 @@ fn what_a_key_signs_above_its_retiring_seq_counts_for_nothing_in_that_second() {
     }
 }
 
-/// §7.4: at or below the retiring seq the same second counts as before: the root re-anchoring its genesis there
-/// keeps both records and nothing is discarded. Victim: the seat whose re-sent anchor would vanish from the report.
 #[test]
 fn what_a_key_signed_at_or_below_its_retiring_seq_counts_in_that_second() {
     let (g, succ, _) = handing_off();
@@ -275,8 +255,6 @@ fn what_a_key_signed_at_or_below_its_retiring_seq_counts_in_that_second() {
     assert_eq!(rep.member("entries").and_then(Value::as_int), Some(2));
 }
 
-/// §7.4, §8.4: two successions at the retiring seq in one second are both timely, so the fork stands; the same
-/// second clears nothing a key signed in office. Victim: a reader told a fork of the seat is no fork.
 #[test]
 fn two_handings_off_at_the_retiring_seq_are_a_fork() {
     let (g, succ, _) = handing_off();
@@ -293,8 +271,6 @@ fn two_handings_off_at_the_retiring_seq_are_a_fork() {
     assert_eq!(label(&rep), "BROKEN_CHAIN", "{}", String::from_utf8_lossy(&json::canon_bytes(&rep)));
 }
 
-/// §7.4: the retiring seq is the lowest handing off a record of that second anchors. The higher succession of the
-/// same second names nobody into the seat. Victim: the seat, whose key's second handing off would admit a stranger.
 #[test]
 fn the_retiring_seq_is_the_lowest_handing_off_of_that_second() {
     let (g, succ, _) = handing_off();
@@ -314,9 +290,6 @@ fn the_retiring_seq_is_the_lowest_handing_off_of_that_second() {
     }
 }
 
-/// §7.4: a record earlier than the retirement reaches what the key signed above its retiring seq, so that byte
-/// string is timely and forks: the same-second clause moves nothing earlier. Victim: a reader shown a clean ledger
-/// over a fork a holder anchored in time.
 #[test]
 fn a_record_before_the_retirement_still_makes_it_timely() {
     let (g, succ, late) = handing_off();
@@ -327,9 +300,6 @@ fn a_record_before_the_retirement_still_makes_it_timely() {
     assert!(ids_of(&rep, "retired", Some("entry_id")).is_empty());
 }
 
-/// §7.4, §8.5: a record of that second sent by another key is read under that key's retirement: it counts, makes
-/// nothing of the root's timely, and its hash is `MISSING`. The label is never `COMPLETE`. Victim: a reader told
-/// the record is complete while a counted anchor's bytes are not in the ledger.
 #[test]
 fn another_keys_record_of_that_second_counts_and_bounds_nothing() {
     let (g, succ, late) = handing_off();
@@ -341,10 +311,6 @@ fn another_keys_record_of_that_second_counts_and_bounds_nothing() {
     assert!(ids_of(&rep, "discarded", Some("hash")).is_empty());
 }
 
-/// §7.4, §8.5: the root's own record of that second over bytes the pile does not hold is one at which it has not
-/// retired: it counts, the hash is `MISSING`, and the record is not `COMPLETE`. Once the bytes are in the pile the
-/// same record is `DISCARDED`. Victim: a reader told the record is complete while a counted anchor names bytes
-/// nobody produced.
 #[test]
 fn a_keys_record_of_that_second_over_unheld_bytes_counts() {
     let (g, succ, late) = handing_off();
@@ -358,8 +324,6 @@ fn a_keys_record_of_that_second_over_unheld_bytes_counts() {
     assert_eq!(ids_of(&with, "discarded", Some("hash")), vec![id(&late)]);
 }
 
-/// §7.3, §8.2: a migration by the key in office closes the ledger; an entry after it is a hard authority fault.
-/// Victim: a reader who would take a closed ledger's later bytes as the seat's.
 #[test]
 fn a_migration_closes_the_walk() {
     let g = entry("zikaron/2", 1, "genesis", 0, None, obj(vec![("statement_md", s(""))]));
@@ -372,8 +336,6 @@ fn a_migration_closes_the_walk() {
     assert_eq!(f.member("entry_id").and_then(Value::as_str), Some(id(&after).as_str()));
 }
 
-/// §9.4: a basis carrying `zikaron/1`'s `bareTx` is no `zikaron/2` basis: no label. Victim: a reader handed a
-/// report under a basis this law cannot state.
 #[test]
 fn a_v1_basis_has_no_label() {
     let Value::Obj(mut ms) = basis(&[1]) else { unreachable!() };
@@ -382,8 +344,6 @@ fn a_v1_basis_has_no_label() {
     assert_eq!(rep, audit::no_label());
 }
 
-/// §4.3 step 4 and HARNESS2 `check`: a `zikaron/1` entry is `E_SPEC` to this law alone (the dispatch by `spec` is
-/// the kit law's). Victim: a tool that would accept an old entry as a new one and sign the wrong law's ledger.
 #[test]
 fn a_v1_entry_is_e_spec_here() {
     let u = upgraded();
@@ -392,8 +352,6 @@ fn a_v1_entry_is_e_spec_here() {
     assert!(v2::check(&u.genesis).is_ok());
 }
 
-/// §6.1: `continues` must carry `root` hex20 and `entry_id` hex32. Victim: a reader resolving a continuation
-/// from a genesis that names no ledger.
 #[test]
 fn a_continues_without_its_members_is_a_body_fault() {
     let bad = entry("zikaron/2", 1, "genesis", 0, None, obj(vec![("statement_md", s("")), ("continues", obj(vec![("root", s(&addr(1)))]))]));

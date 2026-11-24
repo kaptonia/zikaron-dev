@@ -1,11 +1,5 @@
-//! An existing key under the root the family's succession book names for it, in a process of its own (the register and
-//! the vault are one per process).
-
 use app::roles::Role;
 
-/// A key that took a seat over, imported under the root the book names for it: the identity is that root, its home and its
-/// row found by it, the key in office the key imported, in its slot. With no root named the key is its own root. Victim:
-/// whoever changed key and kept only the new key's file: imported as a root of its own, the backup holds no such identity.
 #[test]
 fn an_existing_key_under_a_root_is_that_roots_identity() {
     let machine = std::env::temp_dir().join(format!("zk-app-rooted-{}", std::process::id()));

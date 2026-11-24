@@ -12,8 +12,9 @@ independent cores.
 All output is one canonical JSON value (zikaron/2 §3.4 form) on stdout, no
 trailing newline. Exit 0 whenever the program produced its JSON answer (a
 rejection is an answer); exit 2 for harness misuse only. Harness misuse is
-what HARNESS2.md makes it for `zk2`: a path the command cannot read, absent
-or otherwise, other than a `kit-verify` or `grant-package` `<path>` that
+what HARNESS2.md makes it for `zk2`, a path the command cannot read being
+what the paragraph on audit and notice files below defines, absent or
+otherwise, other than a `kit-verify` or `grant-package` `<path>` that
 resolves to a directory or a regular file (below); bad arguments; an
 argument beyond a command's own list. A command's argument list is the token
 sequence its line below spells: positional arguments in their places, each
@@ -72,22 +73,47 @@ Executable name: `zkk2`. Commands:
 
 ## Grant check
 
-- `zkk2 grant-check <grant-path> [--audit <audit-input.json>] [--now
-  <int>]`: §7.2. Output the §7.3 result object exactly: `{"basis":<basis or
-  null>,"checks":[{"n":1,"reason":null|"E_..."|"NOT_A_GRANT","state":"PASS"|"FAIL"|"UNKNOWN","token":"BAD_SIG"},...six...],"failed":[...],"verdict":"GREEN"|"PARTIAL"|"FAIL"}`.
-  Omitting `--audit` passes `null`; omitting `--now` passes `null`.
+- `zkk2 grant-check <grant-path> [--audit <audit-input.json>] [--notices
+  <notice-input.json>] [--now <int>]`: §7.2. Output the §7.3 result object
+  exactly: `{"basis":<basis or
+  null>,"checks":[{"n":1,"reason":null|"E_..."|"NOT_A_GRANT","state":"PASS"|"FAIL"|"UNKNOWN","token":"BAD_SIG"},...six...],"failed":[...],"notices":<notice basis or null>,"verdict":"GREEN"|"PARTIAL"|"FAIL"}`.
+  Omitting `--audit` passes `null`; omitting `--notices` passes `null`;
+  omitting `--now` passes `null`.
 - `zkk2 chain-check <hops.json> [--now <int>]`: §7.5. `<hops.json>` is an
   array each of whose elements is an object with exactly the members
-  `grant` (a path) and `audit` (a path or `null`), from the original
-  author's grant onward, each path resolved against the working directory
-  and never against the directory holding the file; any other shape, an
-  object repeating a member name included, is harness misuse. Output the
-  §7.5 result object exactly:
+  `grant` (a path), `audit` (a path or `null`), and `notices` (a path or
+  `null`), from the original author's grant onward, each path resolved
+  against the working directory and never against the directory holding
+  the file; any other shape, an object repeating a member name included, is
+  harness misuse. Output the §7.5 result object exactly:
   `{"failing":null|{"index":k,"kind":"incomplete"|"link"|"hop"|"empty"},"hops":[<§7.3 objects>],"links":[true|false|null,...],"token":null|"CHAIN_INCOMPLETE"|"CHAIN_LINK"|"CHAIN_EMPTY","verdict":..}`.
 
 Audit input files use the shape of HARNESS2.md (root, pile, anchors, basis);
-the audit a check takes is the `zikaron/2` audit, old segment included
-where the input holds one. A readable `--audit` file on which `zk2 audit`
-answers `NO_LABEL`, a file that is not JSON included, is an invalid input of
-§1: an answer, never misuse; an `--audit` path that cannot be read is
-misuse.
+the audit a check takes is the `zikaron/2` audit, old segment included where
+the input holds one. A readable `--audit` file on which `zk2 audit` answers
+`NO_LABEL`, a file that is not JSON included, is an invalid input of §1: an
+answer, never misuse; an `--audit` path that cannot be read is misuse. A
+notice input file is a JSON text whose value is the §6.3 object (`basis`,
+`revocations`, `accessions`), read by the reader of an audit input file in
+full (HARNESS2.md's restrictions: UTF-8 with no byte-order mark, no repeated
+member name, integers as §3.2 spells them, hex strings as §1 spells them,
+the depth bound); a readable `--notices` file whose value is no notice input
+under §6.3, a file that is not JSON included, is an invalid notice input: an
+answer, never misuse, read as `null` by every check and written as `null` in
+the result's `notices`; a `--notices` path that cannot be read is misuse. A
+hop's `notices` path is read the same way, and `<hops.json>` itself is read
+by that same reader, a file it refuses being misuse. A path the command
+cannot read is one that resolves to anything but a regular file or a
+character device, or to no file at all, whatever the cause: an absent file,
+a directory, a named pipe, a socket, a file without read permission, and a
+path holding U+0000 or a lone surrogate among them; a regular file or a
+character device is read to its end, and a candidate may refuse as misuse
+what exceeds the sixteen-mebibyte bound, which a character device without
+end exceeds, such a device lying outside the corpus and outside §10.1's
+count; nothing is opened before its kind is known, so no path of another
+kind blocks the command (the `<path>` of `kit-verify` and `grant-package`
+excepted: a directory or a regular file, and otherwise misuse); the corpus
+names no character device but `/dev/null`. A path in `argv` or in a hop is
+handed to the platform as it came, bytes outside UTF-8 included, and only
+the platform's refusal to open it makes it misuse; the corpus, whose
+manifest is JSON, carries no such path.

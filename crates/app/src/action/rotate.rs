@@ -1,43 +1,32 @@
 use super::*;
 
-/// One step of changing this seat's key in office (`rotatex`). Closed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RotateStep {
-    /// Read where the change stands on the chain (background).
     Look,
-    /// Ask of a given address what can be seen of it holding office elsewhere (background): this ledger, this machine,
-    /// the chain and the book on every chain of the basis (law §7.5). Clean, [`Shell::rot_vetted`] names it.
     Vet { to: String },
-    /// Take the address just vetted as the next key: this machine keeps no key for it.
     Hand { to: String },
-    /// Make the next key: from the same recovery words, from new ones (the words made by `NewIdentity` and the three
-    /// cells copied back), or drawn (an identity of one existing key).
     Begin { source: crate::rotatex::Source, answers: Vec<(usize, crate::secret::Secret)> },
-    /// The key in office tells the book on this chain the next key (background).
     Declare { chain: u64 },
-    /// The key in office sends the next key what it lacks on this chain (background): a plain transfer.
-    Fund { chain: u64 },
-    /// Sign the succession; the next key takes office.
     Write,
-    /// The key now in office takes the record up in the book on this chain (background).
     Accede { chain: u64 },
-    /// Give up a change before its succession is written: the next key is dropped, or the given address let go.
+    Sweep { chain: u64, value: u128 },
+    Leave { chain: u64 },
+    SweepTo { to: String },
     Cancel,
+    Withdraw { chain: u64 },
+    Enroll { chain: u64 },
 }
 
 impl RotateStep {
-    /// Whether this step writes the ledger (the succession).
     pub fn writes(&self) -> bool {
         matches!(self, RotateStep::Write)
     }
 
-    /// Whether this step sends on chain or signs: each needs this seat's key.
     pub fn uses_key(&self) -> bool {
-        !matches!(self, RotateStep::Look | RotateStep::Vet { .. })
+        !matches!(self, RotateStep::Look | RotateStep::Vet { .. } | RotateStep::SweepTo { .. })
     }
 }
 
-/// The seat changing its key: the current identity's row and seat, its root, key in office, next key and generation.
 struct Seat {
     row: crate::identity::Row,
     seat: crate::roles::Role,
@@ -58,8 +47,6 @@ fn seat_in(row: crate::identity::Row, seat: crate::roles::Role) -> Result<Seat, 
     Ok(Seat { root, current: Address(office.current), next: office.next.map(Address), generation: office.generation, row, seat })
 }
 
-/// The succession that last moved this seat to its key in office, read off the ledger table in hand: its id and the
-/// key that signed it (`None`: the key in office was never moved to).
 pub fn last_move(shell: &Shell, current: &Address) -> Option<(String, String)> {
     let rows = shell.rows.as_ref().map(|(r, _)| r.as_slice())?;
     rows.iter()
@@ -68,142 +55,408 @@ pub fn last_move(shell: &Shell, current: &Address) -> Option<(String, String)> {
         .map(|r| (r.id.clone(), r.author.clone()))
 }
 
-/// The records kept on this machine alone (deleted before they were ever published): never put on chain.
 fn kept_local(shell: &Shell) -> std::collections::BTreeSet<String> {
-    shell.rows.as_ref().map(|(r, _)| r.iter().filter(|x| x.lamp.local()).map(|x| x.id.to_ascii_lowercase()).collect()).unwrap_or_default()
+    shell.rows.as_ref().map(|(r, _)| r.iter().filter(|x| x.lamp.stays_off()).map(|x| x.id.to_ascii_lowercase()).collect()).unwrap_or_default()
 }
 
-/// Where this seat's change stands now, from the register, the ledger table, the last self-audit, the queue and what
-/// the chain was last read to say (`Shell::rotation`).
+pub fn ledger_root(shell: &Shell) -> Option<Address> {
+    let items = shell.home.as_ref()?.ledger().ok()?.pile().ok()?.items;
+    zikaron_glue::book::root_of(&items).ok().and_then(|r| Address::parse(&r))
+}
+
+pub fn ledger_root_read(shell: &Shell) -> Option<Address> {
+    let key = (shell.rows_at, shell.home.as_ref().map(|h| h.root().to_path_buf()));
+    shell.faces_read.get(&key).or_else(|| shell.faces_read.held()).and_then(|l| l.root).map(Address)
+}
+
+pub(crate) fn enrolment_read(mine: &[crate::chainx::Endpoint], chain: u64, at: &[u8; 20], root: &Address, office: &Address) -> Result<(zikaron_send::book::Held, Result<crate::rotatex::Enrol, crate::rotatex::Closed>), crate::fault::Fault> {
+    let held = zikaron_send::book::held(mine, chain, at, &root.0)?;
+    let pending = zikaron_send::book::address(mine, chain, at, zikaron_anchor::book::Call::Pending, &root.0)?;
+    let entered = zikaron_send::book::entered(mine, chain, at, &office.0)?;
+    let plan = crate::rotatex::enrolment(held.root, held.current, pending, entered, &root.0, &office.0);
+    Ok((held, plan))
+}
+
+pub(crate) fn closed_fault(chain: u64, root: &Address, office: &Address, c: crate::rotatex::Closed) -> crate::fault::Fault {
+    use crate::fault::{Fault, Known};
+    match c {
+        crate::rotatex::Closed::RootElsewhere(under) => Fault::known(Known::BookClosed, format!("{chain} rootElsewhere {}", zikaron::hexfmt::encode(&under))),
+        crate::rotatex::Closed::OfficeEntered => Fault::known(Known::BookClosed, format!("{chain} officeEntered {}", office.hex())),
+        crate::rotatex::Closed::OtherKey(k) => Fault::known(Known::OfficeElsewhere, format!("{chain} root={} office={} book={}", root.hex(), office.hex(), zikaron::hexfmt::encode(&k))),
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LedgerFaces {
+    pub root: Option<[u8; 20]>,
+    pub faces: Vec<zikaron_glue::facegate::LedgerFace>,
+}
+
+pub(super) fn faces_in(items: &[Vec<u8>]) -> LedgerFaces {
+    LedgerFaces { root: zikaron_glue::book::root_of(items).ok().and_then(|r| Address::parse(&r)).map(|a| a.0), faces: super::face::face_entries(items) }
+}
+
+fn faces_of(shell: &Shell) -> crate::rotatex::Faces {
+    let key = (shell.rows_at, shell.home.as_ref().map(|h| h.root().to_path_buf()));
+    let ledger = shell.faces_read.get(&key).or_else(|| shell.faces_read.held()).unwrap_or_default();
+    let (home, sealed) = match &shell.persona {
+        crate::facex::State::Read(b) => (b.table.home, zikaron_glue::facegate::sealed(&b.table).is_err()),
+        _ => (None, false),
+    };
+    crate::rotatex::Faces { root: ledger.root, unseated: super::face::unseated_of(&ledger.faces, &shell.persona), home, sealed }
+}
+
+pub fn seat_before(shell: &Shell) -> Option<Address> {
+    let (row, seat) = crate::identity::now_row(shell.identities.as_ref()?)?;
+    let s = seat_in(row, seat).ok()?;
+    Some(crate::rotatex::holder(s.current, s.next, None, moved_to(shell, &s.current).as_ref()))
+}
+
 pub fn rotation_stage(shell: &Shell) -> Option<crate::rotatex::Stage> {
     let (row, seat) = crate::identity::now_row(shell.identities.as_ref()?)?;
     let s = seat_in(row, seat).ok()?;
-    // What is owed on chain is read off a self-audit in step with the ledger alone (`Shell::audit_report_in_step`).
     let report = shell.audit_report_in_step();
     let basis: Vec<u64> = shell.basis_chains().into_iter().map(|(c, _, _)| c).collect();
     let chains = shell.rotation.clone().unwrap_or_default();
-    // Handed to a key elsewhere: what is left here is to put the succession on chain.
+    let on = shell.on_chain();
+    let queued = queued_ids(shell);
     if let Some(to) = shell.handed.as_deref().and_then(Address::parse) {
-        let (id, by) = last_move(shell, &to).unwrap_or_default();
-        return Some(crate::rotatex::stage_handed(&id, &by, report, &basis));
+        let (id, by) = moved_to(shell, &to).unwrap_or_default();
+        let at = crate::rotatex::stage_handed(&id, &by, report, &on, &basis);
+        if at == crate::rotatex::Stage::Done {
+            if let Some((id, old, _)) = sweep_from(shell, &s) {
+                let left = left_for(shell, &old);
+                if let Some(sweep) = crate::rotatex::sweep(&basis, &left, &crate::rotatex::settled_of(&shell.settings.swept, &id), None) {
+                    return Some(sweep);
+                }
+            }
+        }
+        return Some(at);
     }
     if let Some(to) = shell.rot_given {
-        return Some(crate::rotatex::stage_given(s.current, to, report, shell.queue.len(), &kept_local(shell), &basis, &chains));
+        let owing = crate::rotatex::Owing { on: &on, queued: &queued, own: None };
+        return Some(crate::rotatex::stage_given(s.current, to, report, &owing, &kept_local(shell), &basis, &chains, &faces_of(shell)));
     }
-    let moved = last_move(shell, &s.current).map(|(id, _)| id);
-    Some(crate::rotatex::stage(s.current, s.next, moved.as_deref(), report, shell.queue.len(), &kept_local(shell), &basis, &chains))
+    let moved = moved_to(shell, &s.current).map(|(id, _)| id);
+    let owing = crate::rotatex::Owing { on: &on, queued: &queued, own: moved.as_deref() };
+    let faces = faces_of(shell);
+    let at = crate::rotatex::stage(s.current, s.next, moved.as_deref(), report, &owing, &kept_local(shell), &basis, &chains, &faces);
+    if s.next.is_none() {
+        let before = crate::rotatex::holder(s.current, s.next, None, moved_to(shell, &s.current).as_ref());
+        if let Some(st) = crate::rotatex::standing(&chains, &basis, &ledger_root_read(shell).unwrap_or(s.root).0, &s.current.0, &before.0) {
+            return Some(st);
+        }
+    }
+    if let Some((id, old, _)) = sweep_from(shell, &s) {
+        use crate::rotatex::Stage;
+        let then = match &at {
+            Stage::Done => Some(None),
+            Stage::Anchoring { id: own } if !crate::rotatex::succession_out(own, shell.tasks.in_flight(Kind::Anchor), &out_ids(shell)) => Some(Some(&at)),
+            Stage::Accede { chain } if shell.rot_sweep_out.is_some() || (faces.home != Some(*chain) && !crate::rotatex::step_waits(&at, shell.rot_sending)) => Some(Some(&at)),
+            _ => None,
+        };
+        if let Some(then) = then {
+            let left = left_for(shell, &old);
+            if let Some(sweep) = crate::rotatex::sweep(&basis, &left, &crate::rotatex::settled_of(&shell.settings.swept, &id), then) {
+                return Some(sweep);
+            }
+        }
+    }
+    Some(at)
 }
 
-/// Where a change would stand were none under way, for this seat: what pressing "change key" meets after a change that
-/// is done.
+fn sweep_from(shell: &Shell, s: &Seat) -> Option<(String, Address, Address)> {
+    if s.next.is_some() || shell.rot_given.is_some() {
+        return None;
+    }
+    if let Some(next) = shell.handed.as_deref().and_then(Address::parse) {
+        let (id, by) = moved_to(shell, &next)?;
+        let basis: Vec<u64> = shell.basis_chains().into_iter().map(|(c, _, _)| c).collect();
+        let on = crate::rotatex::stage_handed(&id, &by, shell.audit_report_in_step(), &shell.on_chain(), &basis) == crate::rotatex::Stage::Done;
+        let by = Address::parse(&by)?;
+        return (on && by == s.current).then(|| (id, by, shell.rot_sweep_to.unwrap_or(next)));
+    }
+    let (id, by) = moved_to(shell, &s.current)?;
+    let by = Address::parse(&by)?;
+    let own = by == s.root || s.row.office(s.seat).is_some_and(|o| o.former.contains(&by.0));
+    (own && by != s.current).then_some((id, by, s.current))
+}
+
+fn left_for(shell: &Shell, old: &Address) -> Vec<crate::rotatex::Left> {
+    match (&shell.rot_left, &shell.rot_left_of) {
+        (Some(l), Some(o)) if o == old => l.clone(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn sweep_key(shell: &Shell) -> Option<(String, Address)> {
+    let (row, seat) = shell.identities.as_ref().and_then(crate::identity::now_row)?;
+    let s = seat_in(row, seat).ok()?;
+    sweep_from(shell, &s).map(|(id, old, _)| (id, old))
+}
+
+fn fresh_of(eps: &[crate::chainx::Endpoint], basis: &[(u64, Address)], who: Address) -> Vec<(u64, u128)> {
+    basis
+        .iter()
+        .filter_map(|(chain, _)| {
+            let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == *chain).cloned().collect();
+            crate::chainx::balance(&mine, *chain, &who).ok().map(|(w, _)| (*chain, w))
+        })
+        .collect()
+}
+
+pub fn swept_now(shell: &Shell) -> Vec<(u64, crate::rotatex::Settled)> {
+    let Some((row, seat)) = shell.identities.as_ref().and_then(crate::identity::now_row) else { return Vec::new() };
+    let Ok(s) = seat_in(row, seat) else { return Vec::new() };
+    sweep_from(shell, &s).map(|(id, _, _)| crate::rotatex::settled_of(&shell.settings.swept, &id)).unwrap_or_default()
+}
+
+pub fn sweep_open(shell: &Shell) -> bool {
+    let Some((row, seat)) = shell.identities.as_ref().and_then(crate::identity::now_row) else { return false };
+    let Ok(s) = seat_in(row, seat) else { return false };
+    let basis: Vec<u64> = shell.basis_chains().into_iter().map(|(c, _, _)| c).collect();
+    sweep_from(shell, &s).is_some_and(|(id, old, _)| crate::rotatex::sweep(&basis, &left_for(shell, &old), &crate::rotatex::settled_of(&shell.settings.swept, &id), None).is_some())
+}
+
+fn priced(mine: &[crate::chainx::Endpoint], chain: u64, old: Address, to: Address) -> Result<crate::rotatex::Left, crate::fault::Fault> {
+    use crate::rotatex::Amount;
+    let (held, _) = crate::chainx::balance(mine, chain, &old)?;
+    if held == 0 {
+        return Ok(crate::rotatex::Left { chain, held, cost: 0 });
+    }
+    let ask = |value: u128| zikaron_send::one::estimate(mine, &old.0, &zikaron_send::one::Call::transfer(chain, to.0, value));
+    let opening = crate::rotatex::sweep_opening(held);
+    let (_, fees) = ask(opening)?;
+    let draft = zikaron_anchor::send::Unsigned { chain_id: chain, nonce: u64::MAX, max_priority_fee: fees.priority, max_fee: fees.max_fee, gas: fees.gas_limit, to: to.0, value: opening, data: Vec::new() };
+    let data = zikaron_send::one::data_fee(mine, &draft)?;
+    match crate::rotatex::sweep_amount(held, fees.max_fee, data, (opening, fees.gas_limit), |value| ask(value).map(|(_, f)| f.gas_limit))? {
+        Amount::Send { value, .. } => Ok(crate::rotatex::Left { chain, held, cost: held - value }),
+        Amount::Short { cost } => Ok(crate::rotatex::Left { chain, held, cost }),
+        Amount::Unsettled => Err(crate::fault::Fault::known(crate::fault::Known::GasRefused, format!("{chain} sweep"))),
+    }
+}
+
+fn read_left(eps: &[crate::chainx::Endpoint], basis: &[(u64, Address)], old: Address, to: Address) -> Result<Vec<crate::rotatex::Left>, crate::fault::Fault> {
+    basis
+        .iter()
+        .map(|(chain, _)| {
+            let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == *chain).cloned().collect();
+            priced(&mine, *chain, old, to)
+        })
+        .collect()
+}
+
+#[allow(clippy::type_complexity)]
+fn read_after(eps: Vec<crate::chainx::Endpoint>, basis: Vec<(u64, Address)>, root: Address, before: Address, office: Address, old: Option<(String, Address, Address)>, kept: &[(u64, crate::rotatex::Settled)], out: Option<u64>) -> Result<(Vec<crate::rotatex::Chain>, Option<crate::rotatex::LeftRead>, Vec<(String, u64, crate::rotatex::Settled)>, Option<crate::fault::Fault>), crate::fault::Fault> {
+    let chains = read_chains(eps.clone(), basis.clone(), root, before, office)?;
+    let Some((id, old, to)) = old else { return Ok((chains, None, Vec::new(), None)) };
+    match read_left(&eps, &basis, old, to) {
+        Ok(left) => {
+            let cs: Vec<u64> = basis.iter().map(|(c, _)| *c).filter(|c| Some(*c) != out).collect();
+            let shorts = crate::rotatex::shorts(&cs, &left, kept).into_iter().map(|(c, s)| (id.clone(), c, s)).collect();
+            Ok((chains, Some(crate::rotatex::LeftRead { old, left }), shorts, None))
+        }
+        Err(f) => Ok((chains, None, Vec::new(), Some(f))),
+    }
+}
+
+fn out_now(eps: &[crate::chainx::Endpoint], chain: u64, tx: &str) -> Result<Option<u64>, crate::fault::Fault> {
+    let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
+    let receipt = crate::chainx::ask(&mine, "eth_getTransactionReceipt", &zikaron::json::Value::Arr(vec![zikaron::json::Value::Str(tx.to_string())]))?;
+    if let Some(status) = receipt.value.member("status").and_then(|s| s.as_str()).and_then(zikaron_send::node::wei) {
+        return Ok(Some(u64::try_from(status).unwrap_or(0)));
+    }
+    let urls: Vec<crate::chainx::NodeAddr> = mine.iter().map(|e| e.url.clone()).collect();
+    Ok(out_of(crate::chainx::tx_as_held(&urls, chain, tx)))
+}
+
+fn out_of(held: crate::chainx::AsHeld) -> Option<u64> {
+    match held {
+        crate::chainx::AsHeld::Nobody => Some(0),
+        crate::chainx::AsHeld::Held(_) | crate::chainx::AsHeld::Unread | crate::chainx::AsHeld::NoNode => None,
+    }
+}
+
+fn out_settled(eps: &[crate::chainx::Endpoint], out: &Option<(u64, u128, String)>) -> Result<(Vec<(u64, crate::rotatex::Settled)>, bool), crate::fault::Fault> {
+    let Some((chain, value, tx)) = out else { return Ok((Vec::new(), false)) };
+    Ok(match out_now(eps, *chain, tx)? {
+        Some(1) => (vec![(*chain, crate::rotatex::Settled::Sent { value: *value, tx: tx.clone() })], false),
+        Some(_) => (Vec::new(), true),
+        None => (Vec::new(), false),
+    })
+}
+
+fn moved_to(shell: &Shell, current: &Address) -> Option<(String, String)> {
+    crate::rotatex::moved(current, last_move(shell, current), shell.rows_current(), shell.rot_written.clone())
+}
+
+fn queued_ids(shell: &Shell) -> Vec<String> {
+    shell.queue.items.iter().map(|q| q.id.clone()).collect()
+}
+
+fn out_ids(shell: &Shell) -> Vec<String> {
+    shell.queue.items.iter().filter(|q| q.step.in_flight()).map(|q| q.id.clone()).collect()
+}
+
+fn out_here(shell: &Shell, chain: u64) -> Result<(), crate::fault::Fault> {
+    match &shell.rot_sweep_held {
+        Some((c, _, tx)) if *c == chain => Err(crate::fault::Fault::known(crate::fault::Known::NotIncluded, tx.clone())),
+        _ => Ok(()),
+    }
+}
+
 pub fn start_stage(shell: &Shell) -> Option<crate::rotatex::Stage> {
     let (row, seat) = crate::identity::now_row(shell.identities.as_ref()?)?;
     seat_in(row, seat).ok().map(|s| may_start(shell, s.current))
 }
 
-/// Where a change would stand were none under way (the stage asked with no next key and no last move): what the
-/// next key's making waits on.
 fn may_start(shell: &Shell, current: Address) -> crate::rotatex::Stage {
     let basis: Vec<u64> = shell.basis_chains().into_iter().map(|(c, _, _)| c).collect();
     let chains = shell.rotation.clone().unwrap_or_default();
-    crate::rotatex::stage(current, None, None, shell.audit_report_in_step(), shell.queue.len(), &kept_local(shell), &basis, &chains)
+    let (on, queued, own) = start_owing(shell, current);
+    let owing = crate::rotatex::Owing { on: &on, queued: &queued, own: own.as_deref() };
+    crate::rotatex::stage(current, None, None, shell.audit_report_in_step(), &owing, &kept_local(shell), &basis, &chains, &faces_of(shell))
 }
 
-/// The refusal for a change the succession book does not let start: each chain it does not read on, with why.
+pub fn rotation_owed(shell: &Shell) -> Option<usize> {
+    let (row, seat) = crate::identity::now_row(shell.identities.as_ref()?)?;
+    let s = seat_in(row, seat).ok()?;
+    let (on, queued, own) = start_owing(shell, s.current);
+    let owing = crate::rotatex::Owing { on: &on, queued: &queued, own: own.as_deref() };
+    Some(crate::rotatex::owed(shell.audit_report_in_step(), &owing, &kept_local(shell)))
+}
+
+fn start_owing(shell: &Shell, current: Address) -> (crate::chainx::OnChain, Vec<String>, Option<String>) {
+    (shell.on_chain(), queued_ids(shell), moved_to(shell, &current).map(|(id, _)| id))
+}
+
 fn bookless(chains: &[(u64, crate::rotatex::Lack)]) -> crate::fault::Fault {
     let named: Vec<String> = chains.iter().map(|(c, why)| format!("{c}:{}", why.as_str())).collect();
     crate::fault::Fault::known(crate::fault::Known::RotateBookless, named.join(" "))
 }
 
-/// The refusal for a change with this many entries not on chain.
+fn unseated_fault(n: Option<usize>) -> crate::fault::Fault {
+    crate::fault::Fault::known(crate::fault::Known::RotateUnseated, n.map(|n| n.to_string()).unwrap_or_else(|| "unread".to_string()))
+}
+
+fn unentered_fault(chains: &[u64]) -> crate::fault::Fault {
+    crate::fault::Fault::known(crate::fault::Known::RotateUnentered, chains.iter().map(u64::to_string).collect::<Vec<_>>().join(" "))
+}
+
+fn withdrawable(shell: &Shell, chain: u64) -> Result<(), crate::fault::Fault> {
+    match shell.rotation.as_ref().and_then(|cs| cs.iter().find(|c| c.chain == chain)).map(|c| c.book) {
+        Some(crate::rotatex::Book::Read { own, .. }) if crate::rotatex::declares(&own) => Ok(()),
+        Some(crate::rotatex::Book::Read { .. }) => Err(crate::fault::Fault::known(crate::fault::Known::RotateOwed, format!("declared {chain}"))),
+        _ => Err(crate::fault::Fault::known(crate::fault::Known::RotateOwed, format!("unread {chain}"))),
+    }
+}
+
 fn owed_fault(n: usize) -> crate::fault::Fault {
     crate::fault::Fault::known(crate::fault::Known::RotateOwed, n.to_string())
 }
 
-/// What each chain of the basis says for this change, read on the task's thread: the book (its row, its code against
-/// the lock, then what the key in office declared and the root's current key), and, while a next key waits, what it
-/// must hold (the estimate of its succession anchor and of the book's `accede`, times the fee cap and the margin) and
-/// what it holds.
-fn read_chains(eps: Vec<crate::chainx::Endpoint>, basis: Vec<(u64, Address)>, root: Address, before: Address, next: Option<Address>) -> Result<Vec<crate::rotatex::Chain>, crate::fault::Fault> {
+fn read_chains(eps: Vec<crate::chainx::Endpoint>, basis: Vec<(u64, Address)>, root: Address, before: Address, office: Address) -> Result<Vec<crate::rotatex::Chain>, crate::fault::Fault> {
     use crate::rotatex::{Book, Chain};
     crate::chainx::speak();
     let mut out = Vec::new();
-    for (chain, registry) in basis {
+    for (chain, _) in basis {
         let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-        let (book, at) = match zikaron_send::book::state(&mine, chain)? {
-            zikaron_send::book::State::Off => (Book::Off, None),
-            zikaron_send::book::State::Wrong => (Book::Wrong, None),
+        let book = match zikaron_send::book::state(&mine, chain)? {
+            zikaron_send::book::State::Off => Book::Off,
+            zikaron_send::book::State::Wrong => Book::Wrong,
             zikaron_send::book::State::At(at) => {
                 let pending = zikaron_send::book::address(&mine, chain, &at, zikaron_anchor::book::Call::Pending, &before.0)?;
-                let current = zikaron_send::book::address(&mine, chain, &at, zikaron_anchor::book::Call::Current, &root.0)?;
-                (Book::Read { pending, current }, Some(at))
+                let own = if office == before { pending } else { zikaron_send::book::address(&mine, chain, &at, zikaron_anchor::book::Call::Pending, &office.0)? };
+                let held = zikaron_send::book::held(&mine, chain, &at, &root.0)?;
+                Book::Read { pending, current: held.current, root: held.root, own }
             }
         };
-        let (need, have) = match next {
-            Some(n) => {
-                let data = zikaron_anchor::send::registry_calldata(&[[0u8; 32]]);
-                let call = zikaron_anchor::send::estimate_call(&n.0, &registry.0, &data);
-                let e = zikaron_send::batch::estimate(&zikaron_send::batch::GasAsk { chain, call, data, eps: mine.clone() })?;
-                let mut gas = e.gas;
-                // Once declared, the book's `accede` from the next key is estimated too (before, it would revert).
-                if let (Some(at), Book::Read { pending, .. }) = (at, book) {
-                    if pending == n.0 {
-                        let accede = zikaron_send::one::Call { chain, to: at, value: 0, data: zikaron_anchor::book::Call::Accede.data(&before.0) };
-                        gas = gas.saturating_add(zikaron_send::one::estimate(&mine, &n.0, &accede)?.0);
-                    }
-                }
-                let (have, _) = crate::chainx::balance(&mine, chain, &n)?;
-                (Some(crate::rotatex::need_of(gas, e.fees.max_fee)), Some(have))
-            }
-            None => (None, None),
-        };
-        out.push(Chain { chain, book, need, have });
+        out.push(Chain { chain, book });
     }
     Ok(out)
 }
 
-/// The words of a transaction that fell (shown on the change's sheet): its hash, and what it used.
-fn fell_said(f: &zikaron_send::one::Fell) -> String {
+fn after_send(read: Result<Vec<crate::rotatex::Chain>, crate::fault::Fault>, prior: Vec<crate::rotatex::Chain>, went: bool, chain: u64, says: crate::rotatex::Fell) -> (Vec<crate::rotatex::Chain>, Option<crate::fault::Fault>) {
+    let (chains, unread) = match read {
+        Ok(c) => (c, None),
+        Err(f) => (prior, Some(f)),
+    };
+    (if went { crate::rotatex::after_fell(chains, chain, says) } else { chains }, unread)
+}
+
+fn reverted_of(chain: u64, step: &'static str, f: &zikaron_send::one::Fell, limit: u64) -> Option<crate::rotatex::Reverted> {
+    (f.status != 1).then(|| crate::rotatex::Reverted { chain, step, tx: f.tx.clone(), used: f.gas_used, limit })
+}
+
+pub(super) fn failed_in_block(f: &zikaron_send::one::Fell, limit: u64) -> crate::fault::Fault {
+    crate::fault::Fault::known(crate::fault::Known::SendFailed, format!("{} gasUsed={} gasLimit={limit}", f.tx, f.gas_used.map(|g| g.to_string()).unwrap_or_default()))
+}
+
+pub(super) fn fell_said(f: &zikaron_send::one::Fell) -> String {
     match f.gas_used {
         Some(g) => format!("{} · gasUsed={g} · status={}", f.tx, f.status),
         None => format!("{} · status={}", f.tx, f.status),
     }
 }
 
-/// Take one step of this seat's key change.
+pub(super) fn spawn_rotate(shell: &mut Shell, work: impl FnOnce() -> Result<Done, crate::fault::Fault> + Send + 'static) -> Spawned {
+    let spawned = shell.tasks.spawn(Kind::Rotate, work);
+    if spawned == Spawned::Started {
+        shell.rot_home = shell.home.as_ref().map(|h| h.root().to_path_buf());
+    }
+    spawned
+}
+
 pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, crate::fault::Fault> {
     use crate::fault::{Fault, Known};
     use crate::rotatex::{Source, Stage};
-    // A step that makes a key, sends from one or writes the ledger is this home's writer's alone.
-    if step.uses_key() {
-        shell.may_write_entries()?;
+    match step {
+        RotateStep::Sweep { .. } | RotateStep::Leave { .. } => shell.may_move_funds()?,
+        _ if step.uses_key() => shell.may_write_entries()?,
+        _ => {}
     }
     let s = seat_now()?;
+    let book_root = ledger_root(shell).unwrap_or(s.root);
     let basis: Vec<(u64, Address)> = shell.basis_chains().into_iter().map(|(c, r, _)| (c, r)).collect();
     let eps = shell.endpoints.clone();
-    // The key the book was told by, and which the next key takes the record from: the key in office before the
-    // succession, the key that signed it after.
-    let before = match last_move(shell, &s.current) {
-        Some((_, author)) if s.next.is_none() && shell.rot_given.is_none() => Address::parse(&author).unwrap_or(s.current),
-        _ => s.current,
-    };
+    let before = crate::rotatex::holder(s.current, s.next, shell.rot_given, moved_to(shell, &s.current).as_ref());
     let spawn = |shell: &mut Shell, work: Box<dyn FnOnce() -> Result<Done, Fault> + Send>| -> Applied {
-        match shell.tasks.spawn(Kind::Rotate, work) {
+        match spawn_rotate(shell, work) {
             Spawned::Started => Applied::Started(Kind::Rotate),
             Spawned::InFlight => Applied::Refused(Kind::Rotate),
         }
     };
     match step {
         RotateStep::Look => {
-            let (root, next) = (s.root, s.next);
-            Ok(spawn(shell, Box::new(move || read_chains(eps, basis, root, before, next).map(|chains| Done::Rotation { chains, said: None }))))
+            let root = book_root;
+            let old = sweep_from(shell, &s);
+            let (fund, eps_fund, basis_fund) = (s.current, eps.clone(), basis.clone());
+            let kept = old.as_ref().map(|(id, _, _)| crate::rotatex::settled_of(&shell.settings.swept, id)).unwrap_or_default();
+            let out = shell.rot_sweep_held.clone().filter(|_| old.is_some());
+            let started = spawn(
+                shell,
+                Box::new(move || {
+                    let (fell, gone) = out_settled(&eps, &out)?;
+                    let mut kept = kept;
+                    kept.extend(fell.iter().cloned());
+                    let id = old.as_ref().map(|(id, _, _)| id.clone()).unwrap_or_default();
+                    let still = out.as_ref().filter(|_| fell.is_empty() && !gone).map(|(c, _, _)| *c);
+                    read_after(eps, basis, root, before, fund, old, &kept, still).map(|(chains, left, settled, unread)| {
+                        let settled = fell.into_iter().map(|(c, s)| (id.clone(), c, s)).chain(settled).collect();
+                        let fresh = fresh_of(&eps_fund, &basis_fund, fund);
+                        Done::Rotation { chains, said: None, unread, left, settled, gone, reverted: None, fresh, withdrawn: false }
+                    })
+                }),
+            );
+            shell.rot_looking |= started == Applied::Started(Kind::Rotate);
+            Ok(started)
         }
         RotateStep::Vet { to } => {
             let who = Address::parse(&to).ok_or_else(|| Fault::known(Known::AddressShape, to.trim().to_string()))?;
             shell.rot_vetted = None;
             let items = shell.home.as_ref().map(|h| h.ledger()?.pile().map(|p| p.items)).transpose()?.unwrap_or_default();
             let reg = crate::register::view()?;
-            let ground = ground(shell)?;
+            let ground = ground_read(shell)?;
             let lanes = shell.basis_chains();
             Ok(spawn(
                 shell,
@@ -212,13 +465,11 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     fit_here(&items, &reg, &who)?;
                     for (chain, registry, from) in lanes {
                         let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-                        // What the address sent up to the chain's head (the ground as it stands reaches no further than its
-                        // start block).
                         let (head, _) = crate::chainx::head_block(&mine, chain)?;
                         let g = crate::auditx::Ground { chain, registry, from_block: from, to_block: head.max(from), earlier: Vec::new(), ..ground.clone() };
                         let seen = crate::succeedx::look_at(&mine, &g, &who)?;
                         if seen.anchors > 0 {
-                            return Err(Fault::known(Known::AlreadyRooted, who.hex()));
+                            return Err(crate::succeedx::taken(Fault::known(Known::AlreadyRooted, who.hex()), crate::lang::Key::FaultWhatGivenHasLedger));
                         }
                         crate::succeedx::seated_in_book(&mine, chain, &who)?;
                     }
@@ -227,14 +478,20 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             ))
         }
         RotateStep::Hand { to } => {
+            no_key_to_change(&s)?;
             let who = Address::parse(&to).ok_or_else(|| Fault::known(Known::AddressShape, to.trim().to_string()))?;
             if shell.rot_vetted != Some(who) {
                 return Err(Fault::known(Known::NotAudited, who.hex()));
+            }
+            if let Some(at @ Stage::Sweep { .. }) = rotation_stage(shell) {
+                return Err(Fault::known(Known::RotateOwed, at.as_str().to_string()));
             }
             match may_start(shell, s.current) {
                 Stage::Ready if s.next.is_none() => {}
                 Stage::Bookless { chains } => return Err(bookless(&chains)),
                 Stage::Owed { n } => return Err(owed_fault(n)),
+                Stage::Unseated { n } => return Err(unseated_fault(n)),
+                Stage::Unentered { chains } => return Err(unentered_fault(&chains)),
                 other => return Err(Fault::known(Known::RotateOwed, other.as_str().to_string())),
             }
             shell.rot_vetted = None;
@@ -242,28 +499,32 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             Ok(Applied::Rotated { stage: rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string() })
         }
         RotateStep::Begin { source, answers } => {
+            no_key_to_change(&s)?;
             if s.next.is_some() {
                 return Ok(Applied::Rotated { stage: rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string() });
             }
-            // Whether a change may start is the stage's to say, asked with no change under way: every entry the key in
-            // office signed on chain first (law §5.7, read off a self-audit in step with the ledger; one behind it is
-            // asked again first, by name), every chain of the basis read, and the succession book reading on each.
+            if let Some(at @ Stage::Sweep { .. }) = rotation_stage(shell) {
+                return Err(Fault::known(Known::RotateOwed, at.as_str().to_string()));
+            }
             match may_start(shell, s.current) {
                 Stage::Ready => {}
                 Stage::Behind => {
-                    let _ = start_audit(shell);
+                    if !super::audit::recount(shell) {
+                        let _ = start_audit(shell);
+                    }
                     return Err(Fault::known(Known::AuditBehind, String::new()));
                 }
                 Stage::Owed { n } => return Err(Fault::known(Known::RotateOwed, n.to_string())),
                 Stage::Bookless { chains } => return Err(bookless(&chains)),
-                // A chain not read yet: read now, and nothing made.
+                Stage::Unseated { n } => return Err(unseated_fault(n)),
+                Stage::Unentered { chains } => return Err(unentered_fault(&chains)),
                 other => {
-                    let (root, before) = (s.root, s.current);
-                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, root, before, None).map(|chains| Done::Rotation { chains, said: None })));
+                    let (root, before) = (book_root, s.current);
+                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, root, before, before).map(|chains| Done::Rotation { chains, said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })));
                     return Ok(Applied::Rotated { stage: other.as_str().to_string() });
                 }
             }
-            let malformed = || Fault::known(Known::KeyMalformed, crate::lang::t(crate::lang::Key::Tail013).to_string());
+            let malformed = || Fault::known(Known::KeyMalformed, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail013).to_string()));
             let group = |g: u64| u32::try_from(g).ok().filter(|g| *g < crate::family::HARDENED).ok_or_else(malformed);
             let key = match (source, s.row.kind()) {
                 (Source::SameWords, crate::identity::Kind::Words) => {
@@ -274,8 +535,6 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     k.ok_or_else(malformed)?
                 }
                 (Source::NewWords, crate::identity::Kind::Words) => {
-                    // New words change the whole identity: every seat moves to them, each writing its own succession;
-                    // a change another seat began is taken up with the same words.
                     let pending = crate::keybox::get(&crate::places::seed_next_slot(&s.row.id))?;
                     match pending {
                         Some(e) => {
@@ -310,41 +569,158 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             shell.rotation = None;
             Ok(Applied::Rotated { stage: rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string() })
         }
-        RotateStep::Declare { chain } | RotateStep::Fund { chain } | RotateStep::Accede { chain } => {
+        RotateStep::Declare { chain } | RotateStep::Accede { chain } | RotateStep::Withdraw { chain } => {
+            let step_name = match step {
+                RotateStep::Declare { .. } => "declare",
+                RotateStep::Withdraw { .. } => "withdraw",
+                _ => "accede",
+            };
+            if matches!(step, RotateStep::Withdraw { .. }) {
+                withdrawable(shell, chain)?;
+            }
             let secret = signing_key(shell, crate::sign::Use::Anchor)?;
             let ask = crate::exitgate::ask_of(shell)?;
             let urls: Vec<crate::chainx::NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
             let book = zikaron_anchor::book::at(chain);
-            let call = match (&step, s.next.or(shell.rot_given), book) {
-                (RotateStep::Declare { .. }, Some(next), Some(at)) => zikaron_send::one::Call { chain, to: at, value: 0, data: zikaron_anchor::book::Call::Declare.data(&next.0) },
-                (RotateStep::Accede { .. }, None, Some(at)) => zikaron_send::one::Call { chain, to: at, value: 0, data: zikaron_anchor::book::Call::Accede.data(&before.0) },
-                (RotateStep::Fund { .. }, Some(next), _) => {
-                    let c = shell.rotation.as_ref().and_then(|cs| cs.iter().find(|c| c.chain == chain).copied());
-                    let lack = c.and_then(|c| Some(c.need?.saturating_sub(c.have?))).unwrap_or(0);
-                    let value = u64::try_from(lack).map_err(|_| Fault::known(Known::InsufficientFunds, lack.to_string()))?;
-                    zikaron_send::one::Call::transfer(chain, next.0, value)
-                }
+            let (call, says) = match (&step, s.next.or(shell.rot_given), book) {
+                (RotateStep::Declare { .. }, Some(next), Some(at)) => (zikaron_send::one::Call::book(chain, at, zikaron_anchor::book::Call::Declare, &next.0), crate::rotatex::Fell::Declared { next }),
+                (RotateStep::Accede { .. }, None, Some(at)) => (zikaron_send::one::Call::book(chain, at, zikaron_anchor::book::Call::Accede, &before.0), crate::rotatex::Fell::Acceded { current: s.current }),
+                (RotateStep::Withdraw { .. }, _, Some(at)) => (zikaron_send::one::Call::book(chain, at, zikaron_anchor::book::Call::Declare, &crate::rotatex::WITHDRAWN), crate::rotatex::Fell::Withdrawn),
                 _ => return Err(Fault::known(Known::BookCode, chain.to_string())),
             };
-            let (root, next) = (s.root, s.next);
+            let root = book_root;
+            let prior = shell.rotation.clone().unwrap_or_default();
+            let old = sweep_from(shell, &s);
+            let (fund, eps_fund, basis_fund) = (s.current, eps.clone(), basis.clone());
+            let kept = old.as_ref().map(|(id, _, _)| crate::rotatex::settled_of(&shell.settings.swept, id)).unwrap_or_default();
             let wait = std::time::Duration::from_secs(60);
-            Ok(spawn(
+            let started = spawn(
                 shell,
                 Box::new(move || {
                     crate::chainx::speak();
                     let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-                    // A book call goes only to a book whose code reads back as the lock, now.
                     if !call.data.is_empty() && zikaron_send::book::state(&mine, chain)? != zikaron_send::book::State::At(call.to) {
                         return Err(Fault::known(Known::BookCode, chain.to_string()));
                     }
                     let from = zikaron_send::one::PlainSigner::from(&secret).ok_or_else(|| Fault::known(Known::KeyMalformed, String::new()))?;
                     let (_, fees) = zikaron_send::one::estimate(&mine, &from, &call)?;
+                    let limit = fees.gas_limit;
                     let pass = crate::exitgate::pass(&ask)?;
-                    let fell = zikaron_send::one::send(&pass, &urls, &call, &secret, fees, wait)?;
-                    let chains = read_chains(eps, basis, root, before, next)?;
-                    Ok(Done::Rotation { chains, said: Some(fell_said(&fell)) })
+                    let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &call, &secret, fees, wait)?;
+                    let read = read_after(eps, basis, root, before, fund, old, &kept, None);
+                    let (left, settled, left_unread) = match &read {
+                        Ok((_, l, s, u)) => (l.clone(), s.clone(), u.clone()),
+                        Err(_) => (None, Vec::new(), None),
+                    };
+                    let (chains, unread) = after_send(read.map(|(c, _, _, _)| c), prior, fell.status == 1, chain, says);
+                    Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread: unread.or(left_unread), left, settled, gone: false, reverted: reverted_of(chain, step_name, &fell, limit), fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: step_name == "withdraw" && fell.status == 1 })
                 }),
-            ))
+            );
+            if started == Applied::Started(Kind::Rotate) {
+                shell.rot_sending = Some(chain);
+            }
+            Ok(started)
+        }
+        RotateStep::Sweep { chain, value } => {
+            let Some(Stage::Sweep { chain: at, .. }) = rotation_stage(shell) else {
+                return Err(Fault::known(Known::RotateOwed, rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string()));
+            };
+            if at != chain {
+                return Err(Fault::known(Known::RotateOwed, format!("sweep {at}")));
+            }
+            out_here(shell, chain)?;
+            let (id, old, to) = sweep_from(shell, &s).ok_or_else(|| Fault::known(Known::RotateOwed, String::new()))?;
+            let slot = crate::places::key_slot(&old);
+            let secret = crate::key::load(Some(&slot))?.ok_or_else(|| Fault::known(Known::KeychainMissing, slot.clone()))?;
+            let ask = crate::exitgate::ask_of(shell)?;
+            let urls: Vec<crate::chainx::NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
+            let root = book_root;
+            let (fund, eps_fund, basis_fund) = (s.current, eps.clone(), basis.clone());
+            let kept = crate::rotatex::settled_of(&shell.settings.swept, &id);
+            let prior = shell.rotation.clone().unwrap_or_default();
+            let wait = std::time::Duration::from_secs(60);
+            let started = spawn(
+                shell,
+                Box::new(move || {
+                    crate::chainx::speak();
+                    let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
+                    let (held, _) = crate::chainx::balance(&mine, chain, &old)?;
+                    let call = zikaron_send::one::Call::transfer(chain, to.0, value);
+                    let its = |t: zikaron_send::Trouble| -> Fault {
+                        let f = Fault::from(t);
+                        match f.which() {
+                            Some(Known::InsufficientFunds) => Fault::known(Known::InsufficientFunds, format!("{} {}", f.tail(), crate::action::funds_key_word(&old))),
+                            _ => f,
+                        }
+                    };
+                    let fitted = if value == 0 || value > held {
+                        Err(value)
+                    } else {
+                        let (_, fees) = zikaron_send::one::estimate(&mine, &old.0, &call).map_err(its)?;
+                        let draft = zikaron_anchor::send::Unsigned { chain_id: chain, nonce: u64::MAX, max_priority_fee: fees.priority, max_fee: fees.max_fee, gas: fees.gas_limit, to: to.0, value, data: Vec::new() };
+                        let data = zikaron_send::one::data_fee(&mine, &draft).map_err(its)?;
+                        crate::rotatex::fit(held, value, data, fees).ok_or(value.saturating_add(fees.cap_wei()).saturating_add(data))
+                    };
+                    let fees = match fitted {
+                        Ok(fees) => fees,
+                        Err(need) => {
+                            let unread = Fault::known(Known::InsufficientFunds, crate::action::funds_tail_of(need, held, &old));
+                            let (chains, left, settled, _) = read_after(eps, basis, root, before, fund, Some((id, old, to)), &kept, None)?;
+                            return Ok(Done::Rotation { chains, said: None, unread: Some(unread), left, settled, gone: false, reverted: None, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false });
+                        }
+                    };
+                    let pass = crate::exitgate::pass(&ask)?;
+                    let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &call, &secret, fees, wait).map_err(its)?;
+                    let reverted = reverted_of(chain, "sweep", &fell, fees.gas_limit);
+                    let mut settled = Vec::new();
+                    if fell.status == 1 {
+                        settled.push((id.clone(), chain, crate::rotatex::Settled::Sent { value, tx: fell.tx.clone() }));
+                    }
+                    let mut kept = kept;
+                    kept.extend(settled.iter().map(|(_, c, s)| (*c, s.clone())));
+                    match read_after(eps, basis, root, before, fund, Some((id, old, to)), &kept, None) {
+                        Ok((chains, left, more, unread)) => {
+                            settled.extend(more);
+                            Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread, left, settled, gone: false, reverted, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false })
+                        }
+                        Err(f) => Ok(Done::Rotation { chains: prior, said: Some(fell_said(&fell)), unread: Some(f), left: None, settled, gone: false, reverted, fresh: Vec::new(), withdrawn: false }),
+                    }
+                }),
+            );
+            if started == Applied::Started(Kind::Rotate) {
+                shell.rot_sending = Some(chain);
+                shell.rot_sweep_out = Some((chain, value));
+            }
+            Ok(started)
+        }
+        RotateStep::Leave { chain } => {
+            let Some(Stage::Sweep { chain: at, .. }) = rotation_stage(shell) else {
+                return Err(Fault::known(Known::RotateOwed, rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string()));
+            };
+            if at != chain {
+                return Err(Fault::known(Known::RotateOwed, format!("sweep {at}")));
+            }
+            out_here(shell, chain)?;
+            let (id, old, _) = sweep_from(shell, &s).ok_or_else(|| Fault::known(Known::RotateOwed, String::new()))?;
+            let held = left_for(shell, &old).iter().find(|x| x.chain == chain).map(|x| x.held);
+            shell.keep_swept(&[(id, chain, crate::rotatex::Settled::Left { held })]);
+            Ok(Applied::Rotated { stage: rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string() })
+        }
+        RotateStep::SweepTo { to } => {
+            if shell.handed.is_none() {
+                return Err(Fault::known(Known::RotateOwed, rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string()));
+            }
+            let who = Address::parse(&to).ok_or_else(|| Fault::known(Known::AddressShape, to.trim().to_string()))?;
+            if let Some((chain, _, _)) = &shell.rot_sweep_held {
+                out_here(shell, *chain)?;
+            }
+            let now = shell.rot_sweep_to.or_else(|| shell.handed.as_deref().and_then(Address::parse));
+            if now != Some(who) {
+                shell.rot_sweep_to = Some(who);
+                shell.rot_left = None;
+                shell.rot_left_of = None;
+            }
+            Ok(Applied::Rotated { stage: rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string() })
         }
         RotateStep::Write => {
             let given = shell.rot_given;
@@ -352,14 +728,16 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             match rotation_stage(shell) {
                 Some(Stage::Write) => {}
                 Some(Stage::Behind) => {
-                    let _ = start_audit(shell);
+                    if !super::audit::recount(shell) {
+                        let _ = start_audit(shell);
+                    }
                     return Err(Fault::known(Known::AuditBehind, String::new()));
                 }
                 Some(Stage::Bookless { chains }) => return Err(bookless(&chains)),
+                Some(Stage::Unseated { n }) => return Err(unseated_fault(n)),
+                Some(Stage::Unentered { chains }) => return Err(unentered_fault(&chains)),
                 other => return Err(Fault::known(Known::RotateOwed, other.map(|x| x.as_str()).unwrap_or_default().to_string())),
             }
-            // A given address: `handover`, which `follow_office` leaves as handed (`keyrotation` would have this machine
-            // look for that key among its own, and refuse every write for want of it).
             let kind = if given.is_some() { crate::succeedx::KIND_HANDOVER } else { crate::succeedx::KIND_ROTATION };
             if given.is_some() {
                 let items = shell.home.as_ref().map(|h| h.ledger()?.pile().map(|p| p.items)).transpose()?.unwrap_or_default();
@@ -371,36 +749,95 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             let sealed = crate::entryx::seal(&secret, zikaron_glue::book::Kind::Succession.as_str(), head.0 + 1, Some(&head.1), body)?;
             drop(secret);
             let id = land_sealed(shell, sealed)?;
+            shell.rot_written = Some((id.clone(), s.current.hex()));
             if given.is_some() {
-                // This machine holds the old key alone: it puts on chain what it signed, and writes nothing more.
                 shell.rot_given = None;
                 shell.rotation = None;
                 let n = queue_it(shell, &id);
                 shell.handed = Some(next.hex());
-                shell.stale_rows();
+                shell.reread(crate::shell::Reread::Wrote);
                 return Ok(Applied::Queued { id, queued: n.queued, next: n.next });
             }
-            // The next key takes office: one generation on, the key it replaces kept to open what was sealed to it.
             let (rid, seat) = (s.row.id.clone(), s.seat);
-            let reg = crate::register::change(|reg| {
-                crate::identity::take_office(reg, &rid, seat)?;
-                Ok(reg.clone())
+            super::office::settle(shell, || {
+                let reg = crate::register::change(|reg| {
+                    crate::identity::take_office(reg, &rid, seat)?;
+                    Ok(reg.clone())
+                })?;
+                Ok(words_complete(&reg, &rid)?.unwrap_or(reg))
             })?;
-            // New words take the identity's seed (and, for the primary identity, its recovery seal) once every seat
-            // is on them: the last succession written (`words_complete`); until then the old words still hold a seat.
-            let reg = match words_complete(&reg, &rid)? {
-                Some(reg) => reg,
-                None => reg,
-            };
-            shell.seat_identities(Some(reg));
-            shell.anchor = Some(next);
             shell.rotation = None;
             let n = queue_it(shell, &id);
-            shell.stale_rows();
+            shell.reread(crate::shell::Reread::Wrote);
             Ok(Applied::Queued { id, queued: n.queued, next: n.next })
         }
+        RotateStep::Enroll { chain } => {
+            let current = signing_key(shell, crate::sign::Use::Anchor)?;
+            let root_key = crate::key::load(Some(&crate::places::key_slot(&book_root)))?.ok_or_else(|| Fault::known(Known::RootKeyAbsent, book_root.hex()))?;
+            let at = zikaron_anchor::book::at(chain).ok_or_else(|| Fault::known(Known::BookCode, chain.to_string()))?;
+            let ask = crate::exitgate::ask_of(shell)?;
+            let urls: Vec<crate::chainx::NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
+            let (root, office) = (book_root, s.current);
+            let wait = std::time::Duration::from_secs(60);
+            Ok(spawn(
+                shell,
+                Box::new(move || {
+                    use zikaron_anchor::book::Call as B;
+                    crate::chainx::speak();
+                    let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
+                    if zikaron_send::book::state(&mine, chain)? != zikaron_send::book::State::At(at) {
+                        return Err(Fault::known(Known::BookCode, chain.to_string()));
+                    }
+                    let pass = crate::exitgate::pass(&ask)?;
+                    let mut said: Vec<String> = Vec::new();
+                    let plan = enrolment_read(&mine, chain, &at, &root, &office)?.1.map_err(|c| closed_fault(chain, &root, &office, c))?;
+                    if plan == crate::rotatex::Enrol::Declare {
+                        let declare = zikaron_send::one::Call::book(chain, at, B::Declare, &office.0);
+                        let (_, fees) = zikaron_send::one::estimate(&mine, &root.0, &declare)?;
+                        let (have, _) = crate::chainx::balance(&mine, chain, &root)?;
+                        let need = u128::from(fees.gas_limit).saturating_mul(u128::from(fees.max_fee)).saturating_mul(2);
+                        if have < need {
+                            let lack = need.saturating_add(need / 4).saturating_sub(have);
+                            let fund = zikaron_send::one::Call::transfer(chain, root.0, lack);
+                            let (_, ff) = zikaron_send::one::estimate(&mine, &office.0, &fund)?;
+                            let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &fund, &current, ff, wait)?;
+                            if fell.status != 1 {
+                                return Err(failed_in_block(&fell, ff.gas_limit));
+                            }
+                            said.push(fell_said(&fell));
+                        }
+                        let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &declare, &root_key, fees, wait)?;
+                        if fell.status != 1 {
+                            return Err(failed_in_block(&fell, fees.gas_limit));
+                        }
+                        said.push(fell_said(&fell));
+                    }
+                    if plan != crate::rotatex::Enrol::Held {
+                        let accede = zikaron_send::one::Call::book(chain, at, B::Accede, &root.0);
+                        let (_, fees) = zikaron_send::one::estimate(&mine, &office.0, &accede)?;
+                        let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &accede, &current, fees, wait)?;
+                        if fell.status != 1 {
+                            return Err(failed_in_block(&fell, fees.gas_limit));
+                        }
+                        said.push(fell_said(&fell));
+                    }
+                    let basis_here: Vec<(u64, Address)> = basis.iter().filter(|(c, _)| *c == chain).copied().collect();
+                    read_chains(eps, basis_here, root, office, office).map(|chains| Done::Rotation { chains, said: Some(said.join(" ")), unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })
+                }),
+            ))
+        }
         RotateStep::Cancel => {
-            if shell.rot_given.take().is_some() {
+            if let Some(given) = shell.rot_given {
+                let told = shell.rotation.as_ref().and_then(|cs| cs.iter().find_map(|c| match c.book {
+                    crate::rotatex::Book::Read { own, .. } if own == given.0 => Some(c.chain),
+                    _ => None,
+                }));
+                if let Some(chain) = told {
+                    let started = rotate(shell, RotateStep::Withdraw { chain })?;
+                    shell.rot_given = None;
+                    return Ok(started);
+                }
+                shell.rot_given = None;
                 return Ok(Applied::Rotated { stage: rotation_stage(shell).map(|x| x.as_str()).unwrap_or_default().to_string() });
             }
             let Some(next) = s.next else { return Ok(Applied::Rotated { stage: String::new() }) };
@@ -410,9 +847,9 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                 Ok(reg.clone())
             })?;
             crate::keybox::drop_item(&crate::places::key_slot(&next))?;
-            // New words another seat already moved to stay pending for this one: only words no seat holds yet go.
             if !words_held(&reg, &rid)? {
                 crate::keybox::drop_item(&crate::places::seed_next_slot(&rid))?;
+                crate::keybox::drop_item(&crate::places::seed_reseal_slot(&rid))?;
             }
             shell.seat_identities(Some(reg));
             shell.rotation = None;
@@ -421,28 +858,59 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
     }
 }
 
-/// What this ledger and this machine tell of a key to hand a seat to (law §7.5): it is not this ledger's root nor a key of
-/// its lineage (`zikaron_glue::book::Ledger::may_succeed`, as every road asks it), and holds no seat here.
 fn fit_here(items: &[Vec<u8>], reg: &crate::identity::Registry, to: &Address) -> Result<(), crate::fault::Fault> {
     if let Ok(read) = zikaron_glue::book::read(items, &zikaron_glue::book::empty_fragment()) {
         if !read.may_succeed(&to.hex()) {
-            return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyRooted, to.hex()));
+            return Err(crate::succeedx::taken(crate::fault::Fault::known(crate::fault::Known::AlreadyRooted, to.hex()), crate::lang::Key::FaultWhatGivenInLineage));
         }
     }
     crate::succeedx::seated_here(reg, to)
 }
 
-/// Whether new recovery words may start changing this identity: a seat that holds no ledger has no succession to
-/// write, so its root itself moves to the new words; that is refused, by name, for an author seat (the identity is
-/// named by its author seat's root) and for a seat some grant on this machine names as its grantee (that grant would
-/// lose its holder). The way out, said with the refusal: open a ledger for that seat first, then change the words.
+fn no_key_to_change(s: &Seat) -> Result<(), crate::fault::Fault> {
+    use crate::identity::SeatLedger;
+    match crate::identity::seat_ledger(&s.row, s.seat) {
+        SeatLedger::Holds => Ok(()),
+        SeatLedger::Unchecked => Err(crate::fault::Fault::known(crate::fault::Known::LedgerNotFetched, s.root.hex())),
+        SeatLedger::None => Err(crate::fault::Fault::known(crate::fault::Known::SeatUnhomed, s.root.hex())),
+    }
+}
+
+pub fn old_words_held_elsewhere(reg: &crate::identity::Registry, id: &str, seat: crate::roles::Role) -> Option<bool> {
+    let next = crate::keybox::get(&crate::places::seed_next_slot(id)).ok().flatten()?;
+    let mut e = <[u8; crate::family::ENTROPY_BYTES]>::try_from(next.as_slice()).ok()?;
+    let row = reg.rows.iter().find(|r| r.id.eq_ignore_ascii_case(id));
+    let held = row.is_some_and(|r| {
+        r.seats().into_iter().filter(|x| *x != seat && crate::identity::seat_ledger(r, *x) != crate::identity::SeatLedger::None).any(|x| crate::key::derived_at(&e, x, crate::family::GROUP).and_then(|k| k.address()) != r.current(x))
+    });
+    zikaron_os::wipe(&mut e);
+    Some(held)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordsNote {
+    Kept,
+    OthersFollow,
+}
+
+pub fn words_note(reg: &crate::identity::Registry, id: &str, seat: crate::roles::Role) -> Option<WordsNote> {
+    if old_words_held_elsewhere(reg, id, seat)? {
+        return Some(WordsNote::Kept);
+    }
+    let row = reg.rows.iter().find(|r| r.id.eq_ignore_ascii_case(id))?;
+    row.seats().into_iter().any(|x| x != seat && crate::identity::seat_ledger(row, x) == crate::identity::SeatLedger::None).then_some(WordsNote::OthersFollow)
+}
+
 fn new_words_may_start(row: &crate::identity::Row) -> Result<(), crate::fault::Fault> {
+    use crate::identity::SeatLedger;
     use crate::roles::Role;
     for seat in row.seats() {
-        if crate::identity::holds_ledger(row, seat) {
-            continue;
-        }
         let root = row.address(seat).map(|a| a.hex()).unwrap_or_default();
+        match crate::identity::seat_ledger(row, seat) {
+            SeatLedger::Holds => continue,
+            SeatLedger::Unchecked => return Err(crate::fault::Fault::known(crate::fault::Known::LedgerNotFetched, root)),
+            SeatLedger::None => {}
+        }
         if seat == Role::Author || grants_name(&root) {
             return Err(crate::fault::Fault::known(crate::fault::Known::SeatUnhomed, root));
         }
@@ -450,7 +918,6 @@ fn new_words_may_start(row: &crate::identity::Row) -> Result<(), crate::fault::F
     Ok(())
 }
 
-/// Whether a grant in a ledger this machine keeps (each identity's each seat's home) names `root` as its grantee.
 fn grants_name(root: &str) -> bool {
     let Ok(reg) = crate::register::view() else { return false };
     reg.rows.iter().flat_map(|r| r.seats().into_iter().filter_map(move |s| r.home(s))).any(|h| {
@@ -458,26 +925,24 @@ fn grants_name(root: &str) -> bool {
     })
 }
 
-/// Whether a change to new recovery words is complete for identity `id`: every seat with a ledger has the new words'
-/// key in office. Complete: the new words take the seed slot (and, for the primary identity, the recovery seal), a
-/// seat with no ledger takes the new words' key as its root ([`crate::identity::reroot`]), the pending words are
-/// dropped, and the register as written is returned. Not complete (or no change to new words under way): `None`.
 fn words_complete(reg: &crate::identity::Registry, id: &str) -> Result<Option<crate::identity::Registry>, crate::fault::Fault> {
     let Some(next) = crate::keybox::get(&crate::places::seed_next_slot(id))? else { return Ok(None) };
     let mut e = <[u8; crate::family::ENTROPY_BYTES]>::try_from(next.as_slice()).map_err(|_| crate::fault::Fault::known(crate::fault::Known::KeyMalformed, String::new()))?;
     let row = reg.rows.iter().find(|r| r.id.eq_ignore_ascii_case(id)).cloned().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoIdentity, id.to_string()))?;
     let key_of = |seat| crate::key::derived_at(&e, seat, crate::family::GROUP);
-    let done = row.seats().into_iter().filter(|s| crate::identity::holds_ledger(&row, *s)).all(|s| key_of(s).and_then(|k| k.address()) == row.current(s));
+    let done = row.seats().into_iter().all(|s| match crate::identity::seat_ledger(&row, s) {
+        crate::identity::SeatLedger::Holds => key_of(s).and_then(|k| k.address()) == row.current(s),
+        crate::identity::SeatLedger::Unchecked => false,
+        crate::identity::SeatLedger::None => true,
+    });
     if !done {
         zikaron_os::wipe(&mut e);
         return Ok(None);
     }
     let mut moved: Option<crate::key::Secret> = None;
-    for seat in row.seats().into_iter().filter(|s| !crate::identity::holds_ledger(&row, *s)) {
-        moved = key_of(seat);
+    for seat in row.seats().into_iter().filter(|s| crate::identity::seat_ledger(&row, *s) == crate::identity::SeatLedger::None) {
+        moved = key_of(seat).filter(|k| k.address() != row.current(seat));
     }
-    // The seat with no ledger moves first (its new key kept, the register written), so a refusal there leaves the old
-    // words in the seed slot and the change still pending; only then do the new words take the seed.
     let reg = match moved {
         Some(k) => {
             let new = k.address().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::KeyMalformed, String::new()))?;
@@ -496,18 +961,42 @@ fn words_complete(reg: &crate::identity::Registry, id: &str) -> Result<Option<cr
         }
         None => reg.clone(),
     };
-    crate::keybox::drop_item(&crate::places::seed_slot(id))?;
-    crate::keybox::put(&crate::places::seed_slot(id), &e)?;
-    if crate::keybox::primary()?.is_some_and(|(p, _)| p.eq_ignore_ascii_case(id)) {
-        crate::keybox::drop_recovery(id)?;
-        crate::keybox::add_recovery(id, crate::keybox::PrimaryKind::Words, &e)?;
-    }
+    let reseal = crate::places::seed_reseal_slot(id);
+    let owed = crate::keybox::present(&reseal)? || crate::keybox::primary()?.is_some_and(|(p, _)| p.eq_ignore_ascii_case(id));
+    let settled = (|| {
+        if owed {
+            crate::keybox::put(&reseal, &[1])?;
+        }
+        crate::keybox::drop_item(&crate::places::seed_slot(id))?;
+        crate::keybox::put(&crate::places::seed_slot(id), &e)?;
+        if owed {
+            if crate::keybox::primary()?.is_some_and(|(p, _)| p.eq_ignore_ascii_case(id)) {
+                crate::keybox::drop_recovery(id)?;
+            }
+            crate::keybox::add_recovery(id, crate::keybox::PrimaryKind::Words, &e)?;
+            crate::keybox::drop_item(&reseal)?;
+        }
+        Ok::<(), crate::fault::Fault>(())
+    })();
     zikaron_os::wipe(&mut e);
+    settled?;
     crate::keybox::drop_item(&crate::places::seed_next_slot(id))?;
     Ok(Some(reg))
 }
 
-/// Whether some seat of identity `id` already has the pending new words' key in office.
+pub fn words_settle(reg: &crate::identity::Registry) -> Result<Option<crate::identity::Registry>, crate::fault::Fault> {
+    let mut out: Option<crate::identity::Registry> = None;
+    let ids: Vec<String> = reg.rows.iter().map(|r| r.id.clone()).collect();
+    for id in ids {
+        if words_pending(&id) {
+            if let Some(r) = words_complete(out.as_ref().unwrap_or(reg), &id)? {
+                out = Some(r);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn words_held(reg: &crate::identity::Registry, id: &str) -> Result<bool, crate::fault::Fault> {
     let Some(next) = crate::keybox::get(&crate::places::seed_next_slot(id))? else { return Ok(false) };
     let Ok(mut e) = <[u8; crate::family::ENTROPY_BYTES]>::try_from(next.as_slice()) else { return Ok(false) };
@@ -516,18 +1005,10 @@ fn words_held(reg: &crate::identity::Registry, id: &str) -> Result<bool, crate::
     Ok(held)
 }
 
-/// Whether a change to new recovery words is under way for identity `id` and not complete: its old words still hold
-/// a seat, and are to be kept.
 pub fn words_pending(id: &str) -> bool {
     crate::keybox::present(&crate::places::seed_next_slot(id)).unwrap_or(false)
 }
 
-/// The register's key in office follows the ledger's (`rotatex::office_of`, read with each ledger table): when the
-/// ledger's key in office is not this seat's and the seat's last move was a change of key (the identity's own), the key
-/// is looked for among this identity's keys (its seed's keys of every group up to `family::GROUPS_SEARCHED` at this
-/// seat's index, then the vault), put in the vault and named in office, its generation the ledger's count of moves.
-/// Found: true. Not found: every write is refused with `OFFICE_NOT_IN_WORDS` and nothing is written. A seat handed to
-/// another key (`handover`) is left as handed.
 pub fn follow_office(shell: &mut Shell, office: Option<&(String, u64, bool)>) -> bool {
     use crate::fault::{Fault, Known};
     shell.office_trouble = None;
@@ -539,8 +1020,6 @@ pub fn follow_office(shell: &mut Shell, office: Option<&(String, u64, bool)>) ->
         return false;
     }
     let mut found: Option<crate::key::Secret> = None;
-    // The keys of the same words that held the seat between its root and this one: each opens what was sealed to it
-    // while it held the seat, and words recover every generation.
     let mut between: Vec<crate::key::Secret> = Vec::new();
     if row.kind() == crate::identity::Kind::Words {
         if let Ok(Some(seed)) = crate::keybox::get(&crate::places::seed_slot(&row.id)) {
@@ -577,19 +1056,43 @@ pub fn follow_office(shell: &mut Shell, office: Option<&(String, u64, bool)>) ->
         }
     }
     let (rid, moves) = (row.id.clone(), *moves);
-    match crate::register::change(|reg| {
-        crate::identity::put_office(reg, &rid, seat, moves, target)?;
-        crate::identity::hold_former(reg, &rid, seat, &held)?;
-        Ok(reg.clone())
+    match super::office::settle(shell, || {
+        crate::register::change(|reg| {
+            crate::identity::put_office(reg, &rid, seat, moves, target)?;
+            crate::identity::hold_former(reg, &rid, seat, &held)?;
+            Ok(reg.clone())
+        })
     }) {
-        Ok(reg) => {
-            shell.seat_identities(Some(reg));
-            shell.anchor = Some(target);
-            true
-        }
+        Ok(()) => true,
         Err(f) => {
             shell.faults.push(f);
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rotatex::{Book, Chain, Fell};
+
+    #[test]
+    fn a_transfer_is_gone_only_when_every_node_said_none_holds_it() {
+        assert_eq!(out_of(crate::chainx::AsHeld::Nobody), Some(0));
+        assert_eq!(out_of(crate::chainx::AsHeld::Unread), None);
+        assert_eq!(out_of(crate::chainx::AsHeld::NoNode), None);
+        assert_eq!(out_of(crate::chainx::AsHeld::Held(zikaron::json::Value::Null)), None);
+    }
+
+    #[test]
+    fn a_step_that_went_in_stands_though_the_chain_is_not_read_after_it() {
+        let next = crate::key::Address([0x22; 20]);
+        let before = vec![Chain { chain: 7, book: Book::Read { pending: [0; 20], current: [0x11; 20], root: [0x11; 20], own: [0; 20] } }];
+        let unread = crate::fault::Fault::known(crate::fault::Known::Unreachable, "node".to_string());
+        let (chains, said) = after_send(Err(unread.clone()), before.clone(), true, 7, Fell::Declared { next });
+        assert_eq!(chains[0].book, Book::Read { pending: next.0, current: [0x11; 20], root: [0x11; 20], own: next.0 }, "the declaration stands");
+        assert_eq!(said, Some(unread.clone()), "the read's refusal said");
+        let (chains, said) = after_send(Err(unread), before.clone(), false, 7, Fell::Declared { next });
+        assert_eq!((chains, said.is_some()), (before, true), "one that did not go in: the reading from before, the refusal said");
     }
 }

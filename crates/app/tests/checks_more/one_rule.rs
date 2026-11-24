@@ -1,12 +1,6 @@
-//! The desktop asks the judgements the command line asks, laid once: its write gates read from disk
-//! (`zikaron_send::shut::check`, every tip from `zikaron_glue::book::tip`), never from a label this session holds; and
-//! the command line's `anchor` through the door with nothing to go awaits the batch left in flight, as the credential
-//! road does. Each runs alone (it moves the register's home).
-
 use app::action::{apply, Action, Applied};
 use std::path::{Path, PathBuf};
 
-/// A shell with a home of its own at `at`, its genesis written: a fresh identity seated there.
 fn home_at(tag: &str, key: u8) -> (app::shell::Shell, PathBuf) {
     super::vault_open();
     let ctx = zikaron_ui::egui::Context::default();
@@ -29,8 +23,6 @@ fn count(at: &Path) -> usize {
     app::home::Home::bare(at.to_path_buf()).ledger().expect("ledger").pile().expect("pile").items.len()
 }
 
-/// A self-audit whose label is not COMPLETE (here a sequence gap alone) no longer holds the pen: a ledger that has a gap
-/// takes the next entry; the write gates are on disk.
 #[test]
 fn a_label_this_session_holds_is_no_write_gate() {
     if super::alone_in(module_path!(), "a_label_this_session_holds_is_no_write_gate") {
@@ -45,8 +37,6 @@ fn a_label_this_session_holds_is_no_write_gate() {
     let _ = std::fs::remove_dir_all(&at);
 }
 
-/// A ledger forked on disk (two entries at one place), with no self-audit landed this session, takes no entry: the
-/// break is read from the ledger as it lies, as the command line reads it, never from a label not yet landed.
 #[test]
 fn a_ledger_broken_on_disk_takes_no_entry_before_any_audit() {
     if super::alone_in(module_path!(), "a_ledger_broken_on_disk_takes_no_entry_before_any_audit") {
@@ -54,7 +44,6 @@ fn a_ledger_broken_on_disk_takes_no_entry_before_any_audit() {
     }
     let (mut shell, at) = home_at("fork", 0x42);
     assert!(matches!(apply(&mut shell, Action::Annotate { subject: String::new(), note_md: "one".into() }), Applied::Annotated(_)));
-    // A second entry at the same place, written beside the desktop (another writer, a copy merged by hand).
     let home = app::home::Home::bare(at.clone());
     let pile = home.ledger().expect("ledger").pile().expect("pile").items;
     let g = pile.iter().find(|b| zikaron_glue::book::check(b).is_ok_and(|e| e.seq == 0)).expect("genesis").clone();
@@ -72,8 +61,6 @@ fn a_ledger_broken_on_disk_takes_no_entry_before_any_audit() {
     let _ = std::fs::remove_dir_all(&at);
 }
 
-/// `anchor` through the door with nothing to go and a batch left in flight awaits that batch, as the credential road
-/// does; it is not answered as left queued or as an empty queue.
 #[test]
 fn anchor_through_the_door_with_nothing_to_go_awaits_the_batch_out() {
     if super::alone_in(module_path!(), "anchor_through_the_door_with_nothing_to_go_awaits_the_batch_out") {
