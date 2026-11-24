@@ -347,10 +347,14 @@ fn an_unreadable_notices_path_is_misuse_and_an_invalid_one_an_answer() {
     std::fs::write(&g, &grant).expect("grant");
     let i = d.join("i.json");
     std::fs::write(&i, json::canon_bytes(&input(1, &[&g1], vec![anchor(&id(&grant), 5, 1)]))).expect("input");
-    let pipe = d.join("pipe");
-    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success());
+    let mut unread = vec![("directory", d.display().to_string()), ("absent", d.join("none").display().to_string())];
+    if cfg!(unix) {
+        let pipe = d.join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success());
+        unread.push(("pipe", pipe.display().to_string()));
+    }
     let (g, i) = (g.display().to_string(), i.display().to_string());
-    for (name, p) in [("pipe", pipe.display().to_string()), ("directory", d.display().to_string()), ("absent", d.join("none").display().to_string())] {
+    for (name, p) in unread {
         let (code, out) = zkk2(&["grant-check", &g, "--audit", &i, "--notices", &p]);
         assert_eq!((code, out.len()), (2, 0), "{name}");
     }
@@ -360,8 +364,10 @@ fn an_unreadable_notices_path_is_misuse_and_an_invalid_one_an_answer() {
     assert_eq!(code, 0);
     let r = json::parse(&out).expect("an answer");
     assert_eq!(r.member("notices"), Some(&Value::Null));
-    let (code, out) = zkk2(&["grant-check", &g, "--audit", &i, "--notices", "/dev/null"]);
-    assert_eq!((code, json::parse(&out).ok().and_then(|r| r.member("notices").cloned())), (0, Some(Value::Null)), "a character device is read");
+    if cfg!(unix) {
+        let (code, out) = zkk2(&["grant-check", &g, "--audit", &i, "--notices", "/dev/null"]);
+        assert_eq!((code, json::parse(&out).ok().and_then(|r| r.member("notices").cloned())), (0, Some(Value::Null)), "a character device is read");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -374,11 +380,10 @@ fn a_hop_has_exactly_three_members() {
     std::fs::write(d.join("i.json"), json::canon_bytes(&input(1, &[&g1], vec![anchor(&gid, 5, 1)]))).expect("input");
     std::fs::write(d.join("n.json"), json::canon_bytes(&notices(vec![notice(&gid, 6, 0, 1, "counted")], vec![]))).expect("notices");
     let at = |n: &str| d.join(n).display().to_string();
-    let two = format!(r#"[{{"grant":"{}","audit":"{}"}}]"#, at("g.entry"), at("i.json"));
-    std::fs::write(d.join("two.json"), two).expect("hops");
+    let hops = |members: &[(&str, &str)]| json::canon_bytes(&Value::Arr(vec![Value::Obj(members.iter().map(|(k, f)| (k.to_string(), s(&at(f)))).collect())]));
+    std::fs::write(d.join("two.json"), hops(&[("grant", "g.entry"), ("audit", "i.json")])).expect("hops");
     assert_eq!(zkk2(&["chain-check", &at("two.json")]), (2, Vec::new()));
-    let three = format!(r#"[{{"grant":"{}","audit":"{}","notices":"{}"}}]"#, at("g.entry"), at("i.json"), at("n.json"));
-    std::fs::write(d.join("three.json"), three).expect("hops");
+    std::fs::write(d.join("three.json"), hops(&[("grant", "g.entry"), ("audit", "i.json"), ("notices", "n.json")])).expect("hops");
     let (code, out) = zkk2(&["chain-check", &at("three.json")]);
     assert_eq!(code, 0);
     let r = json::parse(&out).expect("an answer");

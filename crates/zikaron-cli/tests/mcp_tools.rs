@@ -61,7 +61,7 @@ fn a_parameter_says_it_takes_a_path_exactly_where_a_relative_path_is_refused() {
             let mut call = vec![(param.clone(), given)];
             let home_needed = tool.member("inputSchema").and_then(|s| s.member("required")).and_then(Value::as_arr).is_some_and(|r| r.iter().any(|x| x.as_str() == Some("home")));
             if param != "home" && home_needed {
-                call.insert(0, ("home".to_string(), Value::Str("/h".into())));
+                call.insert(0, ("home".to_string(), Value::Str(std::env::temp_dir().join("h").display().to_string())));
             }
             let refused = matches!(zikaron_cli::mcp::argv_of(&T, name, &call, false), Some(Err(e)) if e.contains(zikaron_cli::out::Said::McpAbsolute.text()));
             let said = schema.member("description").and_then(Value::as_str);

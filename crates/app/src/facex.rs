@@ -266,7 +266,7 @@ mod tests {
     fn a_display_name_is_laid_only_where_the_table_says() {
         const ALLOWED: &[&str] = &["window/persona.rs", "window/others.rs"];
         let roots = [concat!(env!("CARGO_MANIFEST_DIR"), "/src"), concat!(env!("CARGO_MANIFEST_DIR"), "/../zikaron-ui/src")];
-        let mut found: Vec<String> = Vec::new();
+        let mut found: Vec<std::path::PathBuf> = Vec::new();
         let mut stack: Vec<std::path::PathBuf> = roots.iter().map(std::path::PathBuf::from).collect();
         while let Some(p) = stack.pop() {
             let Ok(md) = std::fs::metadata(&p) else { continue };
@@ -275,7 +275,7 @@ mod tests {
             } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("facex.rs") {
                 let text = std::fs::read_to_string(&p).unwrap_or_default();
                 if text.contains(".lay_alone()") || text.contains(".copy_name()") {
-                    found.push(p.display().to_string());
+                    found.push(p);
                 }
             }
         }

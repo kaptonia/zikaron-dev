@@ -1,12 +1,16 @@
+#[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 use zikaron::cryptox;
 use zikaron::hexfmt;
 use zikaron::json::Value;
 use zikaron_face::{consent, names, shapes};
 
+#[cfg(unix)]
 const ZKF: &str = env!("CARGO_BIN_EXE_zkf");
 
+#[cfg(unix)]
 fn scratch(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("zkf-edges-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -14,6 +18,7 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     d
 }
 
+#[cfg(unix)]
 fn zkf(args: &[&std::ffi::OsStr], limit: Duration) -> (Option<i32>, Vec<u8>, bool) {
     let mut child = Command::new(ZKF)
         .args(args)
@@ -37,6 +42,7 @@ fn zkf(args: &[&std::ffi::OsStr], limit: Duration) -> (Option<i32>, Vec<u8>, boo
     }
 }
 
+#[cfg(unix)]
 fn os(s: &str) -> &std::ffi::OsStr {
     std::ffi::OsStr::new(s)
 }

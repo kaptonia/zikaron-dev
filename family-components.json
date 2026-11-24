@@ -5,10 +5,10 @@
  "components": [
   {
    "id": "transport",
-   "familyVersion": 13,
+   "familyVersion": 14,
    "origin": {
     "by": "ZIKARON",
-    "previous": 12
+    "previous": 13
    },
    "home": [
     "crates/app/src/proxycells.rs",
@@ -6133,10 +6133,10 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 25,
+   "familyVersion": 26,
    "origin": {
     "by": "ZIKARON",
-    "previous": 24
+    "previous": 25
    },
    "home": [
     "crates/app/Cargo.toml",
@@ -7327,10 +7327,10 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 18
    },
    "home": [
     "crates/app/src/lang.rs",
@@ -8548,10 +8548,10 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 16,
+   "familyVersion": 17,
    "origin": {
     "by": "ZIKARON",
-    "previous": 15
+    "previous": 16
    },
    "home": [
     "crates/app/tests/checks.rs",
@@ -9895,10 +9895,10 @@
   },
   {
    "id": "sealed-layer",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 11
    },
    "home": [
     "crates/app/src/keybox.rs",
@@ -10185,10 +10185,10 @@
   },
   {
    "id": "face-core",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     "crates/zikaron-face/Cargo.toml",

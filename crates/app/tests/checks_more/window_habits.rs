@@ -210,6 +210,17 @@ fn the_ui_kit_files_name_no_page_of_this_product() {
     }
 }
 
+fn closing_node() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", l.local_addr().expect("addr"));
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            drop(s);
+        }
+    });
+    url
+}
+
 fn block_node(at: u64) -> String {
     use std::io::{Read, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -262,7 +273,7 @@ fn a_new_grant_starts_from_the_chain_time_read_as_it_opens() {
     let (_, from, texts) = app::window::probe_grant_start(&ctx, staged(&block_node(fresh)), 150, W, H);
     assert_eq!(from, fresh.to_string(), "the start is the latest block's time");
     assert!(!texts.iter().any(|t| *t == stale), "no stale note when the read landed: {texts:?}");
-    let (_, from, texts) = app::window::probe_grant_start(&ctx, staged("http://127.0.0.1:1"), 150, W, H);
+    let (_, from, texts) = app::window::probe_grant_start(&ctx, staged(&closing_node()), 150, W, H);
     assert_eq!(from, heard.to_string(), "the start falls back to the time heard last");
     assert!(texts.iter().any(|t| *t == stale), "the fallback is said: {stale:?} among {texts:?}");
 }

@@ -4379,7 +4379,7 @@ fn the_file_dialog_does_not_hold_the_frame_and_answers_the_place_that_asked() {
     let (gate_tx, gate_rx) = std::sync::mpsc::channel();
     tx2.send(gate_rx).unwrap();
     let ctx = zikaron_ui::egui::Context::default();
-    let (_, r) = probe_paths(&ctx, probe_shell(&ctx), stand_in_asker, &mut cancel, vec![f(vec![("a", Pick::Folder)], vec![], false), f(vec![], vec!["a"], true), f(vec![("a", Pick::FileOrFolder)], vec![], false)]);
+    let (_, r) = probe_paths(&ctx, probe_shell(&ctx), stand_in_asker, &mut cancel, vec![f(vec![("a", Pick::Folder)], vec![], false), f(vec![], vec!["a"], true), f(vec![("a", Pick::File)], vec![], false)]);
     assert_eq!(r[1].took, vec![("a", None)], "a cancel lands nothing");
     assert!(!r[1].open && r[2].open, "and the next ask opens a dialog again");
     assert_eq!(PATH_ASKED.lock().unwrap().len(), 3);

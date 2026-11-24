@@ -224,13 +224,13 @@ fn the_credential_record_holds_no_program_key_and_the_key_is_read_in_one_place()
                     let t = code_of(&std::fs::read_to_string(&p).expect("src"));
                     let t = t.split("#[cfg(test)]").next().unwrap_or_default();
                     if t.contains("PASS_ENV") && (t.contains("env::var") || t.contains("var_os")) {
-                        readers.push(p.strip_prefix(&root).unwrap_or(&p).display().to_string());
+                        readers.push(p.strip_prefix(&root).unwrap_or(&p).to_path_buf());
                     }
                 }
             }
         }
     }
-    assert_eq!(readers, vec!["crates/zikaron-cli/src/sealed.rs".to_string()], "the key is read in one place");
+    assert_eq!(readers, vec![std::path::PathBuf::from("crates/zikaron-cli/src/sealed.rs")], "the key is read in one place");
     let sealed = code_of(&read("crates/zikaron-cli/src/sealed.rs"));
     assert_eq!(sealed.matches("credential::PASS_ENV").count(), 1, "once, in unlock");
     let unlock = &sealed[sealed.find("fn unlock(").expect("unlock")..];
