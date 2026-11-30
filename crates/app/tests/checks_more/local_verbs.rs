@@ -189,10 +189,11 @@ fn the_six_answer_through_the_desktop_as_the_one_table_says() {
     if first != "unsupported" {
         let r = through(&mut shell, &["cli-path", "--home", &h, "--open", "on"], &user);
         assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"on"}"#), "followed to its landing: {}", r.stderr);
-        assert!(std::fs::symlink_metadata(links.join(zikaron_os::cli_path::NAME)).is_ok(), "the link is laid in the given folder");
+        assert!(laid_in(&links, &beside), "the command is put in the given place");
         let r = through(&mut shell, &["cli-path", "--home", &h, "--open", "off"], &user);
         assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"off"}"#), "{}", r.stderr);
-        std::fs::write(links.join(zikaron_os::cli_path::NAME), b"someone else's").expect("taken");
+        assert!(!laid_in(&links, &beside), "and taken out of it");
+        take_the_place(&links);
         let r = through(&mut shell, &["cli-path", "--home", &h, "--open", "on"], &user);
         assert_eq!((r.exit, r.reason()), (1, "E_CLI_PATH_TAKEN".to_string()), "a landing that fails answers its cause: {}", r.stdout);
     }
@@ -249,7 +250,7 @@ fn the_six_answer_by_the_credential_on_the_data_and_name_the_home() {
     let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
     let r = alone(&["auto-anchor", "--data", &m, "--auto", "on"], &user, &pass);
     assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
-    assert_eq!((r.word("state"), r.word("path")), ("on".to_string(), home.display().to_string()), "the home this data opens, named: {}", r.stdout);
+    assert_eq!((r.word("state"), placed(r.word("path"))), ("on".to_string(), placed(&home)), "the home this data opens, named: {}", r.stdout);
     assert!(settings_of(&home).auto_anchor);
     let r = alone(&["audit-every", "--data", &m, "--secs", "60"], &user, &pass);
     assert_eq!((r.exit, r.member("secs")), (0, Some(Value::Int(60))), "{}", r.stderr);
@@ -272,9 +273,10 @@ fn the_six_answer_by_the_credential_on_the_data_and_name_the_home() {
     if r.word("state") != "unsupported" {
         let r = alone(&["cli-path", "--data", &m, "--open", "on"], &user, &linked);
         assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"on"}"#), "waited out to its landing: {}", r.stderr);
-        assert!(std::fs::symlink_metadata(links.join(zikaron_os::cli_path::NAME)).is_ok());
+        assert!(laid_in(&links, Path::new(BIN)));
         let r = alone(&["cli-path", "--data", &m, "--open", "off"], &user, &linked);
         assert_eq!((r.exit, r.word("state")), (0, "off".to_string()), "{}", r.stderr);
+        assert!(!laid_in(&links, Path::new(BIN)), "and taken out of it");
     }
     let before = settings_bytes(&home);
     let held = zikaron_seal::writer::take(&home, &machine).expect("the writer lock");
@@ -402,6 +404,44 @@ fn rows_of(r: &Ran, k: &str) -> Vec<Value> {
     }
 }
 
+fn placed(p: impl AsRef<Path>) -> String {
+    let p = p.as_ref();
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).display().to_string()
+}
+
+fn landed_whole(r: &Ran, entries: u64, home: &str) {
+    assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
+    let v = r.value();
+    let keys: Vec<&str> = match &v {
+        Value::Obj(ms) => ms.iter().map(|(k, _)| k.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(keys, ["entries", "ok", "path"], "{}", r.stdout);
+    assert_eq!((v.member("entries"), v.member("ok")), (Some(&Value::Int(entries)), Some(&Value::Bool(true))), "{}", r.stdout);
+    assert_eq!(placed(r.word("path")), placed(home), "{}", r.stdout);
+}
+
+fn laid_in(links: &Path, program: &Path) -> bool {
+    if cfg!(windows) {
+        let Some(dir) = program.parent() else { return false };
+        let listed = std::fs::read_to_string(links.join(zikaron_os::cli_path::PATH_STAND_IN)).unwrap_or_default();
+        listed.split(';').filter(|e| !e.trim().is_empty()).any(|e| placed(e.trim()) == placed(dir))
+    } else {
+        std::fs::symlink_metadata(links.join(zikaron_os::cli_path::NAME)).is_ok()
+    }
+}
+
+fn take_the_place(links: &Path) {
+    if cfg!(windows) {
+        let other = links.join("someone-else");
+        std::fs::create_dir_all(&other).expect("another folder");
+        std::fs::write(other.join(format!("{}.exe", zikaron_os::cli_path::NAME)), b"someone else's").expect("taken");
+        std::fs::write(links.join(zikaron_os::cli_path::PATH_STAND_IN), other.display().to_string()).expect("on the path");
+    } else {
+        std::fs::write(links.join(zikaron_os::cli_path::NAME), b"someone else's").expect("taken");
+    }
+}
+
 fn at(v: &Value, k: &str) -> String {
     match v.member(k) {
         Some(Value::Str(s)) => s.clone(),
@@ -456,7 +496,7 @@ fn the_keys_answer_through_the_desktop_and_the_vault_ones_stay_on_it() {
     assert_eq!(words.trim_end().split(' ').count(), 12, "the recovery phrase, one line");
     assert!(zikaron_os::is_owner_only(&out).expect("perms"), "readable by its owner only");
     assert!(!r.stdout.contains(words.trim_end()) && !r.stderr.contains(words.split(' ').next().unwrap_or("-")), "never said back");
-    assert_eq!(r.word("path"), home(&shell), "the home the new identity stands in");
+    assert_eq!(placed(r.word("path")), placed(home(&shell)), "the home the new identity stands in");
     let made = app::register::read().ok().flatten().map(|r| r.rows.len());
     let h = home(&shell);
     through(&mut shell, &["key-new", "--home", &h, "--mnemonic-out", &out.display().to_string()], &user).misused();
@@ -571,19 +611,19 @@ fn the_keys_and_the_vault_answer_by_the_credential_with_no_passcode_try() {
     let r = alone(&["identity-switch", "--data", &m, "--id", &a], &user, &pass);
     assert_eq!((r.exit, r.word("id"), r.member("kept")), (0, a.clone(), Some(Value::Bool(false))), "{} / {}", r.stdout, r.stderr);
     let held_in = |id: &str, seat: app::roles::Role| app::register::read().ok().flatten().and_then(|reg| reg.find(id).and_then(|row| row.home(seat))).and_then(|h| std::fs::canonicalize(h).ok()).map(|h| h.display().to_string()).unwrap_or_default();
-    assert_eq!((r.word("role"), r.word("path")), ("author".to_string(), held_in(&a, app::roles::Role::Author)), "it is entered at the seat it was left in, not the one in use, and names the home it opens: {}", r.stdout);
+    assert_eq!((r.word("role"), placed(r.word("path"))), ("author".to_string(), placed(held_in(&a, app::roles::Role::Author))), "it is entered at the seat it was left in, not the one in use, and names the home it opens: {}", r.stdout);
     let r = alone(&["role-switch", "--data", &m, "--role", "grantee"], &user, &pass);
     assert_eq!((r.exit, r.word("role"), r.member("kept")), (0, "grantee".to_string(), Some(Value::Bool(false))), "{} / {}", r.stdout, r.stderr);
     let r = alone(&["role-switch", "--data", &m, "--role", "author"], &user, &pass);
     assert_eq!((r.exit, r.word("role"), r.member("kept")), (0, "author".to_string(), Some(Value::Bool(false))), "{} / {}", r.stdout, r.stderr);
-    assert_eq!(r.word("path"), first_home.display().to_string(), "{}", r.stdout);
+    assert_eq!(placed(r.word("path")), placed(&first_home), "{}", r.stdout);
     let r = alone(&["role-switch", "--data", &m, "--role", "author"], &user, &pass);
     assert_eq!((r.exit, r.member("kept")), (0, Some(Value::Bool(true))), "{}", r.stdout);
     let pw = owner_only(&root, "pw", &format!("{BACKUP_PASSWORD}\n"));
     let keys = root.join("keys");
     let r = alone(&["key-export", "--data", &m, "--keystore-passphrase-file", &pw, "--dir", &keys.display().to_string()], &user, &pass);
     assert_eq!((r.exit, r.word("id"), r.word("role")), (0, a.clone(), "author".to_string()), "{} / {}", r.stdout, r.stderr);
-    assert!(Path::new(&r.word("path")).is_file() && r.word("path").starts_with(&keys.display().to_string()), "{}", r.stdout);
+    assert!(Path::new(&r.word("path")).is_file() && Path::new(&placed(r.word("path"))).starts_with(placed(&keys)), "{}", r.stdout);
     let backups = root.join("backups");
     let r = alone(&["vault-backup", "--data", &m, "--backup-password-file", &pw, "--dir", &backups.display().to_string()], &user, &pass);
     assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
@@ -747,12 +787,12 @@ fn the_home_verbs_answer_through_the_desktop() {
     assert_eq!(shell.door.as_ref().map(|d| d.came()).unwrap_or(0), came, "a misuse never reaches the desktop");
     assert_eq!(settings_of(&home).cap_bytes, 5_000_000);
     let r = through(&mut shell, &["take-writer", "--home", &h], &user);
-    assert_eq!((r.exit, r.word("mode"), r.word("path")), (0, "writer".to_string(), h.clone()), "the door is open only while this machine writes: what is: {}", r.stdout);
+    assert_eq!((r.exit, r.word("mode"), placed(r.word("path"))), (0, "writer".to_string(), placed(&h)), "the door is open only while this machine writes: what is: {}", r.stdout);
     let mirrors = root.join("镜像");
     std::fs::create_dir_all(&mirrors).expect("mirrors");
     let r = through(&mut shell, &["mirror-export", "--home", &h, "--out", &mirrors.display().to_string()], &user);
     assert_eq!((r.exit, int(&r, "entries")), (0, n as u64), "{} / {}", r.stdout, r.stderr);
-    assert!(r.word("path").starts_with(&mirrors.display().to_string()) && Path::new(&r.word("path")).is_dir() && r.member("toppedUp").is_some() && r.member("added").is_some(), "{}", r.stdout);
+    assert!(Path::new(&placed(r.word("path"))).starts_with(placed(&mirrors)) && Path::new(&r.word("path")).is_dir() && r.member("toppedUp").is_some() && r.member("added").is_some(), "{}", r.stdout);
     let pw = owner_only(&root, "pw", "a-backup-password\n");
     let r = through(&mut shell, &["ledger-fetch", "--home", &h, "--file", &pw, "--backup-password-file", &pw], &user);
     assert_eq!((r.exit, r.reason()), (1, "E_NOTHING_TO_FETCH".to_string()), "nothing marked to fetch: {}", r.stdout);
@@ -762,7 +802,7 @@ fn the_home_verbs_answer_through_the_desktop() {
     let r = through(&mut shell, &["home-change", "--home", &h, "--dir", &moved.display().to_string()], &user);
     assert_eq!((r.exit, r.word("mode")), (0, "writer".to_string()), "answered before the door it came by closed: {} / {}", r.stdout, r.stderr);
     let h2 = std::fs::canonicalize(&moved).expect("opened").display().to_string();
-    assert_eq!(r.word("path"), h2, "{}", r.stdout);
+    assert_eq!(placed(r.word("path")), placed(&h2), "{}", r.stdout);
     assert_eq!(shell.home.as_ref().map(|x| std::fs::canonicalize(x.root()).expect("home").display().to_string()), Some(h2.clone()));
     shell.drain();
     assert_eq!(zikaron_os::door::connect(&place).err().map(|e| e.kind()), Some(std::io::ErrorKind::NotFound), "the first home's door closed after it answered");
@@ -770,7 +810,7 @@ fn the_home_verbs_answer_through_the_desktop() {
     let r = through(&mut shell, &["home-move", "--home", &h2, "--dir", &to.display().to_string()], &user);
     assert_eq!(r.exit, 0, "answered at its landing, before the door closed: {} / {}", r.stdout, r.stderr);
     let h3 = std::fs::canonicalize(&to).expect("moved").display().to_string();
-    assert_eq!(r.word("path"), h3, "{}", r.stdout);
+    assert_eq!(placed(r.word("path")), placed(&h3), "{}", r.stdout);
     assert_eq!(shell.home.as_ref().map(|x| std::fs::canonicalize(x.root()).expect("home").display().to_string()), Some(h3.clone()));
     let inside = Path::new(&h3).join("里头");
     let r = through(&mut shell, &["home-move", "--home", &h3, "--dir", &inside.display().to_string()], &user);
@@ -829,12 +869,12 @@ fn the_home_verbs_answer_by_the_credential_on_the_home_the_data_has_open() {
     let r = alone(&["home-cap", "--data", &m, "--bytes", "7000000"], &user, &pass);
     assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"bytes":7000000,"ok":true}"#), "{}", r.stderr);
     let r = alone(&["take-writer", "--data", &m], &user, &pass);
-    assert_eq!((r.exit, r.word("mode"), r.word("path")), (0, "writer".to_string(), h.clone()), "{} / {}", r.stdout, r.stderr);
+    assert_eq!((r.exit, r.word("mode"), placed(r.word("path"))), (0, "writer".to_string(), placed(&h)), "{} / {}", r.stdout, r.stderr);
     let mirrors = root.join("镜像");
     std::fs::create_dir_all(&mirrors).expect("mirrors");
     let r = alone(&["mirror-export", "--data", &m, "--out", &mirrors.display().to_string(), "--ledger", &h], &user, &pass);
     assert_eq!((r.exit, int(&r, "entries")), (0, n as u64), "past the exit gate: {} / {}", r.stdout, r.stderr);
-    assert!(r.word("path").starts_with(&mirrors.display().to_string()), "{}", r.stdout);
+    assert!(Path::new(&placed(r.word("path"))).starts_with(placed(&mirrors)), "{}", r.stdout);
     let held = zikaron_seal::writer::take(&home, &machine).expect("the writer lock");
     assert!(matches!(held.took, zikaron_seal::writer::Took::Writer));
     let before = settings_bytes(&home);
@@ -847,11 +887,11 @@ fn the_home_verbs_answer_by_the_credential_on_the_home_the_data_has_open() {
     let moved = root.join("另一处家");
     let r = alone(&["home-change", "--data", &m, "--dir", &moved.display().to_string()], &user, &pass);
     let h2 = std::fs::canonicalize(&moved).map(|p| p.display().to_string()).unwrap_or_default();
-    assert_eq!((r.exit, r.word("path"), r.word("mode")), (0, h2.clone(), "writer".to_string()), "{} / {}", r.stdout, r.stderr);
+    assert_eq!((r.exit, placed(r.word("path")), r.word("mode")), (0, placed(&h2), "writer".to_string()), "{} / {}", r.stdout, r.stderr);
     let to = root.join("搬到这里");
     let r = alone(&["home-move", "--data", &m, "--dir", &to.display().to_string()], &user, &pass);
     let h3 = std::fs::canonicalize(&to).map(|p| p.display().to_string()).unwrap_or_default();
-    assert_eq!((r.exit, r.word("path")), (0, h3.clone()), "waited out to its landing: {} / {}", r.stdout, r.stderr);
+    assert_eq!((r.exit, placed(r.word("path"))), (0, placed(&h3)), "waited out to its landing: {} / {}", r.stdout, r.stderr);
     let r = alone(&["home-move", "--data", &m, "--dir", &Path::new(&h3).join("里头").display().to_string()], &user, &pass);
     assert_eq!((r.exit, r.reason()), (1, "E_INSIDE_HOME".to_string()), "{}", r.stdout);
     let r = alone(&["home-measure", "--data", &m], &user, &pass);
@@ -910,7 +950,7 @@ fn a_ledger_fetched_lands_whole_or_is_refused_unwritten() {
     ledger_anew(&mut shell, &home, None);
     assert_eq!(pile(&home), 0);
     let r = through(&mut shell, &["ledger-fetch", "--home", &h, "--file", &backup, "--backup-password-file", &pw], &user);
-    assert_eq!((r.exit, r.stdout.clone()), (0, format!(r#"{{"entries":1,"ok":true,"path":"{h}"}}"#)), "{}", r.stderr);
+    landed_whole(&r, 1, &h);
     assert_eq!(pile(&home), 1, "the ledger landed");
     shell.drain();
     assert!(shell.unfetched.is_none(), "checked against the chain: open for writing");
@@ -943,7 +983,7 @@ fn a_ledger_fetched_lands_whole_or_is_refused_unwritten() {
     ledger_anew(&mut shell, &home, None);
     drop(shell);
     let r = alone(&["ledger-fetch", "--data", &m, "--file", &backup, "--backup-password-file", &pw], &user, &pass);
-    assert_eq!((r.exit, r.stdout.clone()), (0, format!(r#"{{"entries":1,"ok":true,"path":"{h}"}}"#)), "{}", r.stderr);
+    landed_whole(&r, 1, &h);
     assert_eq!(pile(&home), 1);
     let mut shell = boot();
     ledger_anew(&mut shell, &home, None);
@@ -1050,7 +1090,7 @@ fn the_queue_verbs_answer_through_the_desktop() {
     let r = through(&mut shell, &["tail-check", "--home", &h], &user);
     assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
     let homes = rows_of(&r, "homes");
-    assert!(homes.iter().any(|row| at(row, "role") == "author" && at(row, "path") == h), "a row for the home of each role: {}", r.stdout);
+    assert!(homes.iter().any(|row| at(row, "role") == "author" && placed(at(row, "path")) == placed(&h)), "a row for the home of each role: {}", r.stdout);
     assert!(homes.iter().all(|row| !at(row, "state").is_empty() || !at(row, "reason").is_empty()), "each row says its state or its reason: {}", r.stdout);
     let came = shell.door.as_ref().map(|d| d.came()).unwrap_or(0);
     for args in [
@@ -1098,7 +1138,7 @@ fn the_queue_verbs_answer_by_the_credential() {
     assert!(r.exit == 0 && matches!(r.member("faces"), Some(Value::Arr(_))), "{} / {}", r.stdout, r.stderr);
     let r = alone(&["tail-check", "--data", &m], &user, &pass);
     assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
-    assert!(rows_of(&r, "homes").iter().any(|row| at(row, "role") == "author" && at(row, "path") == h), "{}", r.stdout);
+    assert!(rows_of(&r, "homes").iter().any(|row| at(row, "role") == "author" && placed(at(row, "path")) == placed(&h)), "{}", r.stdout);
     for args in [vec!["anchor-resume", "--data", &m], vec!["anchor-bump", "--data", &m, "--tx", &genesis, "--cap", "1"]] {
         let r = alone(&args, &user, &pass);
         assert_eq!((r.exit, r.reason()), (1, "E_NOTHING_OUT".to_string()), "{args:?}: {}", r.stdout);
@@ -1232,9 +1272,11 @@ fn the_queue_verbs_name_each_cause_on_the_road_they_take() {
     let file = h.dir(app::home::Slot::Settings).join(app::queue::FILE);
     let _ = std::fs::remove_file(&file);
     std::fs::create_dir_all(file.join("占位")).expect("the queue file's place taken by a folder");
+    let tried = std::fs::write(&file, b"").expect_err("a folder holds the queue file's place");
+    let said = if tried.kind() == std::io::ErrorKind::PermissionDenied { "E_DENIED" } else { "E_FAILED" };
     let a = said_as("queue-entry", &answered(&mut shell, Action::QueueEntry { id: genesis.clone() }).0);
     let (exit, reason, _) = reason_of(&a);
-    assert_eq!((exit, reason.as_str()), (Exit::Denied, "E_FAILED"), "the queue not written: refused by name, never answered as queued: {:?}", a.value);
+    assert_eq!((exit, reason.as_str()), (Exit::Denied, said), "the queue not written: refused by name, never answered as queued: {:?}", a.value);
     assert!(a.value.member("detail").and_then(|d| d.as_str()).is_some_and(|d| d.contains(app::queue::FILE)), "it names the place: {:?}", a.value);
     assert!(file.is_dir() && file.join("占位").is_dir(), "nothing written over it");
     let _ = std::fs::remove_dir_all(&root);
@@ -1262,7 +1304,7 @@ fn a_home_that_cannot_wait_or_check_is_named_by_the_credential() {
     let r = alone(&["tail-check", "--data", &m], &user, &pass);
     assert_eq!((r.exit, r.reason()), (4, "E_UNCHECKED".to_string()), "its one home's chain not read: no success: {} / {}", r.stdout, r.stderr);
     let homes = rows_of(&r, "homes");
-    assert!(homes.len() == 1 && at(&homes[0], "path") == h && !at(&homes[0], "reason").is_empty() && !at(&homes[0], "detail").is_empty() && at(&homes[0], "state").is_empty(), "the row kept with its reason: {}", r.stdout);
+    assert!(homes.len() == 1 && placed(at(&homes[0], "path")) == placed(&h) && !at(&homes[0], "reason").is_empty() && !at(&homes[0], "detail").is_empty() && at(&homes[0], "state").is_empty(), "the row kept with its reason: {}", r.stdout);
     let hh = app::home::Home::open(&home).expect("home");
     let mut s = app::settings::Settings::read(&hh).expect("settings");
     super::nodes_on(&mut s, Vec::new());

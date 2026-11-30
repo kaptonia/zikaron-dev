@@ -55,11 +55,11 @@ fn the_packages_and_the_flake_carry_the_apps_name() {
 #[test]
 fn the_third_party_list_is_headed_by_the_apps_name() {
     let name = app::app_name::APP_NAME;
-    let release = root_file("tools/release/src/main.rs");
-    let head = release.lines().find(|l| l.contains("third-party licenses")).expect("tools/release/src/main.rs writes the list's head");
-    assert!(head.trim_start().starts_with(&format!("\"{name} {{version}} \\u{{2014}} third-party licenses")), "tools/release/src/main.rs list head: {head}");
-    assert!(head.matches(name).count() >= 3, "tools/release/src/main.rs list head names the app each time by its name: {head}");
-    assert!(!spelled_as_before(head), "tools/release/src/main.rs list head still spells the name as before");
+    let list = root_file("THIRD-PARTY-LICENSES.txt");
+    let head = list.splitn(3, "\n\n").take(2).collect::<Vec<_>>().join("\n\n");
+    assert!(head.starts_with(&format!("{name} ")) && head.lines().next().is_some_and(|l| l.contains("third-party licenses")), "THIRD-PARTY-LICENSES.txt list head: {head}");
+    assert!(head.matches(name).count() >= 3, "THIRD-PARTY-LICENSES.txt list head names the app each time by its name: {head}");
+    assert!(!spelled_as_before(&head), "THIRD-PARTY-LICENSES.txt list head still spells the name as before");
 }
 
 #[test]
