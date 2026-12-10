@@ -201,12 +201,12 @@ fn a_receipt_wait_is_one_deadline_over_every_question() {
     let mut a = Http::new(&silent).expect("endpoint").with_limits(rpc::Limits { deadline: Duration::from_secs(8), max_answer: 0 });
     let mut b = Http::new(&other).expect("endpoint").with_limits(rpc::Limits { deadline: Duration::from_secs(8), max_answer: 0 });
     let began = Instant::now();
-    let got = send::confirm_each(&mut [&mut a, &mut b], &[1u8; 32], Duration::from_millis(500), &[]);
+    let got = send::confirm_each(&mut [&mut a, &mut b], &[1u8; 32], Duration::from_millis(500), &[Duration::from_millis(50)]);
     let took = began.elapsed();
     assert!(took < Duration::from_millis(500) + Duration::from_millis(1500), "took {took:?}");
-    assert!(matches!(got, send::Confirm::Unreachable(_)), "{got:?}");
-    assert_eq!(held.load(Ordering::SeqCst), 1);
-    assert!(asked.lock().expect("asked").is_empty(), "the wait was spent on the first node: the second is not asked");
+    assert!(matches!(got, send::Confirm::NotYet), "the first node silent, the second said not yet: {got:?}");
+    assert!(held.load(Ordering::SeqCst) >= 1);
+    assert!(!asked.lock().expect("asked").is_empty(), "the second node is asked while the first is silent");
 }
 
 #[test]

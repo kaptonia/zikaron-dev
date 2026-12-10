@@ -58,6 +58,40 @@ pub fn flat<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     block(ui, vec2(tokens::CARD_PAD_X, tokens::CARD_PAD_Y), 1.0, add, |r| vec![egui::epaint::RectShape::new(r, Radius::Card.egui(), c(C::Surface), egui::Stroke::new(1.0_f32, c(C::Line)), egui::StrokeKind::Inside).into()]).0
 }
 
+pub const BAR_H: f32 = 4.0;
+
+pub fn bar(ui: &mut egui::Ui, frac: f32, w: f32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(w, BAR_H), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, BAR_H / 2.0, c(C::Line2));
+    let mut done = r;
+    done.set_width(r.width() * frac.clamp(0.0, 1.0));
+    if done.width() > 0.0 {
+        p.rect_filled(done, BAR_H / 2.0, c(C::Accent));
+    }
+    resp
+}
+
+pub fn status(ui: &mut egui::Ui, lead: Option<Mark>, line: &str, small: &str) -> egui::Response {
+    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let r = ui
+            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.label(egui::RichText::new(line).font(trail_font()).color(c(C::Ink)));
+                if let Some(m) = lead {
+                    let _ = mark::mark(ui, m);
+                }
+                r
+            })
+            .inner;
+        if !small.is_empty() {
+            ui.label(egui::RichText::new(small).font(Type::Small.font()).color(c(C::Ink2)));
+        }
+        r
+    })
+    .inner
+}
+
 pub fn card_title(ui: &mut egui::Ui, s: &str) {
     paint::text(ui, s, Type::Card, c(C::Ink));
 }

@@ -581,18 +581,177 @@ pub const RECEIPT_BACKOFF: [std::time::Duration; 4] = [
     std::time::Duration::from_millis(2000),
 ];
 
+#[derive(Clone)]
+enum Said {
+    Has((u64, u64)),
+    NotYet,
+    Odd,
+    Failed(String),
+    Lost,
+}
+
+fn said_of(asked: &Option<Result<crate::wire::W, Trouble>>) -> Said {
+    match asked {
+        None => Said::Lost,
+        Some(Err(e)) => Said::Failed(format!("{e:?}")),
+        Some(Ok(r)) if r.is_null() => Said::NotYet,
+        Some(Ok(r)) => match (tx::qty_u64(r, "status"), tx::qty_u64(r, "blockNumber")) {
+            (Some(status), Some(block_number)) => Said::Has((status, block_number)),
+            _ => Said::Odd,
+        },
+    }
+}
+
+fn still_open(said: &[(usize, Said)], pending: &[usize], places: &[String]) -> bool {
+    let mut has: Vec<((u64, u64), Vec<&str>)> = Vec::new();
+    for (i, s) in said {
+        if let Said::Has(r) = s {
+            match has.iter_mut().find(|(g, _)| g == r) {
+                Some((_, at)) => at.push(places[*i].as_str()),
+                None => has.push((*r, vec![places[*i].as_str()])),
+            }
+        }
+    }
+    let waiting = pending.iter().map(|i| places[*i].as_str());
+    has.iter().any(|(_, at)| crate::endpoints::distinct_places(at.iter().copied().chain(waiting.clone())) >= 2) || crate::endpoints::distinct_places(waiting) >= 2
+}
+
+fn two_alike(said: &[(usize, Said)], places: &[String]) -> bool {
+    said.iter().any(|(_, s)| matches!(s, Said::Has(r) if crate::endpoints::distinct_places(said.iter().filter(|(_, x)| matches!(x, Said::Has(y) if y == r)).map(|(j, _)| places[*j].as_str())) >= 2))
+}
+
+type Mail<R> = std::sync::Arc<std::sync::Mutex<Option<R>>>;
+
+fn mailboxes<R>(n: usize) -> Vec<Mail<R>> {
+    (0..n).map(|_| std::sync::Arc::new(std::sync::Mutex::new(None))).collect()
+}
+
+fn busy<R>(m: &Mail<R>) -> bool {
+    std::sync::Arc::strong_count(m) > 1
+}
+
+fn carried<R>(mail: &[Mail<R>]) -> Vec<(usize, R)> {
+    mail.iter().enumerate().filter(|(_, m)| !busy(m)).filter_map(|(i, m)| m.lock().unwrap_or_else(|e| e.into_inner()).take().map(|r| (i, r))).collect()
+}
+
+fn settled<R>(mail: &[Mail<R>], until: std::time::Instant) -> Vec<(usize, R)> {
+    while mail.iter().any(busy) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    carried(mail)
+}
+
+fn with_carried(came: Vec<(usize, Said)>, before: &[(usize, Said)]) -> Vec<(usize, Said)> {
+    let mut all = came;
+    let late: Vec<(usize, Said)> = before.iter().filter(|(i, _)| !all.iter().any(|(j, _)| j == i)).cloned().collect();
+    all.extend(late);
+    all
+}
+
+fn at_once<R: Clone + Send + 'static>(
+    eps: &mut [&mut dyn Endpoint],
+    mail: &[Mail<R>],
+    ask: impl Fn(&mut dyn Endpoint) -> R + Send + Sync + 'static,
+    lost: impl Fn() -> R,
+    mut enough: impl FnMut(&[(usize, &R)], &[usize]) -> bool,
+    answered: impl Fn(&R) -> bool,
+    kept: impl Fn(&R) -> bool,
+) -> Vec<(usize, R)> {
+    let ask = std::sync::Arc::new(ask);
+    let many = eps.len() > 1;
+    let mut at: Vec<usize> = Vec::new();
+    let mut items: Vec<crate::endpoints::Where<(Box<dyn Endpoint + Send>, Mail<R>), &mut dyn Endpoint>> = Vec::new();
+    for (i, ep) in eps.iter_mut().enumerate() {
+        if busy(&mail[i]) {
+            continue;
+        }
+        at.push(i);
+        let copy = if many { ep.another() } else { None };
+        items.push(match copy {
+            Some(c) => crate::endpoints::Where::Away((c, mail[i].clone())),
+            None => crate::endpoints::Where::Here(&mut **ep),
+        });
+    }
+    let away = ask.clone();
+    let seen = at.clone();
+    let got = crate::endpoints::until_enough_here(
+        items,
+        move |(mut ep, m): (Box<dyn Endpoint + Send>, Mail<R>)| {
+            let r = away(ep.as_mut());
+            *m.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.clone());
+            r
+        },
+        |ep: &mut dyn Endpoint| ask(ep),
+        lost,
+        |slots| {
+            let came: Vec<(usize, &R)> = seen.iter().zip(slots).filter_map(|(i, s)| s.as_ref().map(|r| (*i, r))).collect();
+            let pending: Vec<usize> = seen.iter().zip(slots).filter(|(_, s)| s.is_none()).map(|(i, _)| *i).collect();
+            enough(&came, &pending)
+        },
+        answered,
+    );
+    let came: Vec<(usize, R)> = at.into_iter().zip(got).filter_map(|(i, g)| g.filter(&kept).map(|g| (i, g))).collect();
+    for (i, _) in &came {
+        mail[*i].lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+    came
+}
+
+struct Heard {
+    latest: Vec<Option<Said>>,
+    ever_answered: bool,
+    last: Option<String>,
+}
+
+impl Heard {
+    fn take(&mut self, i: usize, s: &Said) {
+        match s {
+            Said::Lost => return,
+            Said::Has(_) | Said::NotYet => self.ever_answered = true,
+            Said::Odd => {
+                self.ever_answered = true;
+                self.last = Some(Broke::Unread { method: "eth_getTransactionReceipt".into() }.evidence());
+            }
+            Said::Failed(e) => self.last = Some(e.clone()),
+        }
+        self.latest[i] = Some(s.clone());
+    }
+
+    fn verdict(self, places: &[String], names: &[String]) -> Confirm {
+        let has: Vec<(String, (u64, u64))> = self.latest.iter().enumerate().filter_map(|(i, s)| match s {
+            Some(Said::Has(r)) => Some((places[i].clone(), *r)),
+            _ => None,
+        }).collect();
+        let has_names: Vec<String> = self.latest.iter().enumerate().filter(|(_, s)| matches!(s, Some(Said::Has(_)))).map(|(i, _)| names[i].clone()).collect();
+        let not_yet: Vec<String> = self.latest.iter().enumerate().filter(|(_, s)| matches!(s, Some(Said::NotYet))).map(|(i, _)| names[i].clone()).collect();
+        if !has.is_empty() {
+            match taken(&has, not_yet.len()) {
+                Taken::Counts((status, block_number)) => return Confirm::Included { status, block_number },
+                Taken::Split => return Confirm::Split { has: has_names, not_yet },
+                Taken::Differ => {}
+            }
+        }
+        match self.ever_answered {
+            true => Confirm::NotYet,
+            false => Confirm::Unreachable(self.last.unwrap_or_else(|| Broke::NoEndpoint.evidence())),
+        }
+    }
+}
+
 pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::time::Duration, backoff: &[std::time::Duration]) -> Confirm {
     if eps.is_empty() {
         return Confirm::Unreachable(Broke::NoEndpoint.evidence());
     }
     let deadline = std::time::Instant::now() + wait;
     let q = Value::Arr(vec![Value::Str(hexfmt::encode(hash))]);
-    let mut last: Option<String> = None;
-    let mut ever_answered = false;
+    let places: Vec<String> = eps.iter().map(|e| e.place()).collect();
+    let names: Vec<String> = eps.iter().map(|e| e.name()).collect();
+    let mail: Vec<Mail<Option<Result<crate::wire::W, Trouble>>>> = mailboxes(eps.len());
+    let heads_mail: Vec<Mail<Option<u64>>> = mailboxes(eps.len());
+    let mut heard = Heard { latest: vec![None; eps.len()], ever_answered: false, last: None };
     let mut round = 0usize;
     let split_pauses = crate::judge::not_yet_pauses();
     let mut split_rounds = 0usize;
-    let mut split: Option<(Vec<String>, Vec<String>)> = None;
     let mut seen = false;
     let mut base: Option<u64> = None;
     let mut watched = false;
@@ -601,54 +760,58 @@ pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::t
         let mut has: Vec<(String, (u64, u64))> = Vec::new();
         let mut has_names: Vec<String> = Vec::new();
         let mut not_yet: Vec<String> = Vec::new();
+        let mut odd = false;
         let mut cut = false;
-        let mut first_not_yet = false;
-        for (at, ep) in eps.iter_mut().enumerate() {
-            if !ask_receipt {
-                break;
+        if ask_receipt {
+            let before: Vec<(usize, Said)> = carried(&mail).into_iter().map(|(i, r)| (i, said_of(&r))).collect();
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if !wait.is_zero() && left.is_zero() {
+                cut = true;
             }
-            if at == 1 && !wait.is_zero() && !seen && has.is_empty() && not_yet.len() == 1 {
-                break;
-            }
-            let asked = if wait.is_zero() {
-                ep.call("eth_getTransactionReceipt", &q)
+            let within = (!wait.is_zero()).then(|| left.min(ONE_ASK));
+            let asked = if cut {
+                Vec::new()
             } else {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() {
-                    cut = true;
-                    break;
-                }
-                let left = left.min(ONE_ASK);
-                ep.call_within("eth_getTransactionReceipt", &q, left)
+                let q = q.clone();
+                let places = &places;
+                let before = &before;
+                at_once(
+                    eps,
+                    &mail,
+                    move |ep| Some(match within {
+                        None => ep.call("eth_getTransactionReceipt", &q),
+                        Some(left) => ep.call_within("eth_getTransactionReceipt", &q, left),
+                    }),
+                    || None,
+                    |came, pending| {
+                        let said = with_carried(came.iter().map(|(i, r)| (*i, said_of(r))).collect(), before);
+                        two_alike(&said, places)
+                            || (!wait.is_zero() && said.iter().any(|(_, s)| matches!(s, Said::NotYet)) && !still_open(&said, pending, places))
+                    },
+                    |r| matches!(r, Some(Ok(_))),
+                    Option::is_some,
+                )
             };
-            match asked {
-                Ok(r) if !r.is_null() => match (tx::qty_u64(&r, "status"), tx::qty_u64(&r, "blockNumber")) {
-                    (Some(status), Some(block_number)) => {
-                        ever_answered = true;
+            let beat = with_carried(asked.iter().map(|(i, r)| (*i, said_of(r))).collect(), &before);
+            for (i, s) in &beat {
+                heard.take(*i, s);
+                match s {
+                    Said::Has(receipt) => {
                         if !seen {
                             round = 0;
                         }
                         seen = true;
-                        has.push((ep.place(), (status, block_number)));
-                        has_names.push(ep.name());
+                        has.push((places[*i].clone(), *receipt));
+                        has_names.push(names[*i].clone());
                     }
-                    _ => {
-                        ever_answered = true;
-                        last = Some(Broke::Unread { method: "eth_getTransactionReceipt".into() }.evidence());
-                    }
-                },
-                Ok(_) => {
-                    ever_answered = true;
-                    first_not_yet |= at == 0;
-                    not_yet.push(ep.name());
+                    Said::Odd => odd = true,
+                    Said::NotYet => not_yet.push(names[*i].clone()),
+                    Said::Failed(_) | Said::Lost => {}
                 }
-                Err(e) => last = Some(format!("{e:?}")),
             }
         }
-        if !cut {
-            split = None;
-        }
         let none_had = has.is_empty();
+        let all_not_yet = ask_receipt && none_had && !odd && !not_yet.is_empty();
         if !has.is_empty() && !cut {
             match taken(&has, not_yet.len()) {
                 Taken::Counts((status, block_number)) => return Confirm::Included { status, block_number },
@@ -662,31 +825,27 @@ pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::t
                     }
                     None => return Confirm::Split { has: has_names, not_yet },
                 },
-                Taken::Split => split = Some((has_names, not_yet)),
-                Taken::Differ => {}
+                Taken::Split | Taken::Differ => {}
             }
         }
         let now = std::time::Instant::now();
         if now >= deadline {
-            if let Some((has, not_yet)) = split {
-                return Confirm::Split { has, not_yet };
+            for (i, r) in settled(&mail, deadline + ONE_ASK) {
+                heard.take(i, &said_of(&r));
             }
-            return match ever_answered {
-                true => Confirm::NotYet,
-                false => Confirm::Unreachable(last.unwrap_or_else(|| Broke::NoEndpoint.evidence())),
-            };
+            return heard.verdict(&places, &names);
         }
         let pause = backoff.get(round.min(backoff.len().saturating_sub(1))).map_or(std::time::Duration::ZERO, |p| (*p).min(deadline - now));
         round += 1;
-        if !watched && !wait.is_zero() && !seen && none_had && first_not_yet && !cut {
+        if !watched && !wait.is_zero() && !seen && all_not_yet && !cut {
             watched = true;
             base = crate::action::head_at_broadcast(hash);
             ask_receipt = base.is_none();
         }
         if !ask_receipt {
-            let head = crate::action::after_a_beat(pause, || head_within(&mut *eps[0], deadline));
-            match (head, base) {
-                (Some(h), Some(b)) if h <= b => continue,
+            let heads = crate::action::after_a_beat(pause, || heads_within(eps, &heads_mail, deadline, base));
+            match (heads.iter().flatten().max(), base) {
+                (Some(h), Some(b)) if *h <= b => continue,
                 _ => {
                     base = None;
                     ask_receipt = true;
@@ -728,13 +887,26 @@ pub fn counts(given: usize, not_yet: usize) -> bool {
     given >= 2 || (given == 1 && not_yet == 0)
 }
 
-fn head_within(ep: &mut dyn Endpoint, deadline: std::time::Instant) -> Option<u64> {
+fn heads_within(eps: &mut [&mut dyn Endpoint], mail: &[Mail<Option<u64>>], deadline: std::time::Instant, base: Option<u64>) -> Vec<Option<u64>> {
+    let _ = carried(mail);
     let left = deadline.saturating_duration_since(std::time::Instant::now());
     if left.is_zero() {
-        return None;
+        return Vec::new();
     }
     let left = left.min(ONE_ASK);
-    ep.call_within("eth_blockNumber", &Value::Arr(Vec::new()), left).ok().as_ref().and_then(crate::action::height)
+    let past = |h: &Option<u64>| matches!((h, base), (Some(h), Some(b)) if *h > b);
+    at_once(
+        eps,
+        mail,
+        move |ep| ep.call_within("eth_blockNumber", &Value::Arr(Vec::new()), left).ok().as_ref().and_then(crate::action::height),
+        || None,
+        |came, _| came.iter().any(|(_, h)| past(h)),
+        Option::is_some,
+        Option::is_some,
+    )
+    .into_iter()
+    .map(|(_, h)| h)
+    .collect()
 }
 
 pub const ONE_ASK: std::time::Duration = std::time::Duration::from_secs(5);

@@ -2,6 +2,28 @@
 
 [中文](CHANGELOG.md) | English
 
+## Next release
+
+### Checking for and downloading updates
+
+- **An updates card under Settings > About**: whether you are up to date, a release found with its date and size, "Download update", and "Cancel" midway. Two switches: "Check for updates automatically" (on by default) and "Download updates automatically" (off by default). A release found, and a package downloaded and verified, each bring a notice that stays until you close it.
+- **A downloaded package passes two checks before "Install" is offered**: the release page's checksums, then a record in the publisher's ledger, anchored on Ethereum mainnet, naming it with that digest. A package that fails is deleted; one the chain could not be read for is kept but not offered. "Install" hands the package to the system to open, for you to install.
+- It reaches only the release page and that release's files, with no version, system or identifying detail in the requests; the command line and MCP never connect.
+
+### Windows installer
+
+- **A new `ZIKARON-<version>-windows-x86_64.msi`**: for the whole machine or for you only; it adds "Zikaron" to the Start menu and, by default, its folder to `PATH`. A new version replaces the old one; a lower one is refused. Uninstalling keeps the machine data. The zip is still provided.
+- Installed by the installer, "Enable the zikaron command" shows "Provided by the installed package" and leaves `PATH` alone.
+- Installed by the installer, the update check takes the new release's installer and "Install" opens it; an unpacked copy still takes the zip.
+
+### Sending and chains
+
+- A node in the list that lags or hangs no longer makes a send wait out the deadline.
+- A single send such as a key change is no longer judged by the first node in the list alone.
+- The gas balance of each chain under Settings > Network updates after you pay on that chain.
+- Switching identity while a chain is read in the background no longer says the reading was not kept.
+- When the command line finds entries already on chain while sending, only the entries every answering node says are on chain leave the queue; when the queue cannot be written it says why.
+
 ## 0.2.2
 
 This version lets one environment variable say where this machine's data lives; "Verify record" can check an original; a new record is confirmed before it is written; each chain's gas balance and every fee are said in that chain's own unit.

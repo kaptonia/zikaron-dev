@@ -173,6 +173,13 @@ pub(crate) fn with_left(t: Trouble, left: &[Why]) -> Trouble {
     t.retold(Why::Each(all))
 }
 
+pub fn held_by_the_answered(answered: &[(String, Vec<[u8; 32]>)], hash: &[u8; 32]) -> bool {
+    let says: Vec<Vec<u8>> = answered.iter().map(|(_, found)| vec![u8::from(found.contains(hash))]).collect();
+    let places: Vec<Vec<String>> = answered.iter().map(|(p, _)| vec![p.clone()]).collect();
+    let kept: Vec<usize> = if says.windows(2).all(|w| w[0] == w[1]) { (0..says.len()).collect() } else { zikaron_anchor::endpoints::two_alike(&says, &places).unwrap_or_default() };
+    kept.first().and_then(|i| says.get(*i)).is_some_and(|s| s == &[1])
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikaron_anchor::revoke::Sites, from: &[u8; 20], hashes: &[[u8; 32]], start: u64, lineage: &[[u8; 20]]) -> Result<Option<u64>, Trouble> {
     let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
@@ -180,6 +187,7 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikar
     let lineage: Vec<[u8; 20]> = if lineage.is_empty() { vec![*from] } else { lineage.to_vec() };
     let registries = sites.registries(&[*registry]);
     let mut found: Vec<zikaron_anchor::send::OnChain> = Vec::new();
+    let mut answered: Vec<(String, Vec<[u8; 32]>)> = Vec::new();
     let mut latest: Option<u64> = None;
     let mut heard = false;
     let mut over: Vec<zikaron_anchor::scan::Refusal> = Vec::new();
@@ -222,6 +230,7 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikar
             Ok(got) => {
                 heard = true;
                 latest = latest.max(got.latest);
+                answered.push((zikaron_anchor::endpoints::place_of(u.for_transport()), got.found.iter().map(|x| x.hash).collect()));
                 for x in got.found {
                     match found.iter_mut().find(|f| f.hash == x.hash) {
                         Some(f) if f.block <= x.block => {}
@@ -248,7 +257,8 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikar
         found.sort_by_key(|f| (f.block, f.hash));
         let earliest = found[0];
         let names = found.iter().map(|f| zikaron::hexfmt::encode(&f.hash)).collect();
-        return Err(Trouble::new(Code::OnChain, Why::OnChain { names, tx: zikaron::hexfmt::encode(&earliest.tx), block: earliest.block }));
+        let agreed = found.iter().filter(|f| held_by_the_answered(&answered, &f.hash)).map(|f| zikaron::hexfmt::encode(&f.hash)).collect();
+        return Err(Trouble::new(Code::OnChain, Why::OnChain { names, agreed, tx: zikaron::hexfmt::encode(&earliest.tx), block: earliest.block }));
     }
     if !heard {
         return Err(match (first, over.is_empty()) {
@@ -860,7 +870,29 @@ pub fn wait(
             }
         }
     }
-    let confirm = confirm.unwrap_or(Confirm::NotYet);
+    let mut confirm = confirm.unwrap_or(Confirm::NotYet);
+    let held = match &confirm {
+        Confirm::NotYet => Some(latest_held(&txs, |t| node::tx_as_held(reads, chain, t))),
+        _ => None,
+    };
+    let in_block = matches!(&held, Some(node::AsHeld::Held(v)) if v.member("blockNumber").is_some_and(|b| *b != Value::Null));
+    if in_block && !elsewhere {
+        let mut looked: Option<Confirm> = None;
+        for (h, t) in hashes.iter().zip(&txs) {
+            let c = zikaron_anchor::send::confirm_each(&mut refs, h, std::time::Duration::ZERO, &[]);
+            let included = matches!(c, Confirm::Included { .. });
+            if looked.as_ref().is_none_or(|was| rank(&c) > rank(was)) {
+                looked = Some(c);
+                if included {
+                    tx = t.clone();
+                    break;
+                }
+            }
+        }
+        if let Some(c) = looked.filter(|c| rank(c) >= rank(&Confirm::NotYet)) {
+            confirm = c;
+        }
+    }
     let waited = began.elapsed().as_secs();
     let calldata = Queue::hashes(&ids).map(|h| zikaron::hexfmt::encode(&calldata_of(&h, carried))).unwrap_or_default();
     let receipt = match &confirm {
@@ -870,10 +902,6 @@ pub fn wait(
         Confirm::Split { has, not_yet } => Receipt::Split { has: has.clone(), not_yet: not_yet.clone() },
     };
     let anchored = matches!(confirm, Confirm::Included { status: 1, .. });
-    let held = match &confirm {
-        Confirm::NotYet => Some(latest_held(&txs, |t| node::tx_as_held(reads, chain, t))),
-        _ => None,
-    };
     let unheld = match (&confirm, &held, sender) {
         (Confirm::NotYet, Some(node::AsHeld::Nobody | node::AsHeld::NoNode), Some(who)) => unheld(reads, chain, &txs, &ids, nonce, who, carried),
         _ => Unheld::Wait,
@@ -886,13 +914,13 @@ pub fn wait(
     let voided = matches!(unheld, Unheld::Void);
     let stuck = match unheld {
         Unheld::Again(s) | Unheld::Unserved(s) => Some(s),
-        _ => held.and_then(node::AsHeld::held).and_then(|v| stuck_of(reads, chain, &txs, &v)),
+        _ => held.and_then(node::AsHeld::held).filter(|_| !in_block).and_then(|v| stuck_of(reads, chain, &txs, &v)),
     };
     let landing = sender.map(|s| Landing { urls: urls.clone(), registry: s.registry, from: s.from });
     Ok(Heard { tx, chain, txs, ids, confirmed: anchored, receipt, gas, calldata, stuck, voided, waited, landing, kept: None })
 }
 
-fn latest_held(txs: &[String], ask: impl Fn(&str) -> node::AsHeld) -> node::AsHeld {
+pub(crate) fn latest_held(txs: &[String], ask: impl Fn(&str) -> node::AsHeld) -> node::AsHeld {
     let mut unread = false;
     let mut no_node = false;
     for t in txs.iter().rev() {
@@ -992,7 +1020,7 @@ enum VoidSaid {
     Unread,
 }
 
-fn void_read(urls: &[NodeAddr], chain: u64, from: &[u8; 20], txs: &[String], mine: Option<u64>) -> Result<(Option<u64>, bool), Code> {
+pub(crate) fn void_read(urls: &[NodeAddr], chain: u64, from: &[u8; 20], txs: &[String], mine: Option<u64>) -> Result<(Option<u64>, bool), Code> {
     let (urls, _) = serving_urls(urls, chain).map_err(|t| t.code)?;
     let params = Value::Arr(vec![Value::Str(zikaron::hexfmt::encode(from)), Value::Str("latest".into())]);
     let txs = txs.to_vec();
@@ -1123,11 +1151,17 @@ mod tests {
     use super::*;
 
     fn local(answer: fn(&str) -> &'static str) -> NodeAddr {
+        local_with(move |m, _| answer(m).to_string())
+    }
+
+    fn local_with(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> NodeAddr {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}", l.local_addr().expect("addr"));
+        let answer = std::sync::Arc::new(answer);
         std::thread::spawn(move || {
             for s in l.incoming().flatten() {
+                let answer = answer.clone();
                 std::thread::spawn(move || {
                     let mut s = s;
                     let mut raw = Vec::new();
@@ -1147,7 +1181,7 @@ mod tests {
                     };
                     let method = body.split("\"method\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_string();
                     let id = body.split("\"id\":").nth(1).and_then(|r| r.split([',', '}']).next()).unwrap_or("1").trim().to_string();
-                    let member = if method == "eth_chainId" { r#""result":"0x7a69""# } else { answer(&method) };
+                    let member = if method == "eth_chainId" { r#""result":"0x7a69""#.to_string() } else { answer(&method, &body) };
                     let body = format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",{member}}}");
                     let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
                 });
@@ -1162,6 +1196,43 @@ mod tests {
         assert_eq!(latest_held(&txs, |_| node::AsHeld::Nobody), node::AsHeld::Nobody);
         assert_eq!(latest_held(&txs, |t| if t == "0xa" { node::AsHeld::Unread } else { node::AsHeld::Nobody }), node::AsHeld::Unread);
         assert_eq!(latest_held(&txs, |t| if t == "0xa" { node::AsHeld::Held(Value::Null) } else { node::AsHeld::Unread }), node::AsHeld::Held(Value::Null));
+    }
+
+    #[test]
+    fn a_transaction_found_in_a_block_is_never_stuck_and_the_receipt_is_looked_at_again() {
+        crate::node::forget_serving();
+        let tx = format!("0x{}", "ab".repeat(32));
+        let in_block = r#""result":{"blockHash":"0x1111111111111111111111111111111111111111111111111111111111111111","blockNumber":"0x10","from":"0x2222222222222222222222222222222222222222","gas":"0x5208","hash":"0xabababababababababababababababababababababababababababababababab","input":"0x","maxFeePerGas":"0x10","maxPriorityFeePerGas":"0x1","nonce":"0x5","to":"0x3333333333333333333333333333333333333333"}"#;
+        let receipt = r#""result":{"blockHash":"0x1111111111111111111111111111111111111111111111111111111111111111","blockNumber":"0x10","status":"0x1"}"#;
+        let refused = r#""error":{"code":-32005,"message":"rate limit"}"#;
+        let ask = |urls: Vec<NodeAddr>| wait(urls, 31337, vec![tx.clone()], vec![format!("0x{}", "cd".repeat(32))], None, std::time::Duration::from_millis(300), &[std::time::Duration::from_millis(50)], None, None, None).expect("heard");
+        let behind = local_with(|m, _| if m == "eth_getTransactionReceipt" || m == "eth_getTransactionByHash" { r#""result":null"#.into() } else { r#""result":"0x1""#.into() });
+        let limited = local_with(move |m, _| match m {
+            "eth_getTransactionReceipt" => refused.into(),
+            "eth_getTransactionByHash" => in_block.into(),
+            _ => r#""result":"0x1""#.into(),
+        });
+        let heard = ask(vec![behind, limited]);
+        assert!(heard.stuck.is_none(), "one node behind, the other's receipt question limited but its record in a block: never offered a resend, {:?}", heard.stuck);
+        assert_eq!(heard.receipt, Receipt::NotYet);
+        let mined = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let node_of = |found: bool| {
+            let mined = mined.clone();
+            local_with(move |m, _| match m {
+                "eth_getTransactionReceipt" if mined.load(std::sync::atomic::Ordering::SeqCst) => receipt.into(),
+                "eth_getTransactionReceipt" if found => refused.into(),
+                "eth_getTransactionReceipt" => r#""result":null"#.into(),
+                "eth_getTransactionByHash" if found => {
+                    mined.store(true, std::sync::atomic::Ordering::SeqCst);
+                    in_block.into()
+                }
+                "eth_getTransactionByHash" => r#""result":null"#.into(),
+                _ => r#""result":"0x1""#.into(),
+            })
+        };
+        let heard = ask(vec![node_of(false), node_of(true)]);
+        assert_eq!(heard.receipt, Receipt::Included { status: 1, block: 0x10 }, "the look after finding it in a block: two receipts alike, the batch landed");
+        assert!(heard.confirmed && heard.stuck.is_none());
     }
 
     #[test]

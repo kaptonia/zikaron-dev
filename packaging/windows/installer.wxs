@@ -1,0 +1,49 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="$(var.Product)" Manufacturer="$(var.Publisher)" Version="$(var.Version)" UpgradeCode="$(var.UpgradeCode)" Scope="perUserOrMachine" Compressed="yes">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="ProductIcon.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.Url)" />
+    <Property Id="ApplicationFolderName" Value="$(var.Folder)" />
+    <Property Id="WixAppFolder" Value="WixPerMachineFolder" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenceRtf)" />
+    <ui:WixUI Id="WixUI_Advanced" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="APPLICATIONFOLDER" Name="$(var.Folder)" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Program" Title="$(var.Product)" AllowAbsent="no">
+      <Component Id="WindowProgram" Directory="APPLICATIONFOLDER">
+        <File Id="WindowProgramFile" Source="$(var.Laid)\$(var.WindowExe)" KeyPath="yes" />
+      </Component>
+      <Component Id="CommandLine" Directory="APPLICATIONFOLDER">
+        <File Id="CommandLineFile" Source="$(var.Laid)\$(var.CliExe)" KeyPath="yes" />
+      </Component>
+      <Component Id="Licence" Directory="APPLICATIONFOLDER">
+        <File Id="LicenceFile" Source="$(var.Laid)\$(var.LicenceFile)" KeyPath="yes" />
+      </Component>
+      <Component Id="Notices" Directory="APPLICATIONFOLDER">
+        <File Id="NoticesFile" Source="$(var.Laid)\$(var.NoticesFile)" KeyPath="yes" />
+      </Component>
+      <Component Id="MenuItem" Directory="ProgramMenuFolder" Guid="$(var.MenuId)">
+        <Shortcut Id="MenuItemShortcut" Name="$(var.Menu)" Target="[APPLICATIONFOLDER]$(var.WindowExe)" WorkingDirectory="APPLICATIONFOLDER" Icon="ProductIcon.ico" />
+        <RegistryValue Root="HKMU" Key="$(var.Registry)" Name="$(var.RecordValue)" Type="string" Value="[APPLICATIONFOLDER]" KeyPath="yes" />
+      </Component>
+
+      <Feature Id="OnPath" Title="Add to PATH" Description="Adds the installation folder to PATH, so the command line runs by name in a new terminal.">
+        <Component Id="MachinePath" Directory="APPLICATIONFOLDER" Guid="$(var.MachinePathId)" Condition="ALLUSERS=1 OR (ALLUSERS=2 AND NOT MSIINSTALLPERUSER)">
+          <Environment Id="MachinePathEntry" Name="PATH" Value="[APPLICATIONFOLDER]" Action="set" Part="last" Permanent="no" System="yes" />
+          <RegistryValue Root="HKLM" Key="$(var.Registry)" Name="OnPath" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+        <Component Id="UserPath" Directory="APPLICATIONFOLDER" Guid="$(var.UserPathId)" Condition="NOT ALLUSERS OR (ALLUSERS=2 AND MSIINSTALLPERUSER)">
+          <Environment Id="UserPathEntry" Name="PATH" Value="[APPLICATIONFOLDER]" Action="set" Part="last" Permanent="no" System="no" />
+          <RegistryValue Root="HKCU" Key="$(var.Registry)" Name="OnPath" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Feature>
+    </Feature>
+  </Package>
+</Wix>

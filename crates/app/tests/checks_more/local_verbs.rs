@@ -197,6 +197,24 @@ fn the_six_answer_through_the_desktop_as_the_one_table_says() {
         let r = through(&mut shell, &["cli-path", "--home", &h, "--open", "on"], &user);
         assert_eq!((r.exit, r.reason()), (1, "E_CLI_PATH_TAKEN".to_string()), "a landing that fails answers its cause: {}", r.stdout);
     }
+    if first != "unsupported" {
+        use zikaron_os::cli_path::{State, NAME, PATH_STAND_IN, USER_INSTALLED_STAND_IN};
+        let _ = std::fs::remove_file(links.join(PATH_STAND_IN));
+        let _ = std::fs::remove_file(links.join(NAME));
+        std::fs::write(links.join(USER_INSTALLED_STAND_IN), beside.parent().expect("its folder").display().to_string()).expect("an install record");
+        answers!(apply(&mut shell, Action::ReadCliPath), Applied::CliPathRead(State::Provided));
+        assert_eq!(shell.cli_path, Some(State::Provided), "the row reads the shell's reading");
+        let r = through(&mut shell, &["cli-path", "--home", &h], &user);
+        assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"provided"}"#), "{}", r.stderr);
+        for open in ["on", "off"] {
+            let r = through(&mut shell, &["cli-path", "--home", &h, "--open", open], &user);
+            assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"provided"}"#), "the installer's command line is left as it is: {}", r.stderr);
+            assert!(!laid_in(&links, &beside) && !links.join(PATH_STAND_IN).exists() && std::fs::symlink_metadata(links.join(NAME)).is_err(), "nothing written");
+        }
+        let settings = super::code_only(&super::read_src_file("window/settings.rs").expect("the settings page"));
+        assert!(settings.contains("State::Provided => (true, false, t(Key::CliPathProvidedSay).to_string())"), "the row shows on, cannot be switched, and says the installer provides it");
+        std::fs::remove_file(links.join(USER_INSTALLED_STAND_IN)).expect("removed");
+    }
     if laid {
         let _ = std::fs::remove_file(&beside);
     }

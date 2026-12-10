@@ -906,6 +906,7 @@ impl Win {
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| f.summary(ui, Glyph::Info, card::Tint::Blue, &title, None, build_kind(), |_| ()));
         });
+        self.update_card(ui, now);
         let points = self.checklist();
         let goes: Vec<Point> = match self.shell.settings.role {
             crate::roles::Role::Author => Author::ALL

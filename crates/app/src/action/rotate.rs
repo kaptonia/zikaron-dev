@@ -445,6 +445,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                 shell,
                 Box::new(move || {
                     let (fell, gone) = out_settled(&eps, &out)?;
+                    let went_on = fell.first().map(|(c, _)| *c);
                     let mut kept = kept;
                     kept.extend(fell.iter().cloned());
                     let id = old.as_ref().map(|(id, _, _)| id.clone()).unwrap_or_default();
@@ -452,7 +453,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     read_after(eps, basis, &books, root, before, fund, old, &kept, still).map(|(chains, left, settled, unread)| {
                         let settled = fell.into_iter().map(|(c, s)| (id.clone(), c, s)).chain(settled).collect();
                         let fresh = fresh_of(&eps_fund, &basis_fund, fund);
-                        Done::Rotation { chains, said: None, unread, left, settled, gone, reverted: None, fresh, withdrawn: false }
+                        Done::Rotation { chains, said: None, unread, left, settled, gone, reverted: None, fresh, withdrawn: false, went_on, fund: Some(fund) }
                     })
                 }),
             );
@@ -528,7 +529,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                 Stage::Unentered { chains } => return Err(unentered_fault(&chains)),
                 other => {
                     let (root, before) = (book_root, s.current);
-                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, &books, root, before, before).map(|chains| Done::Rotation { chains, said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })));
+                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, &books, root, before, before).map(|chains| Done::Rotation { chains, said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false, went_on: None, fund: None })));
                     return Ok(Applied::Rotated { stage: other.as_str().to_string() });
                 }
             }
@@ -621,7 +622,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         Err(_) => (None, Vec::new(), None),
                     };
                     let (chains, unread) = after_send(read.map(|(c, _, _, _)| c), prior, fell.status == 1, chain, says);
-                    Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread: unread.or(left_unread), left, settled, gone: false, reverted: reverted_of(chain, step_name, &fell, limit), fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: step_name == "withdraw" && fell.status == 1 })
+                    Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread: unread.or(left_unread), left, settled, gone: false, reverted: reverted_of(chain, step_name, &fell, limit), fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: step_name == "withdraw" && fell.status == 1, went_on: Some(chain), fund: Some(fund) })
                 }),
             );
             if started == Applied::Started(Kind::Rotate) {
@@ -674,7 +675,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         Err(need) => {
                             let unread = Fault::known(Known::InsufficientFunds, crate::action::funds_tail_of(need, held, &old));
                             let (chains, left, settled, _) = read_after(eps, basis, &books, root, before, fund, Some((id, old, to)), &kept, None)?;
-                            return Ok(Done::Rotation { chains, said: None, unread: Some(unread), left, settled, gone: false, reverted: None, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false });
+                            return Ok(Done::Rotation { chains, said: None, unread: Some(unread), left, settled, gone: false, reverted: None, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false, went_on: None, fund: Some(fund) });
                         }
                     };
                     let pass = crate::exitgate::pass(&ask)?;
@@ -689,9 +690,9 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     match read_after(eps, basis, &books, root, before, fund, Some((id, old, to)), &kept, None) {
                         Ok((chains, left, more, unread)) => {
                             settled.extend(more);
-                            Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread, left, settled, gone: false, reverted, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false })
+                            Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread, left, settled, gone: false, reverted, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false, went_on: Some(chain), fund: Some(fund) })
                         }
-                        Err(f) => Ok(Done::Rotation { chains: prior, said: Some(fell_said(&fell)), unread: Some(f), left: None, settled, gone: false, reverted, fresh: Vec::new(), withdrawn: false }),
+                        Err(f) => Ok(Done::Rotation { chains: prior, said: Some(fell_said(&fell)), unread: Some(f), left: None, settled, gone: false, reverted, fresh: Vec::new(), withdrawn: false, went_on: Some(chain), fund: None }),
                     }
                 }),
             );
@@ -830,7 +831,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         said.push(fell_said(&fell));
                     }
                     let basis_here: Vec<(u64, Address)> = basis.iter().filter(|(c, _)| *c == chain).copied().collect();
-                    read_chains(eps, basis_here, &books, root, office, office).map(|chains| Done::Rotation { chains, said: Some(said.join(" ")), unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })
+                    read_chains(eps, basis_here, &books, root, office, office).map(|chains| Done::Rotation { chains, said: Some(said.join(" ")), unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false, went_on: None, fund: None })
                 }),
             ))
         }

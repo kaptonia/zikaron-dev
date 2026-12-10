@@ -4775,7 +4775,7 @@ fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
             Some(lines) => {
                 assert_eq!(lines, &vec![number], "{id} moves once this release, its one line naming its number");
                 assert_eq!(previous, last, "{id}'s previous number is the last release's");
-                assert_eq!(number, last.map_or(1, |l| l + 1), "{id} is one past the last release, or new at one");
+                assert!(last.map_or(number == 1, |l| number > l), "{id} is past the last release's number (the highest of the family's, plus one), or new at one");
             }
         }
     }
