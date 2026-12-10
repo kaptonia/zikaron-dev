@@ -16,6 +16,7 @@
       <Directory Id="APPLICATIONFOLDER" Name="$(var.Folder)" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
 
     <Feature Id="Program" Title="$(var.Product)" AllowAbsent="no">
       <Component Id="WindowProgram" Directory="APPLICATIONFOLDER">
@@ -43,6 +44,13 @@
         <Component Id="UserPath" Directory="APPLICATIONFOLDER" Guid="$(var.UserPathId)" Condition="NOT ALLUSERS OR (ALLUSERS=2 AND MSIINSTALLPERUSER)">
           <Environment Id="UserPathEntry" Name="PATH" Value="[APPLICATIONFOLDER]" Action="set" Part="last" Permanent="no" System="no" />
           <RegistryValue Root="HKCU" Key="$(var.Registry)" Name="OnPath" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Feature>
+
+      <Feature Id="OnDesktop" Title="Desktop shortcut" Description="Creates a shortcut on the desktop.">
+        <Component Id="DesktopItem" Directory="DesktopFolder" Guid="$(var.DesktopId)">
+          <Shortcut Id="DesktopItemShortcut" Name="$(var.Menu)" Target="[APPLICATIONFOLDER]$(var.WindowExe)" WorkingDirectory="APPLICATIONFOLDER" Icon="ProductIcon.ico" />
+          <RegistryValue Root="HKMU" Key="$(var.Registry)" Name="OnDesktop" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Feature>
     </Feature>

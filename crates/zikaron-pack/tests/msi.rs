@@ -123,6 +123,7 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
         ("Registry", WINDOWS.registry),
         ("UpgradeCode", WINDOWS.upgrade),
         ("MenuId", WINDOWS.menu_id),
+        ("DesktopId", WINDOWS.desktop_id),
         ("MachinePathId", WINDOWS.machine_path_id),
         ("UserPathId", WINDOWS.user_path_id),
         ("Url", WINDOWS.url),
@@ -220,6 +221,60 @@ fn the_systems_answers_are_read_as_they_are_written() {
     c.list("files", vec!["a".into()]);
     c.check("holds", false);
     assert_eq!(check::json(&[c]), "{\"cells\":[{\"name\":\"one\",\"ok\":false,\"facts\":{\"path\":\"C:\\\\x \\\"y\\\"\",\"files\":[\"a\"],\"holds\":false}}],\"ok\":false}\n");
+}
+
+fn link(ids: Option<&[u8]>, info: &[u8]) -> Vec<u8> {
+    let mut b = vec![0u8; 0x4C];
+    b[0..4].copy_from_slice(&0x4Cu32.to_le_bytes());
+    b[0x14..0x18].copy_from_slice(&(u32::from(ids.is_some()) | 2).to_le_bytes());
+    if let Some(ids) = ids {
+        b.extend_from_slice(&u16::try_from(ids.len()).expect("short").to_le_bytes());
+        b.extend_from_slice(ids);
+    }
+    b.extend_from_slice(info);
+    b
+}
+
+fn info(header: u32, narrow: &str, wide: Option<&str>) -> Vec<u8> {
+    let mut tail: Vec<u8> = Vec::new();
+    let base = header;
+    tail.extend_from_slice(narrow.as_bytes());
+    tail.push(0);
+    let suffix = header + u32::try_from(tail.len()).expect("short");
+    tail.push(0);
+    let (mut wide_base, mut wide_suffix) = (0, 0);
+    if let Some(w) = wide {
+        wide_base = header + u32::try_from(tail.len()).expect("short");
+        tail.extend(w.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        wide_suffix = header + u32::try_from(tail.len()).expect("short");
+        tail.extend_from_slice(&[0, 0]);
+    }
+    let mut fields = vec![0, header, 1, 0, base, 0, suffix];
+    if header >= 0x24 {
+        fields.extend([wide_base, wide_suffix]);
+    }
+    fields[0] = header + u32::try_from(tail.len()).expect("short");
+    let mut b: Vec<u8> = fields.iter().flat_map(|f| f.to_le_bytes()).collect();
+    b.extend_from_slice(&tail);
+    b
+}
+
+#[test]
+fn a_shortcut_is_read_to_the_program_it_opens() {
+    let wide = "C:\\Users\\李\\AppData\\Local\\Programs\\Zikaron\\zikaron-desk.exe";
+    let unicode = link(Some(&[7, 0, 1, 2, 3]), &info(0x24, "C:\\Users\\?\\zikaron-desk.exe", Some(wide)));
+    assert_eq!(check::lnk_target(&unicode).as_deref(), Some(wide), "the wide path is read where the link carries one");
+    let narrow = "C:\\Program Files\\Zikaron\\zikaron-desk.exe";
+    assert_eq!(check::lnk_target(&link(None, &info(0x1C, narrow, None))).as_deref(), Some(narrow));
+    let mut no_info = link(None, &info(0x1C, narrow, None));
+    no_info[0x14..0x18].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(check::lnk_target(&no_info), None, "a link without its target's path names none");
+    for cut in [0, 0x20, 0x4C, unicode.len() - 3] {
+        assert_eq!(check::lnk_target(&unicode[..cut]), None, "cut at {cut}");
+    }
+    let mut other = unicode.clone();
+    other[0] = 0x4D;
+    assert_eq!(check::lnk_target(&other), None, "not a shortcut");
 }
 
 #[test]

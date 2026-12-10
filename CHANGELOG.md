@@ -21,7 +21,7 @@
 
 ### Windows 安装包
 
-- **新增 `ZIKARON-0.2.3-windows-x86_64.msi`**：可为整台机器或只为自己装；装好后开始菜单有「Zikaron」，「Add to PATH」默认选上，新开的终端直接敲 `zikaron`。装新版即换下旧版，不装回更低的版本；卸载只去掉程序、开始菜单项与 `PATH` 那一项，机器数据留着。zip 包照旧提供。
+- **新增 `ZIKARON-0.2.3-windows-x86_64.msi`**：可为整台机器或只为自己装；装好后开始菜单有「Zikaron」，「Add to PATH」与「Desktop shortcut」默认选上，可取消：新开的终端直接敲 `zikaron`，桌面有「Zikaron」快捷方式。装新版即换下旧版，沿用上一回的选择，不装回更低的版本；卸载只去掉程序、开始菜单项、桌面快捷方式与 `PATH` 那一项，机器数据留着。zip 包照旧提供。
 - 用安装包装的，「启用 zikaron 命令」不再另改 `PATH`：安装时加进了 `PATH` 的显示「已由安装包提供」，没加的说明命令没有加入 PATH、重新运行安装包可添加。
 - 安装包起于 yihtseu 的贡献（https://github.com/kaptonia/galeed/pull/1），谨此致谢。
 

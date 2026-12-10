@@ -21,7 +21,7 @@ This release can check for and download updates in the app, offering a package f
 
 ### Windows installer
 
-- **A new `ZIKARON-0.2.3-windows-x86_64.msi`**: for the whole machine or for you only; it adds "Zikaron" to the Start menu and, by default ("Add to PATH"), its folder to `PATH`, so a new terminal runs `zikaron`. A new version replaces the old one; a lower one is refused. Uninstalling removes the programs, the Start menu item and the `PATH` entry, and keeps the machine data. The zip is still provided.
+- **A new `ZIKARON-0.2.3-windows-x86_64.msi`**: for the whole machine or for you only; it adds "Zikaron" to the Start menu and, by default and each can be cleared, its folder to `PATH` ("Add to PATH"), so a new terminal runs `zikaron`, and a "Zikaron" shortcut to the desktop ("Desktop shortcut"). A new version replaces the old one and keeps the choices made before; a lower one is refused. Uninstalling removes the programs, the Start menu item, the desktop shortcut and the `PATH` entry, and keeps the machine data. The zip is still provided.
 - Installed by the installer, "Enable the zikaron command" leaves `PATH` alone: it shows "Provided by the installed package" when the installer added its folder to `PATH`, and otherwise says the command is not on PATH and that running the installer again adds it.
 - The installer began as a contribution by yihtseu (https://github.com/kaptonia/galeed/pull/1), with thanks.
 

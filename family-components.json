@@ -8810,6 +8810,10 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "a_shortcut_is_read_to_the_program_it_opens"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "an_installer_takes_three_numbers_within_the_installers_bounds"
     },
     {

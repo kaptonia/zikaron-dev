@@ -10,6 +10,14 @@ pub const UNINSTALL: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uni
 
 pub const MENU_DIR: &str = r"Microsoft\Windows\Start Menu\Programs";
 
+pub const MACHINE_FOLDERS: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+
+pub const USER_FOLDERS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+
+pub const MACHINE_DESKTOP: &str = "Common Desktop";
+
+pub const USER_DESKTOP: &str = "Desktop";
+
 pub const MARKER: &str = "install-check-marker";
 
 pub const READINGS: &str = "windows-check.json";
@@ -163,6 +171,39 @@ pub fn expand(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
     out
 }
 
+pub fn lnk_target(b: &[u8]) -> Option<String> {
+    let u16_at = |i: usize| b.get(i..i.checked_add(2)?).map(|s| usize::from(u16::from_le_bytes([s[0], s[1]])));
+    let u32_at = |i: usize| b.get(i..i.checked_add(4)?).and_then(|s| usize::try_from(u32::from_le_bytes([s[0], s[1], s[2], s[3]])).ok());
+    let narrow = |i: usize| {
+        let rest = b.get(i..)?;
+        let end = rest.iter().position(|&c| c == 0)?;
+        Some(String::from_utf8_lossy(&rest[..end]).into_owned())
+    };
+    let wide = |i: usize| {
+        let rest = b.get(i..)?;
+        let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        let end = units.iter().position(|&u| u == 0)?;
+        Some(String::from_utf16_lossy(&units[..end]))
+    };
+    if u32_at(0)? != 0x4C {
+        return None;
+    }
+    let flags = u32_at(0x14)?;
+    let mut info: usize = 0x4C;
+    if flags & 1 != 0 {
+        info = info.checked_add(2)?.checked_add(u16_at(info)?)?;
+    }
+    if flags & 2 == 0 || u32_at(info.checked_add(8)?)? & 1 == 0 {
+        return None;
+    }
+    let field = |k: usize| info.checked_add(u32_at(info.checked_add(k)?)?);
+    if u32_at(info.checked_add(4)?)? >= 0x24 {
+        Some(wide(field(0x1C)?)? + &wide(field(0x20)?)?)
+    } else {
+        Some(narrow(field(0x10)?)? + &narrow(field(0x18)?)?)
+    }
+}
+
 pub fn same_dir(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
     !norm(a).is_empty() && norm(a) == norm(b)
@@ -251,8 +292,42 @@ fn laid_in(c: &mut Cell, own: &Own, dir: &str) {
     c.check("theFourFiles", seen == four(own));
 }
 
+fn shortcut(own: &Own) -> String {
+    format!("{}.lnk", own.menu)
+}
+
 fn menu_item(base: &str, own: &Own) -> PathBuf {
-    Path::new(base).join(MENU_DIR).join(format!("{}.lnk", own.menu))
+    Path::new(base).join(MENU_DIR).join(shortcut(own))
+}
+
+fn desktop(machine: bool) -> String {
+    let (key, name) = if machine { (MACHINE_FOLDERS, MACHINE_DESKTOP) } else { (USER_FOLDERS, USER_DESKTOP) };
+    let var = |k: &str| std::env::var(k).ok();
+    expand(&read(key, name).unwrap_or_default(), &var)
+}
+
+fn desktop_item(machine: bool, own: &Own) -> PathBuf {
+    Path::new(&desktop(machine)).join(shortcut(own))
+}
+
+fn desktop_there(c: &mut Cell, machine: bool, own: &Own, dir: &str) {
+    let item = desktop_item(machine, own);
+    let target = std::fs::read(&item).ok().and_then(|b| lnk_target(&b)).unwrap_or_default();
+    c.text("desktopItem", item.display().to_string());
+    c.text("desktopItemTarget", target.clone());
+    c.check("desktopItemThere", item.is_file());
+    c.check("desktopItemOpensTheWindowProgram", same_dir(&target, &Path::new(dir).join(own.window_exe).display().to_string()));
+    let other = desktop_item(!machine, own);
+    c.text("otherDesktopItem", other.display().to_string());
+    c.check("otherDesktopRead", Path::new(&desktop(!machine)).is_dir());
+    c.check("notOnTheOtherDesktop", !other.exists());
+}
+
+fn desktop_none(c: &mut Cell, machine: bool, own: &Own) {
+    let item = desktop_item(machine, own);
+    c.text("desktopItem", item.display().to_string());
+    c.check("desktopRead", Path::new(&desktop(machine)).is_dir());
+    c.check("noDesktopItem", !item.exists());
 }
 
 pub fn run(root: &Path, dist: &Path, out: &Path, own: &Own) -> Result<Vec<Cell>, String> {
@@ -326,6 +401,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     let item = menu_item(&env("ProgramData"), own);
     c.text("menuItem", item.display().to_string());
     c.check("menuItemThere", item.is_file());
+    desktop_there(&mut c, true, own, &rec);
     by_name(&mut c, own, &rec);
     cells.push(c);
 
@@ -348,6 +424,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     let rec = record("HKLM", own).unwrap_or_default();
     c.text("machineRecord", rec.clone());
     laid_in(&mut c, own, &rec);
+    desktop_there(&mut c, true, own, &rec);
     by_name(&mut c, own, &rec);
     cells.push(c);
 
@@ -371,6 +448,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.text("machinePath", mp.clone());
     c.check("offMachinePath", !on_path(&mp, &machine_dir));
     c.check("menuItemGone", !menu_item(&env("ProgramData"), own).exists());
+    desktop_none(&mut c, true, own);
     c.check("listedNone", products(own).is_empty());
     c.check("dataKept", marker.is_file());
     cells.push(c);
@@ -392,6 +470,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     let item = menu_item(&env("APPDATA"), own);
     c.text("menuItem", item.display().to_string());
     c.check("menuItemThere", item.is_file());
+    desktop_there(&mut c, false, own, &rec);
     by_name(&mut c, own, &rec);
     cells.push(c);
 
@@ -405,6 +484,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.text("userPath", up.clone());
     c.check("offUserPath", !on_path(&up, &rec));
     c.check("menuItemGone", !menu_item(&env("APPDATA"), own).exists());
+    desktop_none(&mut c, false, own);
     c.check("dataKept", marker.is_file());
     cells.push(c);
 
@@ -432,6 +512,45 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     let (mp, up) = paths_now();
     c.check("offUserPath", !on_path(&up, &rec));
     c.check("offMachinePath", !on_path(&mp, &rec));
+    cells.push(c);
+
+    let mut c = Cell::new("withoutDesktopInstall");
+    let code = msiexec(&["/i", &msi_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1", "ADDLOCAL=Program,OnPath"], &log("without-desktop-install"));
+    c.int("exit", i64::from(code));
+    c.check("installed", installed(code));
+    let rec = record("HKCU", own).unwrap_or_default();
+    c.text("userRecord", rec.clone());
+    c.check("recordIsTheCommandLinesFolder", !rec.is_empty() && Path::new(&rec).join(own.cli_exe).is_file());
+    let (_, up) = paths_now();
+    c.check("onUserPath", on_path(&up, &rec));
+    desktop_none(&mut c, false, own);
+    cells.push(c);
+
+    let mut c = Cell::new("withoutDesktopUpgrade");
+    let code = msiexec(&["/i", &higher_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1"], &log("without-desktop-upgrade"));
+    c.int("exit", i64::from(code));
+    c.check("installed", installed(code));
+    let listed = products(own);
+    c.list("listedVersions", listed.clone());
+    c.check("onlyTheHigherListed", listed == [windows::version_text(hi)]);
+    let rec = record("HKCU", own).unwrap_or_default();
+    c.text("userRecord", rec.clone());
+    laid_in(&mut c, own, &rec);
+    let (_, up) = paths_now();
+    c.check("stillOnUserPath", on_path(&up, &rec));
+    desktop_none(&mut c, false, own);
+    cells.push(c);
+
+    let mut c = Cell::new("withoutDesktopRemove");
+    let code = msiexec(&["/x", &higher_s, "/qn", "/norestart"], &log("without-desktop-remove"));
+    c.int("exit", i64::from(code));
+    c.check("removed", installed(code));
+    c.check("folderGone", !rec.is_empty() && !Path::new(&rec).exists());
+    c.check("recordGone", record("HKCU", own).is_none());
+    c.check("listedNone", products(own).is_empty());
+    let (_, up) = paths_now();
+    c.check("offUserPath", !on_path(&up, &rec));
+    desktop_none(&mut c, false, own);
     cells.push(c);
 
     let _ = std::fs::remove_file(&marker);

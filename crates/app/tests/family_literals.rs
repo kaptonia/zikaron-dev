@@ -58,6 +58,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("zikaron_pack::own::WINDOWS.product", written(PACK_OWN, "product")),
         ("zikaron_pack::own::WINDOWS.upgrade", written(PACK_OWN, "upgrade")),
         ("zikaron_pack::own::WINDOWS.menu_id", written(PACK_OWN, "menu_id")),
+        ("zikaron_pack::own::WINDOWS.desktop_id", written(PACK_OWN, "desktop_id")),
         ("zikaron_pack::own::WINDOWS.machine_path_id", written(PACK_OWN, "machine_path_id")),
         ("zikaron_pack::own::WINDOWS.user_path_id", written(PACK_OWN, "user_path_id")),
         ("zikaron_pack::own::WINDOWS.registry", written(PACK_OWN, "registry")),
@@ -229,7 +230,7 @@ fn the_installers_names_are_this_products_and_its_definition_names_none() {
     let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("family-literals.json")).expect("the register");
     let reg = zikaron::json::parse(&bytes).expect("the register reads");
     let literals: Vec<String> = reg.member("entries").and_then(|e| e.as_arr()).expect("entries").iter().map(|e| text(e, "literal")).collect();
-    for field in ["product", "folder", "menu", "registry", "upgrade", "menu_id", "machine_path_id", "user_path_id"] {
+    for field in ["product", "folder", "menu", "registry", "upgrade", "menu_id", "desktop_id", "machine_path_id", "user_path_id"] {
         let v = written(PACK_OWN, field);
         assert!(literals.contains(&v), "{field} {v:?}: each name the installer gives this product is in the register");
     }
@@ -245,7 +246,7 @@ fn the_installers_names_are_this_products_and_its_definition_names_none() {
     }
     bare.push_str(rest);
     let lower = bare.to_lowercase();
-    for v in ["product", "publisher", "folder", "registry", "upgrade", "menu_id", "machine_path_id", "user_path_id", "url", "window_exe", "cli_exe"] {
+    for v in ["product", "publisher", "folder", "registry", "upgrade", "menu_id", "desktop_id", "machine_path_id", "user_path_id", "url", "window_exe", "cli_exe"] {
         let named = written(PACK_OWN, v).to_lowercase();
         assert!(!lower.contains(&named), "the definition spells {v} {named:?}: every value is handed in");
     }
