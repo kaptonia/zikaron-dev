@@ -887,6 +887,10 @@ pub(crate) fn installed_records() -> (Option<String>, Option<String>) {
     (reg_text(HKEY_LOCAL_MACHINE, key, value), reg_text(HKEY_CURRENT_USER, key, value))
 }
 
+pub(crate) fn installer_paths() -> (String, String) {
+    (machine_path(false).unwrap_or_default(), user_path(false).unwrap_or_default())
+}
+
 pub fn cli_state(cli: &Path, moved: bool) -> crate::cli_path::State {
     use crate::cli_path::State;
     let Some(dir) = cli.parent() else { return State::Unsupported("no folder".into()) };
@@ -1051,7 +1055,7 @@ mod tests {
 
     #[test]
     fn a_command_line_in_a_folder_an_install_record_names_is_provided_and_never_switched() {
-        use crate::cli_path::{disable, enable, state, State, ENV_DIR, MACHINE_INSTALLED_STAND_IN, PATH_STAND_IN, USER_INSTALLED_STAND_IN};
+        use crate::cli_path::{disable, enable, state, Refused, State, ENV_DIR, MACHINE_INSTALLED_STAND_IN, MACHINE_PATH_STAND_IN, PATH_STAND_IN, USER_INSTALLED_STAND_IN, WITHOUT_PATH};
         let d = std::env::temp_dir().join(format!("zikaron-os-cli-installed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (place, app) = (d.join("place"), d.join("app"));
@@ -1062,11 +1066,22 @@ mod tests {
         // SAFETY: this crate's tests that set the variable each restore it before returning; nothing else reads it.
         unsafe { std::env::set_var(ENV_DIR, &place) };
         let mut seen = vec![state(&cli)];
-        for (record, folder) in [(USER_INSTALLED_STAND_IN, format!("{}\\", app.display())), (MACHINE_INSTALLED_STAND_IN, app.display().to_string().to_uppercase())] {
+        let mut refused = Vec::new();
+        let mut paths_kept = true;
+        for (record, folder, side) in [(USER_INSTALLED_STAND_IN, format!("{}\\", app.display()), PATH_STAND_IN), (MACHINE_INSTALLED_STAND_IN, app.display().to_string().to_uppercase(), MACHINE_PATH_STAND_IN)] {
             std::fs::write(place.join(record), folder).expect("an install record");
+            let on_path = format!(r"C:\Windows;{}", app.display());
+            std::fs::write(place.join(side), &on_path).expect("the installer's PATH entry");
             seen.push(state(&cli));
             seen.push(enable(&cli).unwrap_or(State::Off));
             seen.push(disable(&cli).unwrap_or(State::Off));
+            paths_kept &= std::fs::read_to_string(place.join(side)).ok().as_deref() == Some(on_path.as_str());
+            std::fs::write(place.join(side), r"C:\Windows").expect("left off PATH");
+            seen.push(state(&cli));
+            refused.push(enable(&cli));
+            refused.push(disable(&cli));
+            paths_kept &= std::fs::read_to_string(place.join(side)).ok().as_deref() == Some(r"C:\Windows");
+            std::fs::remove_file(place.join(side)).expect("removed");
             std::fs::remove_file(place.join(record)).expect("removed");
         }
         std::fs::write(place.join(USER_INSTALLED_STAND_IN), d.join("elsewhere").display().to_string()).expect("a record for another folder");
@@ -1075,7 +1090,11 @@ mod tests {
         // SAFETY: as above.
         unsafe { std::env::remove_var(ENV_DIR) };
         let _ = std::fs::remove_dir_all(&d);
-        assert_eq!(seen, [State::Off, State::Provided, State::Provided, State::Provided, State::Provided, State::Provided, State::Provided, State::Off]);
+        let p = State::Provided;
+        let w = State::InstalledWithoutPath;
+        assert_eq!(seen, [State::Off, p.clone(), p.clone(), p.clone(), w.clone(), p.clone(), p.clone(), p, w, State::Off]);
+        assert!(refused.iter().all(|r| *r == Err(Refused::Unsupported(WITHOUT_PATH.into()))), "{refused:?}");
+        assert!(paths_kept, "the switch wrote nothing to either side while the installer owns the command line");
         assert!(!wrote_path, "the switch wrote nothing while the installer provides the command line");
     }
 

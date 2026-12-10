@@ -95,6 +95,7 @@ impl Win {
             State::Off => (false, true, String::new()),
             State::Taken(what) => (false, true, fill1(Key::CliPathTakenSay, what)),
             State::Provided => (true, false, t(Key::CliPathProvidedSay).to_string()),
+            State::InstalledWithoutPath => (false, false, t(Key::CliPathWithoutPathSay).to_string()),
             State::Unsupported(_) => (false, false, t(Key::CliPathUnsupportedSay).to_string()),
         };
         let config = self.shell.ai_config.clone();

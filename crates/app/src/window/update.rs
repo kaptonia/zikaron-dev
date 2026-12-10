@@ -66,6 +66,11 @@ impl Win {
         let mut pressed: Option<Press> = None;
         stagger(ui, 1, |ui| {
             card::form(ui, |ui, f| {
+                let mut trail_h = if row.key.is_some() { zikaron_ui::tokens::KEY_H } else { 0.0 };
+                if !row.line.is_empty() {
+                    trail_h = trail_h.max(card::status_size(ui, row.lead, &row.line, &row.small).y);
+                }
+                f.trail_height(trail_h);
                 f.with(ui, t(Key::UpdateRow), "", |ui| {
                     if let Some((k, p, role)) = row.key {
                         if key::key(ui, t(k), role, true).clicked() {

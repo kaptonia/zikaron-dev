@@ -2091,6 +2091,7 @@ pub enum Key {
     CliPathOnSay,
     CliPathTakenSay,
     CliPathProvidedSay,
+    CliPathWithoutPathSay,
     CliPathUnsupportedSay,
     SetCliAiApp,
     DoCopyAiConfig,
@@ -2582,7 +2583,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 2468] = [
+    pub const ALL: [Key; 2469] = [
         Key::PageRevoke,
         Key::PageReader,
         Key::DoReadStory,
@@ -4563,6 +4564,7 @@ impl Key {
         Key::CliPathOnSay,
         Key::CliPathTakenSay,
         Key::CliPathProvidedSay,
+        Key::CliPathWithoutPathSay,
         Key::CliPathUnsupportedSay,
         Key::SetCliAiApp,
         Key::DoCopyAiConfig,
@@ -5054,7 +5056,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 2468] = [
+pub const TABLE: [(Key, &str, &str); 2469] = [
     (Key::PageRevoke, "撤销授权", "Revoke grant"),
     (Key::PageReader, "他人账本", "Other ledgers"),
     (Key::DoReadStory, "查看撤销历史", "Show revocations"),
@@ -7051,6 +7053,7 @@ pub const TABLE: [(Key, &str, &str); 2468] = [
     (Key::CliPathOnSay, "已接入终端", "In the terminal"),
     (Key::CliPathTakenSay, "被其他安装占用:{0}", "Taken by another install: {0}"),
     (Key::CliPathProvidedSay, "已由安装包提供", "Provided by the installed package"),
+    (Key::CliPathWithoutPathSay, "命令没有加入 PATH,重新运行安装包可添加", "The command is not on PATH; run the installer again to add it"),
     (Key::CliPathUnsupportedSay, "此安装方式不支持", "Not supported for this install"),
     (Key::SetCliAiApp, "接入 AI 应用", "Connect an AI app"),
     (Key::DoCopyAiConfig, "复制配置", "Copy config"),

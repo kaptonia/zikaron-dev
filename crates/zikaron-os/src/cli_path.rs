@@ -28,6 +28,24 @@ pub fn installed_of(machine: Option<&str>, user: Option<&str>, here: &Path, same
     None
 }
 
+pub const WITHOUT_PATH: &str = "installed without adding the command line to PATH; run the installer again to add it";
+
+pub fn installer_state(installed: Installed, machine_path: &str, user_path: &str, here: &Path, same: &dyn Fn(&str, &Path) -> bool) -> State {
+    let path = match installed {
+        Installed::Machine => machine_path,
+        Installed::User => user_path,
+    };
+    if path.split(';').any(|e| same(e, here)) { State::Provided } else { State::InstalledWithoutPath }
+}
+
+fn installer_paths() -> (String, String) {
+    if moved() {
+        let read = |name: &str| place_dir().and_then(|d| std::fs::read_to_string(d.join(name)).ok()).unwrap_or_default();
+        return (read(MACHINE_PATH_STAND_IN), read(PATH_STAND_IN));
+    }
+    crate::imp::installer_paths()
+}
+
 pub fn installed_at(dir: &Path) -> Option<Installed> {
     let (machine, user) = records();
     installed_of(machine.as_deref(), user.as_deref(), dir, &crate::imp::same_dir)
@@ -52,6 +70,7 @@ pub enum State {
     Off,
     Taken(String),
     Provided,
+    InstalledWithoutPath,
     Unsupported(String),
 }
 
@@ -84,7 +103,13 @@ pub fn state(cli: &Path) -> State {
     if let Some(why) = unsupported(cli) {
         return State::Unsupported(why);
     }
-    if provided(cli) {
+    if let Some(dir) = cli.parent() {
+        if let Some(kind) = installed_at(dir) {
+            let (machine, user) = installer_paths();
+            return installer_state(kind, &machine, &user, dir, &crate::imp::same_dir);
+        }
+    }
+    if crate::imp::cli_provided(cli, moved()) {
         return State::Provided;
     }
     crate::imp::cli_state(cli, moved())
@@ -93,6 +118,7 @@ pub fn state(cli: &Path) -> State {
 pub fn enable(cli: &Path) -> Result<State, Refused> {
     match state(cli) {
         State::On | State::Provided => Ok(state(cli)),
+        State::InstalledWithoutPath => Err(Refused::Unsupported(WITHOUT_PATH.into())),
         State::Unsupported(why) => Err(Refused::Unsupported(why)),
         State::Taken(what) => Err(Refused::Taken(what)),
         State::Off => {
@@ -105,6 +131,7 @@ pub fn enable(cli: &Path) -> Result<State, Refused> {
 pub fn disable(cli: &Path) -> Result<State, Refused> {
     match state(cli) {
         State::Off | State::Provided => Ok(state(cli)),
+        State::InstalledWithoutPath => Err(Refused::Unsupported(WITHOUT_PATH.into())),
         State::Unsupported(why) => Err(Refused::Unsupported(why)),
         State::Taken(what) => Err(Refused::Taken(what)),
         State::On => {
@@ -121,10 +148,6 @@ fn unsupported(cli: &Path) -> Option<String> {
     crate::imp::cli_unsupported(cli)
 }
 
-fn provided(cli: &Path) -> bool {
-    crate::imp::cli_provided(cli, moved()) || cli.parent().is_some_and(|d| installed_at(d).is_some())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +162,17 @@ mod tests {
         assert_eq!(installed_of(None, None, here, &same), None, "no record: not installed");
         assert_eq!(installed_of(Some("/apps/Zikaron"), Some("/apps/Zikaron"), here, &same), Some(Installed::Machine));
         assert_eq!(installed_of(Some(""), Some(""), here, &same), None, "an empty record names no folder");
+    }
+
+    #[test]
+    fn the_installer_provides_the_command_line_only_where_it_wrote_its_folder_into_its_own_path() {
+        let here = Path::new("/apps/Zikaron");
+        let same = |e: &str, d: &Path| !e.trim().is_empty() && e.trim().trim_end_matches('/') == d.display().to_string();
+        assert_eq!(installer_state(Installed::Machine, "/bin;/apps/Zikaron/", "", here, &same), State::Provided, "whole machine, on the machine's PATH");
+        assert_eq!(installer_state(Installed::User, "", "/apps/Zikaron", here, &same), State::Provided, "one user, on the user's PATH");
+        assert_eq!(installer_state(Installed::Machine, "/bin", "", here, &same), State::InstalledWithoutPath, "whole machine, left off the machine's PATH");
+        assert_eq!(installer_state(Installed::User, "", "/bin;", here, &same), State::InstalledWithoutPath, "one user, left off the user's PATH");
+        assert_eq!(installer_state(Installed::Machine, "", "/apps/Zikaron", here, &same), State::InstalledWithoutPath, "a whole-machine install is not provided by an entry on the user's side");
+        assert_eq!(installer_state(Installed::User, "/apps/Zikaron", "", here, &same), State::InstalledWithoutPath, "nor a one-user install by the machine's side");
     }
 }

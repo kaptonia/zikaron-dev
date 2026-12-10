@@ -13,7 +13,7 @@
 ### Windows installer
 
 - **A new `ZIKARON-<version>-windows-x86_64.msi`**: for the whole machine or for you only; it adds "Zikaron" to the Start menu and, by default, its folder to `PATH`. A new version replaces the old one; a lower one is refused. Uninstalling keeps the machine data. The zip is still provided.
-- Installed by the installer, "Enable the zikaron command" shows "Provided by the installed package" and leaves `PATH` alone.
+- Installed by the installer, "Enable the zikaron command" leaves `PATH` alone: it shows "Provided by the installed package" when the installer added its folder to `PATH`, and otherwise says the command is not on PATH and that running the installer again adds it.
 - Installed by the installer, the update check takes the new release's installer and "Install" opens it; an unpacked copy still takes the zip.
 
 ### Sending and chains

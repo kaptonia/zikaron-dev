@@ -408,6 +408,32 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.check("dataKept", marker.is_file());
     cells.push(c);
 
+    let mut c = Cell::new("withoutPathInstall");
+    let code = msiexec(&["/i", &msi_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1", "ADDLOCAL=Program"], &log("without-path-install"));
+    c.int("exit", i64::from(code));
+    c.check("installed", installed(code));
+    let rec = record("HKCU", own).unwrap_or_default();
+    c.text("userRecord", rec.clone());
+    c.check("recordIsTheCommandLinesFolder", !rec.is_empty() && Path::new(&rec).join(own.cli_exe).is_file());
+    let (mp, up) = paths_now();
+    c.text("userPath", up.clone());
+    c.text("machinePath", mp.clone());
+    c.check("offUserPath", !on_path(&up, &rec));
+    c.check("offMachinePath", !on_path(&mp, &rec));
+    cells.push(c);
+
+    let mut c = Cell::new("withoutPathRemove");
+    let code = msiexec(&["/x", &msi_s, "/qn", "/norestart"], &log("without-path-remove"));
+    c.int("exit", i64::from(code));
+    c.check("removed", installed(code));
+    c.check("folderGone", !rec.is_empty() && !Path::new(&rec).exists());
+    c.check("recordGone", record("HKCU", own).is_none());
+    c.check("listedNone", products(own).is_empty());
+    let (mp, up) = paths_now();
+    c.check("offUserPath", !on_path(&up, &rec));
+    c.check("offMachinePath", !on_path(&mp, &rec));
+    cells.push(c);
+
     let _ = std::fs::remove_file(&marker);
     if made_data {
         let _ = std::fs::remove_dir(&data);

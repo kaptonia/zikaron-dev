@@ -7542,6 +7542,10 @@
     },
     {
      "path": "crates/zikaron-ui/tests/setting_rows.rs",
+     "name": "a_status_with_a_small_line_keeps_both_lines_inside_its_row_and_a_one_line_row_keeps_its_height"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/setting_rows.rs",
      "name": "the_words_beside_a_setting_box_stand_off_it"
     },
     {
@@ -8810,6 +8814,10 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "the_installers_architecture_is_the_targets_and_a_machine_install_goes_to_the_64_bit_programs_folder"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "the_licence_becomes_rtf_with_its_special_and_wide_characters_escaped"
     },
     {
@@ -10014,6 +10022,10 @@
     {
      "path": "crates/zikaron-os/src/cli_path.rs",
      "name": "a_program_is_installed_where_an_install_record_names_its_folder"
+    },
+    {
+     "path": "crates/zikaron-os/src/cli_path.rs",
+     "name": "the_installer_provides_the_command_line_only_where_it_wrote_its_folder_into_its_own_path"
     },
     {
      "path": "crates/zikaron-os/src/door.rs",

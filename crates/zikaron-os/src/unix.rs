@@ -393,6 +393,10 @@ pub(crate) fn installed_records() -> (Option<String>, Option<String>) {
     (None, None)
 }
 
+pub(crate) fn installer_paths() -> (String, String) {
+    (String::new(), String::new())
+}
+
 pub fn cli_provided(cli: &Path, _moved: bool) -> bool {
     let Some(dir) = cli.parent() else { return false };
     let Some(path) = std::env::var_os("PATH") else { return false };
