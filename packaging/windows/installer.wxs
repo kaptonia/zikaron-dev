@@ -8,6 +8,7 @@
     <Property Id="ARPURLINFOABOUT" Value="$(var.Url)" />
     <Property Id="ApplicationFolderName" Value="$(var.Folder)" />
     <Property Id="WixAppFolder" Value="WixPerMachineFolder" />
+    <SetProperty Id="WixPerMachineFolder" Value="[ProgramFiles64Folder][ApplicationFolderName]" Before="WixSetPerMachineFolder" Sequence="both" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenceRtf)" />
     <ui:WixUI Id="WixUI_Advanced" />
 

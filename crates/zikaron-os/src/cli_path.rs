@@ -135,7 +135,7 @@ mod tests {
         let same = |r: &str, d: &Path| r.trim_end_matches('/') == d.display().to_string();
         assert_eq!(installed_of(Some("/apps/Zikaron/"), None, here, &same), Some(Installed::Machine), "the machine-wide record");
         assert_eq!(installed_of(None, Some("/apps/Zikaron"), here, &same), Some(Installed::User), "the user's record");
-        assert_eq!(installed_of(Some("/apps/Other"), Some("/home/u/Zikaron"), here, &same), None, "records naming another folder: a copy run from elsewhere");
+        assert_eq!(installed_of(Some("/apps/Other"), Some("/opt/u/Zikaron"), here, &same), None, "records naming another folder: a copy run from elsewhere");
         assert_eq!(installed_of(None, None, here, &same), None, "no record: not installed");
         assert_eq!(installed_of(Some("/apps/Zikaron"), Some("/apps/Zikaron"), here, &same), Some(Installed::Machine));
         assert_eq!(installed_of(Some(""), Some(""), here, &same), None, "an empty record names no folder");

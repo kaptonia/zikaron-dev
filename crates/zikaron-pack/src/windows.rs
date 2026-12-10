@@ -25,7 +25,13 @@ pub const RECORD_VALUE: &str = "InstallDir";
 
 pub const ARCH: &str = "x86_64";
 
-pub const WIX_ARCH: &str = "x64";
+pub fn wix_arch(target: &str) -> Result<&'static str, String> {
+    match target.split('-').next() {
+        Some("x86_64") => Ok("x64"),
+        Some("aarch64") => Ok("arm64"),
+        _ => Err(format!("target {target:?} makes no installer: the installer is for 64-bit Windows")),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Own {
@@ -159,6 +165,7 @@ pub struct Msi<'a> {
     pub icon: PathBuf,
     pub licence: PathBuf,
     pub version: String,
+    pub arch: &'static str,
     pub out: PathBuf,
 }
 
@@ -188,7 +195,7 @@ pub fn defines(m: &Msi) -> Vec<(&'static str, String)> {
 }
 
 pub fn wix_args(m: &Msi) -> Vec<String> {
-    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", WIX_ARCH, "-pdbtype", "none", "-ext", UI_EXTENSION].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION].iter().map(|s| s.to_string()).collect();
     for (k, v) in defines(m) {
         a.push("-d".into());
         a.push(format!("{k}={v}"));
@@ -224,9 +231,13 @@ pub fn absolute(p: &Path) -> PathBuf {
     plain(&std::env::current_dir().map(|d| d.join(p)).unwrap_or_else(|_| p.to_path_buf()))
 }
 
-pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
+pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
     let checked = match msi_version(version) {
         Ok(v) => version_text(v),
+        Err(why) => return Ok(Made::Refused(why)),
+    };
+    let arch = match wix_arch(target) {
+        Ok(a) => a,
         Err(why) => return Ok(Made::Refused(why)),
     };
     let (root, laid, out) = (absolute(root), absolute(laid), absolute(out));
@@ -241,7 +252,7 @@ pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, 
         let rtf_at = work.join("licence.rtf");
         std::fs::write(&rtf_at, rtf(&licence)).map_err(|e| format!("{}: {e}", rtf_at.display()))?;
         let at = out.join(msi_name(own, &checked));
-        let m = Msi { own, definition: root.join(DEFINITION), laid: laid.clone(), icon: icon_at, licence: rtf_at, version: checked.clone(), out: at.clone() };
+        let m = Msi { own, definition: root.join(DEFINITION), laid: laid.clone(), icon: icon_at, licence: rtf_at, version: checked.clone(), arch, out: at.clone() };
         wix(&wix_args(&m))?;
         if !at.is_file() {
             return Err(format!("{} was not made", at.display()));
@@ -252,11 +263,11 @@ pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, 
     made
 }
 
-pub fn finish(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, msi: bool, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
+pub fn finish(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, msi: bool, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
     if !msi {
         return Ok(Made::NoMsi);
     }
-    make_msi(root, laid, out, version, own, wix)
+    make_msi(root, laid, out, version, own, target, wix)
 }
 
 pub fn version(root: &Path) -> Result<String, String> {
@@ -336,7 +347,7 @@ pub fn package(root: &Path, target: &str, out: &Path, own: &Own, msi: bool) -> R
         return Err(format!("cargo build for {target} failed"));
     }
     let laid = lay_out(root, &target_dir.join(target).join("release"), target, out, &version, own)?;
-    let made = finish(root, &laid, out, &version, own, msi, &mut |a| run_wix(a, root))?;
+    let made = finish(root, &laid, out, &version, own, target, msi, &mut |a| run_wix(a, root))?;
     Ok((laid, made))
 }
 

@@ -267,9 +267,17 @@ pub fn run(root: &Path, dist: &Path, out: &Path, own: &Own) -> Result<Vec<Cell>,
         return Err(format!("{} and {} are made by `windows` first", msi.display(), laid.display()));
     }
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let work = std::env::temp_dir().join(format!("windows-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let got = cells_of(root, out, &work, own, &laid, &msi, v);
+    let _ = std::fs::remove_dir_all(&work);
+    got
+}
+
+fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &Path, v: (u32, u32, u32)) -> Result<Vec<Cell>, String> {
     let (hi, lo) = around(v)?;
     let other = |v: (u32, u32, u32), into: &str| -> Result<PathBuf, String> {
-        match windows::make_msi(root, &laid, &out.join(into), &windows::version_text(v), own, &mut |a| windows::run_wix(a, root))? {
+        match windows::make_msi(root, laid, &work.join(into), &windows::version_text(v), own, windows::TARGET, &mut |a| windows::run_wix(a, root))? {
             Made::Msi(p) => Ok(p),
             other => Err(format!("{into}: {other:?}")),
         }
@@ -304,6 +312,11 @@ pub fn run(root: &Path, dist: &Path, out: &Path, own: &Own) -> Result<Vec<Cell>,
     let rec = record("HKLM", own).unwrap_or_default();
     c.text("machineRecord", rec.clone());
     c.check("recordIsTheProgramsFolder", same_dir(&rec, &machine_dir));
+    let (wide, narrow) = (env("ProgramW6432"), env("ProgramFiles(x86)"));
+    c.text("programFiles64", wide.clone());
+    c.text("programFiles32", narrow.clone());
+    let under = Path::new(&rec).parent().map(|p| p.display().to_string()).unwrap_or_default();
+    c.check("inThe64BitProgramFiles", !wide.is_empty() && same_dir(&under, &wide) && !same_dir(&under, &narrow));
     c.check("noUserRecord", record("HKCU", own).is_none());
     laid_in(&mut c, own, &rec);
     let (mp, up) = paths_now();

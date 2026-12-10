@@ -98,7 +98,7 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
     let at = laid("args");
     let out = at.parent().expect("out").to_path_buf();
     let mut seen: Vec<Vec<String>> = Vec::new();
-    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, true, &mut |a| {
+    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, true, &mut |a| {
         seen.push(a.to_vec());
         let o = a.iter().position(|x| x == "-o").map(|i| a[i + 1].clone()).expect("-o");
         std::fs::write(&o, b"msi").map_err(|e| e.to_string())
@@ -152,20 +152,41 @@ fn without_an_installer_wix_is_never_called() {
     let at = laid("none");
     let out = at.parent().expect("out").to_path_buf();
     let mut called = false;
-    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, false, &mut |_| {
+    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, false, &mut |_| {
         called = true;
         Ok(())
     });
     assert_eq!(made, Ok(Made::NoMsi));
     assert!(!called);
-    let made = w::finish(&root(), &at, &out, "0.2.2-rc.1", &WINDOWS, true, &mut |_| {
+    let made = w::finish(&root(), &at, &out, "0.2.2-rc.1", &WINDOWS, w::TARGET, true, &mut |_| {
         called = true;
         Ok(())
     });
     assert!(matches!(&made, Ok(Made::Refused(why)) if why.contains("\"0.2.2-rc.1\"")), "{made:?}");
     assert!(!called, "a version the installer cannot take is refused by name before WiX");
-    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, true, &mut |_| Ok(()));
+    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, "i686-pc-windows-msvc", true, &mut |_| {
+        called = true;
+        Ok(())
+    });
+    assert!(matches!(&made, Ok(Made::Refused(why)) if why.contains("i686-pc-windows-msvc")), "{made:?}");
+    assert!(!called, "a target the installer is not for is refused by name before WiX");
+    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, true, &mut |_| Ok(()));
     assert!(matches!(&made, Err(e) if e.contains("was not made")), "{made:?}");
+}
+
+#[test]
+fn the_installers_architecture_is_the_targets_and_a_machine_install_goes_to_the_64_bit_programs_folder() {
+    assert_eq!(w::wix_arch(w::TARGET), Ok("x64"));
+    assert_eq!(w::wix_arch("x86_64-pc-windows-gnu"), Ok("x64"));
+    assert_eq!(w::wix_arch("aarch64-pc-windows-msvc"), Ok("arm64"));
+    for t in ["i686-pc-windows-msvc", "thumbv7a-pc-windows-msvc", ""] {
+        assert!(w::wix_arch(t).is_err(), "{t}");
+    }
+    let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
+    assert!(definition.contains(r#"<StandardDirectory Id="ProgramFiles64Folder">"#));
+    let set = definition.lines().find(|l| l.contains(r#"<SetProperty Id="WixPerMachineFolder""#)).expect("the per-machine folder is set by the definition");
+    assert!(set.contains(r#"Value="[ProgramFiles64Folder][ApplicationFolderName]""#) && set.contains(r#"Before="WixSetPerMachineFolder""#), "{set}");
+    assert!(!definition.contains("[ProgramFilesFolder]"));
 }
 
 #[test]
