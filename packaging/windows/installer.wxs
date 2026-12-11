@@ -41,21 +41,21 @@
     <SetProperty Action="DesktopByDefault" Id="$(var.DesktopProperty)" Value="1" After="PathCleared" Sequence="both" Condition="NOT $(var.DesktopProperty) AND NOT ((PRIOR_MACHINE AND NOT PRIOR_MACHINE_DESKTOP) OR (PRIOR_USER AND NOT PRIOR_USER_DESKTOP))" />
     <SetProperty Action="DesktopCleared" Id="$(var.DesktopProperty)" Value="" After="DesktopByDefault" Sequence="both" Condition='$(var.DesktopProperty) = "0"' />
 
-    <CustomAction Id="WixSetDefaultPerUserFolder" Property="WixPerUserFolder" Value="[LocalAppDataFolder]Apps\[ApplicationFolderName]" Execute="immediate" />
-    <CustomAction Id="WixSetDefaultPerMachineFolder" Property="WixPerMachineFolder" Value="[ProgramFiles64Folder][ApplicationFolderName]" Execute="immediate" />
-    <CustomAction Id="WixSetPerUserFolder" Property="APPLICATIONFOLDER" Value="[WixPerUserFolder]" Execute="immediate" />
-    <CustomAction Id="WixSetPerMachineFolder" Property="APPLICATIONFOLDER" Value="[WixPerMachineFolder]" Execute="immediate" />
+    <CustomAction Id="SetUserFolderDefault" Property="WixPerUserFolder" Value="[LocalAppDataFolder]Apps\[ApplicationFolderName]" Execute="immediate" />
+    <CustomAction Id="SetMachineFolderDefault" Property="WixPerMachineFolder" Value="[ProgramFiles64Folder][ApplicationFolderName]" Execute="immediate" />
+    <CustomAction Id="SetUserFolder" Property="APPLICATIONFOLDER" Value="[WixPerUserFolder]" Execute="immediate" />
+    <CustomAction Id="SetMachineFolder" Property="APPLICATIONFOLDER" Value="[WixPerMachineFolder]" Execute="immediate" />
     <InstallExecuteSequence>
-      <Custom Action="WixSetDefaultPerUserFolder" Before="CostFinalize" />
-      <Custom Action="WixSetDefaultPerMachineFolder" After="WixSetDefaultPerUserFolder" />
-      <Custom Action="WixSetPerUserFolder" After="WixSetDefaultPerMachineFolder" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS="" OR (ALLUSERS=2 AND (NOT Privileged)))' />
-      <Custom Action="WixSetPerMachineFolder" After="WixSetPerUserFolder" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS=1 OR (ALLUSERS=2 AND Privileged))' />
+      <Custom Action="SetUserFolderDefault" Before="CostFinalize" />
+      <Custom Action="SetMachineFolderDefault" After="SetUserFolderDefault" />
+      <Custom Action="SetUserFolder" After="SetMachineFolderDefault" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS="" OR (ALLUSERS=2 AND (NOT Privileged)))' />
+      <Custom Action="SetMachineFolder" After="SetUserFolder" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS=1 OR (ALLUSERS=2 AND Privileged))' />
     </InstallExecuteSequence>
     <InstallUISequence>
-      <Custom Action="WixSetDefaultPerUserFolder" Before="CostFinalize" />
-      <Custom Action="WixSetDefaultPerMachineFolder" After="WixSetDefaultPerUserFolder" />
-      <Custom Action="WixSetPerUserFolder" After="WixSetDefaultPerMachineFolder" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS="" OR (ALLUSERS=2 AND (NOT Privileged)))' />
-      <Custom Action="WixSetPerMachineFolder" After="WixSetPerUserFolder" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS=1 OR (ALLUSERS=2 AND Privileged))' />
+      <Custom Action="SetUserFolderDefault" Before="CostFinalize" />
+      <Custom Action="SetMachineFolderDefault" After="SetUserFolderDefault" />
+      <Custom Action="SetUserFolder" After="SetMachineFolderDefault" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS="" OR (ALLUSERS=2 AND (NOT Privileged)))' />
+      <Custom Action="SetMachineFolder" After="SetUserFolder" Condition='ACTION="INSTALL" AND APPLICATIONFOLDER="" AND (ALLUSERS=1 OR (ALLUSERS=2 AND Privileged))' />
       <Show Dialog="WelcomeLicenceDlg" Before="ProgressDlg" Condition="NOT Installed" />
     </InstallUISequence>
 

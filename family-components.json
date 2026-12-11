@@ -8858,6 +8858,10 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "the_definition_takes_no_name_a_stock_wizard_defines_and_reaches_into_none_of_them"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "the_icon_holds_each_png_of_at_most_256_pixels_byte_for_byte"
     },
     {
@@ -8871,6 +8875,10 @@
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "the_licence_becomes_rtf_with_its_special_and_wide_characters_escaped"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "the_name_check_reads_what_it_should"
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",

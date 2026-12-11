@@ -198,9 +198,9 @@ fn the_installers_architecture_is_the_targets_and_a_machine_install_goes_to_the_
     }
     let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
     assert!(definition.contains(r#"<StandardDirectory Id="ProgramFiles64Folder">"#));
-    let set = definition.lines().find(|l| l.contains(r#"<CustomAction Id="WixSetDefaultPerMachineFolder""#)).expect("the per-machine folder is set by the definition");
+    let set = definition.lines().find(|l| l.contains(r#"<CustomAction Id="SetMachineFolderDefault""#)).expect("the per-machine folder is set by the definition");
     assert!(set.contains(r#"Value="[ProgramFiles64Folder][ApplicationFolderName]""#), "{set}");
-    for step in [r#"<Custom Action="WixSetDefaultPerMachineFolder" After="WixSetDefaultPerUserFolder" />"#, r#"<Custom Action="WixSetPerMachineFolder" After="WixSetPerUserFolder""#] {
+    for step in [r#"<Custom Action="SetMachineFolderDefault" After="SetUserFolderDefault" />"#, r#"<Custom Action="SetMachineFolder" After="SetUserFolder""#] {
         assert_eq!(definition.matches(step).count(), 2, "{step} in both sequences");
     }
     assert!(!definition.contains("[ProgramFilesFolder]"));
@@ -360,4 +360,215 @@ fn the_wizard_is_chinese_only_and_every_sentence_of_the_definition_comes_from_th
             assert!(v.starts_with("!(loc.") || v.starts_with("$(var.") || v.starts_with("[") || v.is_empty(), "{attr}{v} is written in the definition, not taken from the strings");
         }
     }
+}
+
+const WIXUI: &[(&str, &str, &str)] = &[
+    ("AdvancedWelcomeEulaDlg.wxs", "Dialog", "AdvancedWelcomeEulaDlg"),
+    ("BrowseDlg.wxs", "Dialog", "BrowseDlg"),
+    ("CancelDlg.wxs", "Dialog", "CancelDlg"),
+    ("Common.wxs", "Binary", "WixUI_Bmp_Banner"),
+    ("Common.wxs", "Binary", "WixUI_Bmp_Dialog"),
+    ("Common.wxs", "Binary", "WixUI_Bmp_New"),
+    ("Common.wxs", "Binary", "WixUI_Bmp_Up"),
+    ("Common.wxs", "Binary", "WixUI_Ico_Exclam"),
+    ("Common.wxs", "Binary", "WixUI_Ico_Info"),
+    ("Common.wxs", "UI", "WixUI_Common"),
+    ("Common.wxs", "UI", "WixUI_Common_A64"),
+    ("Common.wxs", "UI", "WixUI_Common_X64"),
+    ("Common.wxs", "UI", "WixUI_Common_X86"),
+    ("Common.wxs", "WixVariable", "WixUICostingPopupOptOut"),
+    ("Common_Platform.wxi", "Binary", "WixUiCa_A32"),
+    ("Common_Platform.wxi", "Binary", "WixUiCa_A64"),
+    ("Common_Platform.wxi", "Binary", "WixUiCa_X64"),
+    ("Common_Platform.wxi", "Binary", "WixUiCa_X86"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIPrintEula_A32"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIPrintEula_A64"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIPrintEula_X64"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIPrintEula_X86"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIValidatePath_A32"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIValidatePath_A64"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIValidatePath_X64"),
+    ("Common_Platform.wxi", "CustomAction", "WixUIValidatePath_X86"),
+    ("CustomizeDlg.wxs", "Dialog", "CustomizeDlg"),
+    ("DiskCostDlg.wxs", "Dialog", "DiskCostDlg"),
+    ("ErrorDlg.wxs", "Dialog", "ErrorDlg"),
+    ("ErrorDlg.wxs", "Property", "ErrorDialog"),
+    ("ErrorProgressText.wxs", "UI", "WixUI_ErrorProgressText"),
+    ("ExitDialog.wxs", "Dialog", "ExitDialog"),
+    ("FatalError.wxs", "Dialog", "FatalError"),
+    ("FeaturesDlg.wxs", "Dialog", "FeaturesDlg"),
+    ("FilesInUse.wxs", "Dialog", "FilesInUse"),
+    ("InstallDirDlg.wxs", "Dialog", "InstallDirDlg"),
+    ("InstallScopeDlg.wxs", "Dialog", "InstallScopeDlg"),
+    ("InvalidDirDlg.wxs", "Dialog", "InvalidDirDlg"),
+    ("LicenseAgreementDlg.wxs", "Dialog", "LicenseAgreementDlg"),
+    ("MaintenanceTypeDlg.wxs", "Dialog", "MaintenanceTypeDlg"),
+    ("MaintenanceTypeDlg.wxs", "Property", "BURNMSIMODIFY"),
+    ("MaintenanceTypeDlg.wxs", "Property", "BURNMSIREPAIR"),
+    ("MaintenanceTypeDlg.wxs", "Property", "BURNMSIUNINSTALL"),
+    ("MaintenanceWelcomeDlg.wxs", "Dialog", "MaintenanceWelcomeDlg"),
+    ("MsiRMFilesInUse.wxs", "Dialog", "MsiRMFilesInUse"),
+    ("MsiRMFilesInUse.wxs", "Property", "WixUIRMOption"),
+    ("OutOfDiskDlg.wxs", "Dialog", "OutOfDiskDlg"),
+    ("OutOfRbDiskDlg.wxs", "Dialog", "OutOfRbDiskDlg"),
+    ("PrepareDlg.wxs", "Dialog", "PrepareDlg"),
+    ("ProgressDlg.wxs", "Dialog", "ProgressDlg"),
+    ("ResumeDlg.wxs", "Dialog", "ResumeDlg"),
+    ("SetupTypeDlg.wxs", "Dialog", "SetupTypeDlg"),
+    ("UserExit.wxs", "Dialog", "UserExit"),
+    ("VerifyReadyDlg.wxs", "Dialog", "VerifyReadyDlg"),
+    ("WaitForCostingDlg.wxs", "Dialog", "WaitForCostingDlg"),
+    ("WelcomeDlg.wxs", "Dialog", "WelcomeDlg"),
+    ("WelcomeEulaDlg.wxs", "Dialog", "WelcomeEulaDlg"),
+    ("WixUI_Advanced.wxs", "CustomAction", "WixSetDefaultPerMachineFolder"),
+    ("WixUI_Advanced.wxs", "CustomAction", "WixSetDefaultPerUserFolder"),
+    ("WixUI_Advanced.wxs", "CustomAction", "WixSetPerMachineFolder"),
+    ("WixUI_Advanced.wxs", "CustomAction", "WixSetPerUserFolder"),
+    ("WixUI_Advanced.wxs", "Property", "DefaultUIFont"),
+    ("WixUI_Advanced.wxs", "Property", "WIXUI_INSTALLDIR"),
+    ("WixUI_Advanced.wxs", "TextStyle", "WixUI_Font_Bigger"),
+    ("WixUI_Advanced.wxs", "TextStyle", "WixUI_Font_Emphasized"),
+    ("WixUI_Advanced.wxs", "TextStyle", "WixUI_Font_Normal"),
+    ("WixUI_Advanced.wxs", "TextStyle", "WixUI_Font_Title"),
+    ("WixUI_Advanced.wxs", "UI", "WixUI_Advanced"),
+    ("WixUI_Advanced.wxs", "UI", "WixUI_Advanced_A64"),
+    ("WixUI_Advanced.wxs", "UI", "WixUI_Advanced_X64"),
+    ("WixUI_Advanced.wxs", "UI", "WixUI_Advanced_X86"),
+    ("WixUI_Advanced.wxs", "WixVariable", "WixUISupportPerMachine"),
+    ("WixUI_Advanced.wxs", "WixVariable", "WixUISupportPerUser"),
+    ("WixUI_FeatureTree.wxs", "Property", "DefaultUIFont"),
+    ("WixUI_FeatureTree.wxs", "TextStyle", "WixUI_Font_Bigger"),
+    ("WixUI_FeatureTree.wxs", "TextStyle", "WixUI_Font_Normal"),
+    ("WixUI_FeatureTree.wxs", "TextStyle", "WixUI_Font_Title"),
+    ("WixUI_FeatureTree.wxs", "UI", "WixUI_FeatureTree"),
+    ("WixUI_FeatureTree.wxs", "UI", "WixUI_FeatureTree_A64"),
+    ("WixUI_FeatureTree.wxs", "UI", "WixUI_FeatureTree_X64"),
+    ("WixUI_FeatureTree.wxs", "UI", "WixUI_FeatureTree_X86"),
+    ("WixUI_InstallDir.wxs", "Property", "ARPNOMODIFY"),
+    ("WixUI_InstallDir.wxs", "Property", "DefaultUIFont"),
+    ("WixUI_InstallDir.wxs", "TextStyle", "WixUI_Font_Bigger"),
+    ("WixUI_InstallDir.wxs", "TextStyle", "WixUI_Font_Normal"),
+    ("WixUI_InstallDir.wxs", "TextStyle", "WixUI_Font_Title"),
+    ("WixUI_InstallDir.wxs", "UI", "WixUI_InstallDir"),
+    ("WixUI_InstallDir.wxs", "UI", "WixUI_InstallDir_A64"),
+    ("WixUI_InstallDir.wxs", "UI", "WixUI_InstallDir_X64"),
+    ("WixUI_InstallDir.wxs", "UI", "WixUI_InstallDir_X86"),
+    ("WixUI_Minimal.wxs", "Property", "ARPNOMODIFY"),
+    ("WixUI_Minimal.wxs", "Property", "DefaultUIFont"),
+    ("WixUI_Minimal.wxs", "TextStyle", "WixUI_Font_Bigger"),
+    ("WixUI_Minimal.wxs", "TextStyle", "WixUI_Font_Normal"),
+    ("WixUI_Minimal.wxs", "TextStyle", "WixUI_Font_Title"),
+    ("WixUI_Minimal.wxs", "UI", "WixUI_Minimal"),
+    ("WixUI_Minimal.wxs", "UI", "WixUI_Minimal_A64"),
+    ("WixUI_Minimal.wxs", "UI", "WixUI_Minimal_X64"),
+    ("WixUI_Minimal.wxs", "UI", "WixUI_Minimal_X86"),
+    ("WixUI_Mondo.wxs", "Property", "DefaultUIFont"),
+    ("WixUI_Mondo.wxs", "TextStyle", "WixUI_Font_Bigger"),
+    ("WixUI_Mondo.wxs", "TextStyle", "WixUI_Font_Normal"),
+    ("WixUI_Mondo.wxs", "TextStyle", "WixUI_Font_Title"),
+    ("WixUI_Mondo.wxs", "UI", "WixUI_Mondo"),
+    ("WixUI_Mondo.wxs", "UI", "WixUI_Mondo_A64"),
+    ("WixUI_Mondo.wxs", "UI", "WixUI_Mondo_X64"),
+    ("WixUI_Mondo.wxs", "UI", "WixUI_Mondo_X86"),
+];
+
+const READ_BY_THE_STOCK_PAGES: &[(&str, &str)] = &[
+    ("Property", "DefaultUIFont"),
+    ("Property", "WIXUI_INSTALLDIR"),
+    ("TextStyle", "WixUI_Font_Bigger"),
+    ("TextStyle", "WixUI_Font_Emphasized"),
+    ("TextStyle", "WixUI_Font_Normal"),
+    ("TextStyle", "WixUI_Font_Title"),
+    ("WixVariable", "WixUISupportPerMachine"),
+    ("WixVariable", "WixUISupportPerUser"),
+];
+
+fn heads(xml: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let mut out = Vec::new();
+    for chunk in xml.split('<').skip(1) {
+        let Some(end) = chunk.find('>') else { continue };
+        let head = chunk[..end].trim_end_matches('/');
+        let mut parts = head.splitn(2, char::is_whitespace);
+        let tag = parts.next().unwrap_or("").to_string();
+        if tag.starts_with(['/', '!', '?']) {
+            continue;
+        }
+        let mut attrs = Vec::new();
+        let mut rest = parts.next().unwrap_or("");
+        while let Some(eq) = rest.find('=') {
+            let name = rest[..eq].trim().to_string();
+            let after = &rest[eq + 1..];
+            let Some(q) = after.chars().next() else { break };
+            let Some(close) = after[1..].find(q) else { break };
+            attrs.push((name, after[1..1 + close].to_string()));
+            rest = &after[close + 2..];
+        }
+        out.push((tag, attrs));
+    }
+    out
+}
+
+fn defined_and_referenced(definition: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let resolved = definition.replace("$(var.PathProperty)", w::PATH_PROPERTY).replace("$(var.DesktopProperty)", w::DESKTOP_PROPERTY).replace("$(sys.BUILDARCHSHORT)", "X64");
+    let mut defined = Vec::new();
+    let mut referenced = Vec::new();
+    for (tag, attrs) in heads(&resolved) {
+        let a = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        match tag.as_str() {
+            "Property" | "CustomAction" | "TextStyle" | "WixVariable" | "Dialog" | "UI" | "Binary" | "Icon" => {
+                if let Some(id) = a("Id") {
+                    defined.push((tag.clone(), id));
+                }
+            }
+            "SetProperty" => defined.extend(a("Action").map(|id| ("CustomAction".to_string(), id))),
+            "DialogRef" | "UIRef" | "PropertyRef" | "CustomActionRef" | "BinaryRef" => referenced.extend(a("Id")),
+            "Custom" => referenced.extend(a("Action")),
+            "Show" => referenced.extend(a("Dialog")),
+            "Publish" => {
+                referenced.extend(a("Dialog"));
+                if matches!(a("Event").as_deref(), Some("DoAction" | "NewDialog" | "SpawnDialog" | "SpawnWaitDialog")) {
+                    referenced.extend(a("Value"));
+                }
+            }
+            "RadioButtonGroup" => referenced.extend(a("Property")),
+            _ => {}
+        }
+        if tag == "Control" {
+            referenced.extend(a("CheckBoxPropertyRef"));
+        }
+        if matches!(tag.as_str(), "Custom" | "Show" | "SetProperty") {
+            referenced.extend(a("Before"));
+            referenced.extend(a("After"));
+        }
+    }
+    (defined, referenced)
+}
+
+#[test]
+fn the_definition_takes_no_name_a_stock_wizard_defines_and_reaches_into_none_of_them() {
+    let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
+    let (defined, referenced) = defined_and_referenced(&definition);
+    let mut shared: Vec<(&str, &str)> = defined.iter().filter(|(t, id)| WIXUI.iter().any(|(_, k, x)| k == t && x == id)).map(|(t, id)| (t.as_str(), id.as_str())).collect();
+    shared.sort();
+    shared.dedup();
+    assert_eq!(shared, READ_BY_THE_STOCK_PAGES, "a name the definition shares with the interface library");
+    let in_a_wizard = |id: &str| WIXUI.iter().any(|(f, _, x)| f.starts_with("WixUI_") && *x == id);
+    let reaching: Vec<&String> = referenced.iter().filter(|r| in_a_wizard(r)).collect();
+    assert!(reaching.is_empty(), "the definition refers to what a stock wizard defines, which links that wizard in: {reaching:?}");
+    let to_shared: Vec<&String> = referenced.iter().filter(|r| READ_BY_THE_STOCK_PAGES.iter().any(|(_, x)| x == r)).collect();
+    assert!(to_shared.is_empty(), "a shared name is referred to, which links every section defining it: {to_shared:?}");
+    assert!(defined.iter().any(|(t, id)| t == "CustomAction" && id == "SetMachineFolderDefault"));
+    assert!(referenced.iter().any(|r| r == "WixUIPrintEula_X64") && referenced.iter().any(|r| r == "InstallScopeDlg"));
+    for (file, _, id) in WIXUI {
+        if !file.starts_with("WixUI_") {
+            assert!(!in_a_wizard(id) || READ_BY_THE_STOCK_PAGES.iter().any(|(_, x)| x == id), "{id}");
+        }
+    }
+}
+
+#[test]
+fn the_name_check_reads_what_it_should() {
+    let (defined, referenced) = defined_and_referenced(r#"<UI Id="Wizard"><CustomAction Id="WixSetPerUserFolder" Property="A" Value="[B]" /><Custom Action="WixSetPerUserFolder" After="AppSearch" /><Publish Dialog="InstallDirDlg" Control="Next" Event="DoAction" Value="WixUIValidatePath_$(sys.BUILDARCHSHORT)" /><Publish Event="NewDialog" Value="OptionsDlg" /><Publish Property="X" Value="WixUI_Font_Normal" /><Property Id="$(var.PathProperty)" Secure="yes" /><Control Id="C" Type="CheckBox" CheckBoxPropertyRef="DefaultUIFont" /><SetProperty Action="P" Id="Q" Value="1" After="CostFinalize" Sequence="both" /></UI>"#);
+    assert_eq!(defined, vec![("UI".to_string(), "Wizard".to_string()), ("CustomAction".into(), "WixSetPerUserFolder".into()), ("Property".into(), w::PATH_PROPERTY.into()), ("CustomAction".into(), "P".into())]);
+    assert_eq!(referenced, vec!["WixSetPerUserFolder", "AppSearch", "InstallDirDlg", "WixUIValidatePath_X64", "OptionsDlg", "DefaultUIFont", "CostFinalize"]);
 }
