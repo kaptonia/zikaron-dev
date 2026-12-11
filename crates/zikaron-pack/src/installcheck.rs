@@ -375,8 +375,18 @@ fn reached<'a>(t: &'a Tables, from: &'a str, stop: &str) -> Vec<&'a str> {
     seen
 }
 
+fn controls_with<'a>(t: &'a Tables, dialog: &str, wanted: impl Fn(&(&'a str, &'a str, &'a str, &'a str)) -> bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in events(t, dialog).iter().filter(|e| wanted(e)) {
+        if !out.iter().any(|c| c == e.0) {
+            out.push(e.0.to_string());
+        }
+    }
+    out
+}
+
 fn starts_install(t: &Tables, dialog: &str) -> Vec<String> {
-    events(t, dialog).into_iter().filter(|e| e.1 == "EndDialog" && e.2 == "Return").map(|e| e.0.to_string()).collect()
+    controls_with(t, dialog, |e| e.1 == "EndDialog" && e.2 == "Return")
 }
 
 fn ui_action(t: &Tables, action: &str) -> bool {
@@ -426,7 +436,7 @@ pub fn options_page(t: &Tables, path_prop: &str, desktop_prop: &str) -> Cell {
     c.check("bothCheckedByDefault", checked);
     let start = rows(t, "InstallUISequence", &["Action", "Condition"]).into_iter().find(|r| r[1] == "NOT Installed" && rows(t, "Dialog", &["Dialog"]).iter().any(|d| d[0] == r[0])).map(|r| r[0].to_string()).unwrap_or_default();
     c.text("firstPage", start.clone());
-    let direct: Vec<String> = events(t, &start).into_iter().filter(|e| e.1 == "NewDialog" && e.2 == page).map(|e| e.0.to_string()).collect();
+    let direct = controls_with(t, &start, |e| e.1 == "NewDialog" && e.2 == page);
     c.list("firstPageButtonsToThePage", direct.clone());
     c.check("installLeadsToThePage", !page.is_empty() && !direct.is_empty());
     let before = reached(t, &start, &page);

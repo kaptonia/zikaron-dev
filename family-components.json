@@ -8894,6 +8894,10 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "a_button_that_starts_the_install_on_more_than_one_condition_is_one_button"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
      "name": "a_file_that_is_not_a_whole_msi_is_refused_by_name"
     },
     {

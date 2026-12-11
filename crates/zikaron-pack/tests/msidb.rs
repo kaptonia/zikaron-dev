@@ -300,48 +300,78 @@ fn wizard() -> BTreeMap<String, Table> {
     let mut t = BTreeMap::new();
     let dialogs = ["WelcomeLicenceDlg", "OptionsDlg", "InstallScopeDlg", "InstallDirDlg", "MaintenanceTypeDlg", "VerifyReadyDlg", "BrowseDlg", "ExitDialog"];
     t.insert("Dialog".into(), Table { columns: vec!["Dialog".into()], rows: dialogs.iter().map(|d| vec![d.to_string()]).collect() });
-    t.insert(
-        "Control".into(),
-        table(
-            &["Dialog_", "Control", "Type", "Property"],
-            &[
-                &["WelcomeLicenceDlg", "LicenseAcceptedCheckBox", "CheckBox", "LicenseAccepted"],
-                &["WelcomeLicenceDlg", "Next", "PushButton", ""],
-                &["OptionsDlg", "PathBox", "CheckBox", P],
-                &["OptionsDlg", "DesktopBox", "CheckBox", D],
-                &["OptionsDlg", "Install", "PushButton", ""],
-                &["InstallScopeDlg", "Next", "PushButton", ""],
-            ],
-        ),
-    );
+    let mut controls: Vec<Vec<&str>> = vec![
+        vec!["WelcomeLicenceDlg", "BannerBitmap", "Bitmap", ""],
+        vec!["WelcomeLicenceDlg", "LicenseAcceptedCheckBox", "CheckBox", "LicenseAccepted"],
+        vec!["WelcomeLicenceDlg", "Print", "PushButton", ""],
+        vec!["WelcomeLicenceDlg", "Advanced", "PushButton", ""],
+        vec!["WelcomeLicenceDlg", "Next", "PushButton", ""],
+        vec!["WelcomeLicenceDlg", "Cancel", "PushButton", ""],
+        vec!["WelcomeLicenceDlg", "LicenseText", "ScrollableText", ""],
+        vec!["WelcomeLicenceDlg", "BottomLine", "Line", ""],
+        vec!["WelcomeLicenceDlg", "Title", "Text", ""],
+        vec!["WelcomeLicenceDlg", "DescriptionPerMachine", "Text", ""],
+        vec!["WelcomeLicenceDlg", "DescriptionPerUser", "Text", ""],
+        vec!["OptionsDlg", "BannerBitmap", "Bitmap", ""],
+        vec!["OptionsDlg", "PathBox", "CheckBox", P],
+        vec!["OptionsDlg", "DesktopBox", "CheckBox", D],
+        vec!["OptionsDlg", "Back", "PushButton", ""],
+        vec!["OptionsDlg", "Install", "PushButton", ""],
+        vec!["OptionsDlg", "InstallNoShield", "PushButton", ""],
+        vec!["OptionsDlg", "Next", "PushButton", ""],
+        vec!["OptionsDlg", "Cancel", "PushButton", ""],
+        vec!["OptionsDlg", "Description", "Text", ""],
+        vec!["OptionsDlg", "BottomLine", "Line", ""],
+        vec!["OptionsDlg", "Title", "Text", ""],
+        vec!["OptionsDlg", "BannerLine", "Line", ""],
+    ];
+    controls.push(vec!["InstallScopeDlg", "Next", "PushButton", ""]);
+    let controls: Vec<&[&str]> = controls.iter().map(|r| r.as_slice()).collect();
+    t.insert("Control".into(), table(&["Dialog_", "Control", "Type", "Property"], &controls));
     t.insert("CheckBox".into(), table(&["Property", "Value"], &[&["LicenseAccepted", "1"], &[P, "1"], &[D, "1"]]));
     let np = format!("NOT {P}");
     let nd = format!("NOT {D}");
-    t.insert(
-        "ControlEvent".into(),
-        table(
-            &["Dialog_", "Control_", "Event", "Argument", "Condition"],
-            &[
-                &["WelcomeLicenceDlg", "Next", "NewDialog", "OptionsDlg", "1"],
-                &["WelcomeLicenceDlg", "Advanced", "NewDialog", "InstallScopeDlg", "1"],
-                &["InstallScopeDlg", "Back", "NewDialog", "WelcomeLicenceDlg", "1"],
-                &["InstallScopeDlg", "Next", "NewDialog", "OptionsDlg", "per user"],
-                &["InstallScopeDlg", "Next", "NewDialog", "InstallDirDlg", "per machine"],
-                &["InstallDirDlg", "Next", "NewDialog", "OptionsDlg", "valid"],
-                &["InstallDirDlg", "ChangeFolder", "SpawnDialog", "BrowseDlg", "1"],
-                &["BrowseDlg", "OK", "EndDialog", "Return", "1"],
-                &["OptionsDlg", "Back", "NewDialog", "MaintenanceTypeDlg", "Installed"],
-                &["OptionsDlg", "Install", "AddLocal", "OnPath", P],
-                &["OptionsDlg", "Install", "Remove", "OnPath", &np],
-                &["OptionsDlg", "Install", "AddLocal", "OnDesktop", D],
-                &["OptionsDlg", "Install", "Remove", "OnDesktop", &nd],
-                &["OptionsDlg", "Install", "EndDialog", "Return", "OutOfDiskSpace <> 1"],
-                &["OptionsDlg", "Next", "NewDialog", "VerifyReadyDlg", "1"],
-                &["MaintenanceTypeDlg", "ChangeButton", "NewDialog", "OptionsDlg", "1"],
-                &["VerifyReadyDlg", "Install", "EndDialog", "Return", "1"],
-            ],
-        ),
-    );
+    let mut ev: Vec<Vec<String>> = Vec::new();
+    let mut e = |row: [&str; 5]| ev.push(row.iter().map(|v| v.to_string()).collect());
+    e(["WelcomeLicenceDlg", "Print", "DoAction", "WixUIPrintEula_X64", "1"]);
+    e(["WelcomeLicenceDlg", "Advanced", "[ViaAdvanced]", "1", "1"]);
+    e(["WelcomeLicenceDlg", "Advanced", "NewDialog", "InstallScopeDlg", "1"]);
+    e(["WelcomeLicenceDlg", "Next", "[ViaAdvanced]", "{}", "1"]);
+    e(["WelcomeLicenceDlg", "Next", "NewDialog", "OptionsDlg", "1"]);
+    e(["WelcomeLicenceDlg", "Cancel", "SpawnDialog", "CancelDlg", "1"]);
+    e(["OptionsDlg", "Back", "NewDialog", "MaintenanceTypeDlg", "Installed"]);
+    e(["OptionsDlg", "Back", "NewDialog", "WelcomeLicenceDlg", "NOT Installed AND NOT ViaAdvanced"]);
+    e(["OptionsDlg", "Back", "NewDialog", "InstallScopeDlg", "NOT Installed AND ViaAdvanced AND WixAppFolder = \"WixPerUserFolder\""]);
+    e(["OptionsDlg", "Back", "NewDialog", "InstallDirDlg", "NOT Installed AND ViaAdvanced AND WixAppFolder = \"WixPerMachineFolder\""]);
+    for button in ["Install", "InstallNoShield"] {
+        e(["OptionsDlg", button, "AddLocal", "OnPath", P]);
+        e(["OptionsDlg", button, "Remove", "OnPath", &np]);
+        e(["OptionsDlg", button, "AddLocal", "OnDesktop", D]);
+        e(["OptionsDlg", button, "Remove", "OnDesktop", &nd]);
+        e(["OptionsDlg", button, "SpawnWaitDialog", "WaitForCostingDlg", "1 OR CostingComplete = 1"]);
+        e(["OptionsDlg", button, "EndDialog", "Return", "OutOfDiskSpace <> 1"]);
+        e(["OptionsDlg", button, "SpawnDialog", "OutOfRbDiskDlg", "OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=\"P\" OR NOT PROMPTROLLBACKCOST)"]);
+        e(["OptionsDlg", button, "EndDialog", "Return", "OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=\"D\""]);
+        e(["OptionsDlg", button, "EnableRollback", "False", "OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=\"D\""]);
+        e(["OptionsDlg", button, "SpawnDialog", "OutOfDiskDlg", "(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=\"F\")"]);
+    }
+    e(["OptionsDlg", "Next", "AddLocal", "OnPath", P]);
+    e(["OptionsDlg", "Next", "Remove", "OnPath", &np]);
+    e(["OptionsDlg", "Next", "AddLocal", "OnDesktop", D]);
+    e(["OptionsDlg", "Next", "Remove", "OnDesktop", &nd]);
+    e(["OptionsDlg", "Next", "NewDialog", "VerifyReadyDlg", "1"]);
+    e(["OptionsDlg", "Cancel", "SpawnDialog", "CancelDlg", "1"]);
+    e(["InstallScopeDlg", "Back", "NewDialog", "WelcomeLicenceDlg", "1"]);
+    e(["InstallScopeDlg", "Next", "NewDialog", "OptionsDlg", "per user"]);
+    e(["InstallScopeDlg", "Next", "NewDialog", "InstallDirDlg", "per machine"]);
+    e(["InstallDirDlg", "Next", "NewDialog", "OptionsDlg", "valid"]);
+    e(["InstallDirDlg", "ChangeFolder", "SpawnDialog", "BrowseDlg", "1"]);
+    e(["BrowseDlg", "OK", "EndDialog", "Return", "1"]);
+    e(["MaintenanceTypeDlg", "ChangeButton", "NewDialog", "OptionsDlg", "1"]);
+    e(["VerifyReadyDlg", "Install", "EndDialog", "Return", "1"]);
+    let ev: Vec<Vec<&str>> = ev.iter().map(|r| r.iter().map(String::as_str).collect()).collect();
+    let ev: Vec<&[&str]> = ev.iter().map(|r| r.as_slice()).collect();
+    t.insert("ControlEvent".into(), table(&["Dialog_", "Control_", "Event", "Argument", "Condition"], &ev));
     t.insert("CustomAction".into(), table(&["Action", "Type", "Source", "Target"], &[&["PathByDefault", "51", P, "1"], &["PathCleared", "51", P, ""], &["DesktopByDefault", "51", D, "1"]]));
     let seq = table(&["Action", "Condition"], &[&["PathByDefault", ""], &["DesktopByDefault", ""], &["WelcomeLicenceDlg", "NOT Installed"], &["MaintenanceWelcomeDlg", "Installed AND NOT RESUME"]]);
     t.insert("InstallUISequence".into(), seq.clone());
@@ -369,6 +399,25 @@ fn the_options_page_judge_passes_the_wizard_as_it_is_made() {
     assert_eq!(fact("page"), Some(Fact::Text("OptionsDlg".into())));
     assert_eq!(fact("firstPage"), Some(Fact::Text("WelcomeLicenceDlg".into())));
     assert_eq!(fact("advancedPagesToThePage"), Some(Fact::List(vec!["InstallScopeDlg".into(), "InstallDirDlg".into()])));
+    assert_eq!(fact("pageInstallButtons"), Some(Fact::List(vec!["Install".into(), "InstallNoShield".into()])));
+    assert_eq!(fact("firstPageButtonsToThePage"), Some(Fact::List(vec!["Next".into()])));
+}
+
+#[test]
+fn a_button_that_starts_the_install_on_more_than_one_condition_is_one_button() {
+    let mut t = wizard();
+    push(&mut t, "ControlEvent", &["OptionsDlg", "Install", "EndDialog", "Return", "UILevel = 2"]);
+    push(&mut t, "ControlEvent", &["WelcomeLicenceDlg", "Next", "NewDialog", "OptionsDlg", "ALLUSERS"]);
+    let c = check::options_page(&t, P, D);
+    assert!(c.ok, "{:?}", failed(&c));
+    let fact = |k: &str| c.facts.iter().find(|(x, _)| *x == k).map(|(_, f)| f.clone());
+    assert_eq!(fact("pageInstallButtons"), Some(Fact::List(vec!["Install".into(), "InstallNoShield".into()])));
+    assert_eq!(fact("firstPageButtonsToThePage"), Some(Fact::List(vec!["Next".into()])));
+    push(&mut t, "ControlEvent", &["InstallDirDlg", "Next", "EndDialog", "Return", "a"]);
+    push(&mut t, "ControlEvent", &["InstallDirDlg", "Next", "EndDialog", "Return", "b"]);
+    let c = check::options_page(&t, P, D);
+    assert_eq!(failed(&c), ["noInstallBeforeThePage"]);
+    assert_eq!(c.facts.iter().find(|(x, _)| *x == "installWithoutThePage").map(|(_, f)| f.clone()), Some(Fact::List(vec!["InstallDirDlg.Next".into()])));
 }
 
 fn edited(f: impl Fn(&mut BTreeMap<String, Table>)) -> Vec<&'static str> {
