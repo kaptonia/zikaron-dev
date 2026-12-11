@@ -8729,18 +8729,22 @@
     "crates/app/macos_sdk.rs",
     "crates/app/src/about.rs",
     "crates/zikaron-pack/Cargo.toml",
+    "crates/zikaron-pack/src/art.rs",
     "crates/zikaron-pack/src/elf.rs",
     "crates/zikaron-pack/src/hfs.rs",
     "crates/zikaron-pack/src/installcheck.rs",
     "crates/zikaron-pack/src/lib.rs",
     "crates/zikaron-pack/src/main.rs",
+    "crates/zikaron-pack/src/msidb.rs",
     "crates/zikaron-pack/src/notices.rs",
     "crates/zikaron-pack/src/runtime.rs",
     "crates/zikaron-pack/src/sha256.rs",
     "crates/zikaron-pack/src/udif.rs",
     "crates/zikaron-pack/src/windows.rs",
     "crates/zikaron-pack/tests/a8_notices.rs",
+    "crates/zikaron-pack/tests/art.rs",
     "crates/zikaron-pack/tests/msi.rs",
+    "crates/zikaron-pack/tests/msidb.rs",
     "crates/zikaron-pack/tests/packaging.rs",
     "packaging/linux/build.sh",
     "packaging/linux/control",
@@ -8809,6 +8813,30 @@
      "name": "the_licence_summary_has_exactly_one_generator"
     },
     {
+     "path": "crates/zikaron-pack/tests/art.rs",
+     "name": "a_picture_laid_on_the_canvas_is_blended_by_its_alpha_and_cut_at_the_edge"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/art.rs",
+     "name": "a_png_the_reader_cannot_take_is_refused_by_name"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/art.rs",
+     "name": "the_dialog_picture_is_a_coloured_strip_with_the_icon_and_the_banner_is_white_with_the_icon_on_the_right"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/art.rs",
+     "name": "the_icons_are_read_to_their_pixels"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/art.rs",
+     "name": "the_strip_colour_is_the_icons_own_card"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/art.rs",
+     "name": "the_wizard_pictures_have_the_sizes_wix_asks_for_and_come_out_the_same_each_time"
+    },
+    {
      "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "a_shortcut_is_read_to_the_program_it_opens"
     },
@@ -8850,7 +8878,55 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "the_wizard_is_chinese_only_and_every_sentence_of_the_definition_comes_from_the_chinese_strings"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "without_an_installer_wix_is_never_called"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "a_file_that_is_not_a_whole_msi_is_refused_by_name"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "an_msi_built_here_is_read_back_table_by_table"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "stream_names_are_packed_as_windows_installer_packs_them"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "streams_above_and_below_the_mini_cutoff_are_read_whole"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "strings_are_read_by_the_databases_codepage_and_bytes_it_cannot_take_are_shown_not_guessed"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "the_chinese_strings_are_read_with_their_escapes"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "the_language_judge_passes_a_chinese_only_package_and_names_each_way_it_could_be_otherwise"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "the_options_page_judge_passes_the_wizard_as_it_is_made"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "the_options_page_judge_turns_red_on_each_way_the_wizard_could_go_wrong"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "the_summary_and_the_storages_of_a_package_are_read"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "the_wizard_pictures_cell_reads_the_two_bitmaps_from_the_package"
     },
     {
      "path": "crates/zikaron-pack/tests/packaging.rs",

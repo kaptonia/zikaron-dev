@@ -7,6 +7,10 @@ pub const FONT_LICENCES: &[&str] = &["crates/zikaron-ui/fonts/OFL-Inter.txt", "c
 
 pub const DEFINITION: &str = "packaging/windows/installer.wxs";
 
+pub const LOCALIZATION: &str = "packaging/windows/zh-CN.wxl";
+
+pub const CULTURE: &str = "zh-CN";
+
 pub const ICONS: &str = "packaging/icon/hicolor";
 
 pub const LICENCE: &str = "LICENSE.txt";
@@ -22,6 +26,14 @@ pub const UI_EXTENSION: &str = "WixToolset.UI.wixext";
 pub const ICON_SIDE_MOST: u32 = 256;
 
 pub const RECORD_VALUE: &str = "InstallDir";
+
+pub const PATH_PROPERTY: &str = "ADD_TO_PATH";
+
+pub const DESKTOP_PROPERTY: &str = "DESKTOP_SHORTCUT";
+
+pub const PATH_RECORD: &str = "OnPath";
+
+pub const DESKTOP_RECORD: &str = "OnDesktop";
 
 pub const ARCH: &str = "x86_64";
 
@@ -162,9 +174,12 @@ pub fn rtf(text: &str) -> String {
 pub struct Msi<'a> {
     pub own: &'a Own,
     pub definition: PathBuf,
+    pub localization: PathBuf,
     pub laid: PathBuf,
     pub icon: PathBuf,
     pub licence: PathBuf,
+    pub dialog: PathBuf,
+    pub banner: PathBuf,
     pub version: String,
     pub arch: &'static str,
     pub out: PathBuf,
@@ -189,15 +204,21 @@ pub fn defines(m: &Msi) -> Vec<(&'static str, String)> {
         ("LicenceFile", LICENCE.to_string()),
         ("NoticesFile", NOTICES.to_string()),
         ("RecordValue", RECORD_VALUE.to_string()),
+        ("PathProperty", PATH_PROPERTY.to_string()),
+        ("DesktopProperty", DESKTOP_PROPERTY.to_string()),
+        ("PathRecord", PATH_RECORD.to_string()),
+        ("DesktopRecord", DESKTOP_RECORD.to_string()),
         ("Version", m.version.clone()),
         ("Laid", m.laid.display().to_string()),
         ("Icon", m.icon.display().to_string()),
         ("LicenceRtf", m.licence.display().to_string()),
+        ("DialogBmp", m.dialog.display().to_string()),
+        ("BannerBmp", m.banner.display().to_string()),
     ]
 }
 
 pub fn wix_args(m: &Msi) -> Vec<String> {
-    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION, "-culture", CULTURE, "-loc", &m.localization.display().to_string()].iter().map(|s| s.to_string()).collect();
     for (k, v) in defines(m) {
         a.push("-d".into());
         a.push(format!("{k}={v}"));
@@ -207,8 +228,12 @@ pub fn wix_args(m: &Msi) -> Vec<String> {
     a
 }
 
+pub fn wix_tool() -> String {
+    std::env::var(WIX_VAR).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| WIX.to_string())
+}
+
 pub fn run_wix(args: &[String], root: &Path) -> Result<(), String> {
-    let wix = std::env::var(WIX_VAR).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| WIX.to_string());
+    let wix = wix_tool();
     let status = Command::new(&wix).args(args).current_dir(root).status().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!("{wix} not found: install WiX 5.0.2 and its UI extension, name it in {WIX_VAR}, or pass --no-msi")
@@ -253,8 +278,13 @@ pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, 
         let licence = std::fs::read_to_string(root.join("LICENSE")).map_err(|e| format!("LICENSE: {e}"))?;
         let rtf_at = work.join("licence.rtf");
         std::fs::write(&rtf_at, rtf(&licence)).map_err(|e| format!("{}: {e}", rtf_at.display()))?;
+        let (dialog, banner) = crate::art::wizard(&root.join(ICONS))?;
+        let dialog_at = work.join("dialog.bmp");
+        std::fs::write(&dialog_at, dialog).map_err(|e| format!("{}: {e}", dialog_at.display()))?;
+        let banner_at = work.join("banner.bmp");
+        std::fs::write(&banner_at, banner).map_err(|e| format!("{}: {e}", banner_at.display()))?;
         let at = out.join(msi_name(own, &checked));
-        let m = Msi { own, definition: root.join(DEFINITION), laid: laid.clone(), icon: icon_at, licence: rtf_at, version: checked.clone(), arch, out: at.clone() };
+        let m = Msi { own, definition: root.join(DEFINITION), localization: root.join(LOCALIZATION), laid: laid.clone(), icon: icon_at, licence: rtf_at, dialog: dialog_at, banner: banner_at, version: checked.clone(), arch, out: at.clone() };
         wix(&wix_args(&m))?;
         if !at.is_file() {
             return Err(format!("{} was not made", at.display()));

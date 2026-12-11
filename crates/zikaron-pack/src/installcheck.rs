@@ -1,4 +1,6 @@
+use crate::msidb::{self, Table};
 use crate::windows::{self, Made, Own};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -316,6 +318,7 @@ fn desktop_there(c: &mut Cell, machine: bool, own: &Own, dir: &str) {
     c.text("desktopItem", item.display().to_string());
     c.text("desktopItemTarget", target.clone());
     c.check("desktopItemThere", item.is_file());
+    c.check("desktopKeyThere", key(if machine { "HKLM" } else { "HKCU" }, own, windows::DESKTOP_RECORD));
     c.check("desktopItemOpensTheWindowProgram", same_dir(&target, &Path::new(dir).join(own.window_exe).display().to_string()));
     let other = desktop_item(!machine, own);
     c.text("otherDesktopItem", other.display().to_string());
@@ -328,6 +331,315 @@ fn desktop_none(c: &mut Cell, machine: bool, own: &Own) {
     c.text("desktopItem", item.display().to_string());
     c.check("desktopRead", Path::new(&desktop(machine)).is_dir());
     c.check("noDesktopItem", !item.exists());
+    c.check("noDesktopKey", !key(if machine { "HKLM" } else { "HKCU" }, own, windows::DESKTOP_RECORD));
+}
+
+pub const TABLES: &[&str] = &["Dialog", "Control", "CheckBox", "ControlEvent", "CustomAction", "InstallUISequence", "InstallExecuteSequence", "Condition", "Property", "Binary"];
+
+pub const DIALOG_PICTURE: &str = "WixUI_Bmp_Dialog";
+
+pub const BANNER_PICTURE: &str = "WixUI_Bmp_Banner";
+
+type Tables = BTreeMap<String, Table>;
+
+fn rows<'a>(t: &'a Tables, table: &str, names: &[&str]) -> Vec<Vec<&'a str>> {
+    t.get(table).map(|tb| tb.rows.iter().map(|r| tb.values(r, names)).collect()).unwrap_or_default()
+}
+
+fn events<'a>(t: &'a Tables, dialog: &str) -> Vec<(&'a str, &'a str, &'a str, &'a str)> {
+    rows(t, "ControlEvent", &["Dialog_", "Control_", "Event", "Argument", "Condition"]).into_iter().filter(|r| r[0] == dialog).map(|r| (r[1], r[2], r[3], r[4])).collect()
+}
+
+fn next_dialogs<'a>(t: &'a Tables, dialog: &str) -> Vec<&'a str> {
+    let mut v: Vec<&str> = events(t, dialog).into_iter().filter(|e| e.1 == "NewDialog").map(|e| e.2).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn reached<'a>(t: &'a Tables, from: &'a str, stop: &str) -> Vec<&'a str> {
+    let mut seen = vec![from];
+    let mut i = 0;
+    while i < seen.len() {
+        let d = seen[i];
+        i += 1;
+        if d == stop {
+            continue;
+        }
+        for n in next_dialogs(t, d) {
+            if !seen.contains(&n) {
+                seen.push(n);
+            }
+        }
+    }
+    seen
+}
+
+fn starts_install(t: &Tables, dialog: &str) -> Vec<String> {
+    events(t, dialog).into_iter().filter(|e| e.1 == "EndDialog" && e.2 == "Return").map(|e| e.0.to_string()).collect()
+}
+
+fn ui_action(t: &Tables, action: &str) -> bool {
+    rows(t, "InstallUISequence", &["Action"]).iter().any(|r| r[0] == action)
+}
+
+fn exec_action(t: &Tables, action: &str) -> bool {
+    rows(t, "InstallExecuteSequence", &["Action"]).iter().any(|r| r[0] == action)
+}
+
+pub fn options_page(t: &Tables, path_prop: &str, desktop_prop: &str) -> Cell {
+    let mut c = Cell::new("optionsPage");
+    let missing: Vec<String> = TABLES.iter().filter(|n| **n != "Binary" && !t.contains_key(**n)).map(|n| n.to_string()).collect();
+    c.list("tablesMissing", missing.clone());
+    c.check("tablesRead", missing.is_empty());
+    let boxes = rows(t, "Control", &["Dialog_", "Control", "Type", "Property"]);
+    let checkboxes: Vec<&Vec<&str>> = boxes.iter().filter(|r| r[2] == "CheckBox").collect();
+    let page = checkboxes.iter().find(|r| r[3] == path_prop).map(|r| r[0].to_string()).unwrap_or_default();
+    c.text("page", page.clone());
+    c.check("pageThere", !page.is_empty());
+    let on_page: Vec<String> = checkboxes.iter().filter(|r| r[0] == page).map(|r| format!("{}={}", r[1], r[3])).collect();
+    c.list("checkBoxes", on_page.clone());
+    let mut props: Vec<&str> = checkboxes.iter().filter(|r| r[0] == page).map(|r| r[3]).collect();
+    props.sort();
+    let mut want = vec![path_prop, desktop_prop];
+    want.sort();
+    c.check("exactlyTheTwoCheckBoxes", props == want);
+    let elsewhere: Vec<String> = checkboxes.iter().filter(|r| r[0] != page && (r[3] == path_prop || r[3] == desktop_prop)).map(|r| format!("{}.{}", r[0], r[1])).collect();
+    c.list("boundElsewhere", elsewhere.clone());
+    c.check("onlyThisPageSetsThem", elsewhere.is_empty());
+    let secure = rows(t, "Property", &["Property", "Value"]).into_iter().find(|r| r[0] == "SecureCustomProperties").map(|r| r[1].to_string()).unwrap_or_default();
+    c.check("bothSecure", [path_prop, desktop_prop].iter().all(|p| secure.split(';').any(|s| s == *p)));
+    let given: Vec<String> = rows(t, "Property", &["Property", "Value"]).into_iter().filter(|r| r[0] == path_prop || r[0] == desktop_prop).map(|r| format!("{}={}", r[0], r[1])).collect();
+    c.list("fixedValues", given.clone());
+    c.check("noFixedValue", given.is_empty());
+    let actions = rows(t, "CustomAction", &["Action", "Type", "Source", "Target"]);
+    let mut defaults = Vec::new();
+    let mut checked = true;
+    for prop in [path_prop, desktop_prop] {
+        let value = rows(t, "CheckBox", &["Property", "Value"]).into_iter().find(|r| r[0] == prop).map(|r| r[1].to_string()).unwrap_or_else(|| "1".to_string());
+        let set = actions.iter().find(|r| r[1].parse::<i64>().is_ok_and(|ty| ty & 63 == 51) && r[2] == prop && r[3] == value);
+        let name = set.map(|r| r[0].to_string()).unwrap_or_default();
+        defaults.push(format!("{prop}={value} by {name}"));
+        checked &= !name.is_empty() && ui_action(t, &name) && exec_action(t, &name);
+    }
+    c.list("defaults", defaults);
+    c.check("bothCheckedByDefault", checked);
+    let start = rows(t, "InstallUISequence", &["Action", "Condition"]).into_iter().find(|r| r[1] == "NOT Installed" && rows(t, "Dialog", &["Dialog"]).iter().any(|d| d[0] == r[0])).map(|r| r[0].to_string()).unwrap_or_default();
+    c.text("firstPage", start.clone());
+    let direct: Vec<String> = events(t, &start).into_iter().filter(|e| e.1 == "NewDialog" && e.2 == page).map(|e| e.0.to_string()).collect();
+    c.list("firstPageButtonsToThePage", direct.clone());
+    c.check("installLeadsToThePage", !page.is_empty() && !direct.is_empty());
+    let before = reached(t, &start, &page);
+    let routes: Vec<String> = before.iter().filter(|d| **d != start && **d != page && next_dialogs(t, d).contains(&page.as_str())).map(|d| d.to_string()).collect();
+    c.list("pagesBefore", before.iter().filter(|d| **d != page).map(|d| d.to_string()).collect());
+    c.list("advancedPagesToThePage", routes.clone());
+    c.check("advancedLeadsToThePage", !routes.is_empty());
+    let early: Vec<String> = before.iter().filter(|d| **d != page).flat_map(|d| starts_install(t, d).into_iter().map(move |ctl| format!("{d}.{ctl}"))).collect();
+    c.list("installWithoutThePage", early.clone());
+    c.check("noInstallBeforeThePage", early.is_empty());
+    let go = starts_install(t, &page);
+    c.list("pageInstallButtons", go.clone());
+    c.check("thePageStartsTheInstall", !go.is_empty());
+    let trees: Vec<String> = boxes.iter().filter(|r| r[2] == "SelectionTree").map(|r| format!("{}.{}", r[0], r[1])).collect();
+    c.list("featureTrees", trees.clone());
+    c.check("noFeatureTree", trees.is_empty());
+    let level = rows(t, "Property", &["Property", "Value"]).into_iter().find(|r| r[0] == "INSTALLLEVEL").and_then(|r| r[1].parse::<i64>().ok()).unwrap_or(1);
+    let conds = rows(t, "Condition", &["Feature_", "Level", "Condition"]);
+    let page_events = events(t, &page);
+    let mut drives = Vec::new();
+    let mut features = Vec::new();
+    let mut driven = !go.is_empty();
+    for prop in [path_prop, desktop_prop] {
+        let not = format!("NOT {prop}");
+        for ctl in &go {
+            let add: Vec<&str> = page_events.iter().filter(|e| e.0 == ctl && e.1 == "AddLocal" && e.3 == prop).map(|e| e.2).collect();
+            let remove: Vec<&str> = page_events.iter().filter(|e| e.0 == ctl && e.1 == "Remove" && e.3 == not).map(|e| e.2).collect();
+            let feature = add.first().copied().unwrap_or("");
+            drives.push(format!("{ctl}: {prop} adds {add:?}, clear removes {remove:?}"));
+            driven &= add.len() == 1 && remove == add;
+            if ctl == &go[0] {
+                features.push(feature.to_string());
+                let off = conds.iter().any(|r| r[0] == feature && r[1].parse::<i64>().is_ok_and(|l| l > level) && r[2] == not);
+                drives.push(format!("{feature}: off unless {prop}: {off}"));
+                driven &= off;
+            }
+        }
+    }
+    c.list("drives", drives);
+    c.check("boxesDriveTheirFeatures", driven && features.len() == 2 && features[0] != features[1] && features.iter().all(|f| !f.is_empty()));
+    c
+}
+
+pub fn wizard_pictures(msi: &[u8], t: &Tables, icons: &Path) -> Cell {
+    let mut c = Cell::new("wizardPictures");
+    let names: Vec<String> = rows(t, "Binary", &["Name"]).into_iter().map(|r| r[0].to_string()).collect();
+    c.list("binaries", names.clone());
+    let made = crate::art::wizard(icons);
+    c.check("madeFromTheIcons", made.is_ok());
+    let (dialog, banner) = made.unwrap_or_default();
+    let mut bitmaps = Vec::new();
+    for n in &names {
+        let data = msidb::stream(msi, &format!("Binary.{n}")).unwrap_or_default();
+        if data.starts_with(b"BM") {
+            bitmaps.push((n.clone(), data));
+        }
+    }
+    c.list("bitmaps", bitmaps.iter().map(|(n, d)| format!("{n} {:?} {} bytes", crate::art::bmp_side(d), d.len())).collect());
+    let get = |n: &str| bitmaps.iter().find(|(x, _)| x == n).map(|(_, d)| d.clone()).unwrap_or_default();
+    let (d, b) = (get(DIALOG_PICTURE), get(BANNER_PICTURE));
+    c.check("dialogPictureIsOurs", !d.is_empty() && d == dialog);
+    c.check("bannerPictureIsOurs", !b.is_empty() && b == banner);
+    c.check("dialogPictureSize", crate::art::bmp_side(&d).is_some_and(|(w, h, _)| (w, h) == crate::art::DIALOG));
+    c.check("bannerPictureSize", crate::art::bmp_side(&b).is_some_and(|(w, h, _)| (w, h) == crate::art::BANNER));
+    let others: Vec<String> = bitmaps.iter().filter(|(n, _)| n != DIALOG_PICTURE && n != BANNER_PICTURE).map(|(n, _)| n.clone()).collect();
+    c.list("otherBitmaps", others.clone());
+    c.check("noOtherBitmap", others.is_empty());
+    c
+}
+
+pub const CHINESE: u32 = 936;
+
+pub const CHINESE_LANGUAGE: &str = "2052";
+
+pub const OWN_TEXT: &[(&str, &str, &str)] = &[
+    ("OptionsDlg", "Title", "OptionsDlgTitle"),
+    ("OptionsDlg", "Description", "OptionsDlgDescription"),
+    ("OptionsDlg", "PathBox", "OptionsDlgPath"),
+    ("OptionsDlg", "DesktopBox", "OptionsDlgDesktop"),
+    ("WelcomeLicenceDlg", "DescriptionPerMachine", "WelcomeDescriptionPerMachine"),
+    ("WelcomeLicenceDlg", "DescriptionPerUser", "WelcomeDescriptionPerUser"),
+];
+
+pub const DOWNGRADE_TEXT: &str = "DowngradeRefused";
+
+pub const STOCK_TEXT: &[(&str, &str, &str)] = &[
+    ("WelcomeLicenceDlg", "Next", "下一步(&N)"),
+    ("WelcomeLicenceDlg", "Advanced", "高级(&D)"),
+    ("OptionsDlg", "Install", "安装(&I)"),
+    ("InstallScopeDlg", "Title", "{\\WixUI_Font_Title}安装范围"),
+    ("VerifyReadyDlg", "InstallTitle", "{\\WixUI_Font_Title}已准备好安装 [ProductName]"),
+];
+
+pub fn unescape(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let Some(end) = tail.find(';') else {
+            out.push_str(tail);
+            return out;
+        };
+        let entity = &tail[1..end];
+        let ch = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity.strip_prefix("#x").and_then(|h| u32::from_str_radix(h, 16).ok()).or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok())).and_then(char::from_u32),
+        };
+        match ch {
+            Some(c) => {
+                out.push(c);
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn attribute(element: &str, name: &str) -> Option<String> {
+    let key = format!(" {name}=\"");
+    let at = element.find(&key)? + key.len();
+    let end = element[at..].find('"')?;
+    Some(unescape(&element[at..at + end]))
+}
+
+pub fn localization(wxl: &str) -> Vec<(String, String)> {
+    wxl.split("<String ").skip(1).filter_map(|e| {
+        let e = &e[..e.find("/>").or_else(|| e.find('>'))?];
+        Some((attribute(&format!(" {e}"), "Id")?, attribute(&format!(" {e}"), "Value")?))
+    }).collect()
+}
+
+fn element_with_id<'a>(xml: &'a str, tag: &str, id: &str) -> Option<&'a str> {
+    let open = format!("<{tag} ");
+    let mut from = 0;
+    while let Some(i) = xml[from..].find(&open) {
+        let start = from + i;
+        let head_end = start + xml[start..].find('>')?;
+        let head = &xml[start..=head_end];
+        if attribute(head, "Id").as_deref() == Some(id) {
+            let end = if head.ends_with("/>") { head_end + 1 } else { xml[start..].find(&format!("</{tag}>")).map(|e| start + e).unwrap_or(head_end + 1) };
+            return Some(&xml[start..end]);
+        }
+        from = head_end + 1;
+    }
+    None
+}
+
+pub fn control_text(decompiled: &str, dialog: &str, control: &str) -> Option<String> {
+    let d = element_with_id(decompiled, "Dialog", dialog)?;
+    let c = element_with_id(d, "Control", control)?;
+    let head = &c[..=c.find('>')?];
+    attribute(head, "Text").or_else(|| {
+        let at = c.find("<Text>")? + "<Text>".len();
+        let end = c[at..].find("</Text>")?;
+        Some(unescape(&c[at..at + end]))
+    })
+}
+
+pub fn wizard_language(t: &Tables, codepage: u32, summary: &msidb::Summary, storages: &[String], decompiled: &str, wxl: &str) -> Cell {
+    let mut c = Cell::new("wizardLanguage");
+    c.int("databaseCodepage", i64::from(codepage));
+    c.check("databaseIsChinese", codepage == CHINESE);
+    c.int("summaryCodepage", summary.codepage.unwrap_or(0));
+    c.check("summaryIsChinese", summary.codepage == Some(i64::from(CHINESE)));
+    let template = summary.template.clone().unwrap_or_default();
+    c.text("template", template.clone());
+    let languages: Vec<String> = template.split_once(';').map(|(_, l)| l.split(',').map(str::to_string).collect()).unwrap_or_default();
+    c.list("languages", languages.clone());
+    c.check("onlyChinese", languages == [CHINESE_LANGUAGE]);
+    let product = rows(t, "Property", &["Property", "Value"]).into_iter().find(|r| r[0] == "ProductLanguage").map(|r| r[1].to_string()).unwrap_or_default();
+    c.text("productLanguage", product.clone());
+    c.check("productLanguageIsChinese", product == CHINESE_LANGUAGE);
+    c.list("storages", storages.to_vec());
+    c.check("noTransforms", storages.is_empty());
+    let own = localization(wxl);
+    let value = |id: &str| own.iter().find(|(k, _)| k == id).map(|(_, v)| v.clone());
+    let mut read = Vec::new();
+    let mut same = !decompiled.is_empty();
+    for (dialog, control, id) in OWN_TEXT {
+        let want = value(id);
+        let got = control_text(decompiled, dialog, control);
+        read.push(format!("{dialog}.{control}: {}", got.clone().unwrap_or_default()));
+        same &= want.is_some() && got == want;
+    }
+    c.list("ownText", read);
+    c.check("ownTextIsTheChineseWritten", same);
+    let downgrade = value(DOWNGRADE_TEXT).unwrap_or_default();
+    c.text("downgradeText", downgrade.clone());
+    c.check("downgradeTextInThePackage", !downgrade.is_empty() && unescape(decompiled).contains(&downgrade));
+    let mut stock = Vec::new();
+    let mut chinese = !decompiled.is_empty();
+    for (dialog, control, want) in STOCK_TEXT {
+        let got = control_text(decompiled, dialog, control);
+        stock.push(format!("{dialog}.{control}: {}", got.clone().unwrap_or_default()));
+        chinese &= got.as_deref() == Some(*want);
+    }
+    c.list("stockText", stock);
+    c.check("stockPagesAreChinese", chinese);
+    c
+}
+
+fn key(side: &str, own: &Own, name: &str) -> bool {
+    read(&format!(r"{side}\{}", own.registry), name).is_some()
 }
 
 pub fn run(root: &Path, dist: &Path, out: &Path, own: &Own) -> Result<Vec<Cell>, String> {
@@ -373,6 +685,29 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.check("none", hits.is_empty());
     cells.push(c);
 
+    match msidb::read(&bytes, TABLES) {
+        Ok(tables) => {
+            cells.push(options_page(&tables, windows::PATH_PROPERTY, windows::DESKTOP_PROPERTY));
+            cells.push(wizard_pictures(&bytes, &tables, &root.join(windows::ICONS)));
+            let decompiled_at = work.join("decompiled.wxs");
+            let ran = Command::new(windows::wix_tool()).args(["msi", "decompile"]).arg(msi).arg("-o").arg(&decompiled_at).status();
+            let decompiled = std::fs::read_to_string(&decompiled_at).unwrap_or_default();
+            let _ = std::fs::copy(&decompiled_at, out.join("decompiled.wxs"));
+            let wxl = std::fs::read_to_string(root.join(windows::LOCALIZATION)).unwrap_or_default();
+            let mut c = wizard_language(&tables, msidb::codepage(&bytes).unwrap_or(0), &msidb::summary(&bytes).unwrap_or_default(), &msidb::storages(&bytes).unwrap_or_default(), &decompiled, &wxl);
+            c.text("decompile", format!("{ran:?}"));
+            cells.push(c);
+        }
+        Err(why) => {
+            for name in ["optionsPage", "wizardPictures", "wizardLanguage"] {
+                let mut c = Cell::new(name);
+                c.text("unread", why.clone());
+                c.check("tablesRead", false);
+                cells.push(c);
+            }
+        }
+    }
+
     let data = Path::new(&env("LOCALAPPDATA")).join(own.data);
     let marker = data.join(MARKER);
     let made_data = !data.exists();
@@ -398,6 +733,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.text("machinePath", mp.clone());
     c.check("onMachinePath", on_path(&mp, &rec));
     c.check("notOnUserPath", !on_path(&up, &rec));
+    c.check("pathKeyThere", key("HKLM", own, windows::PATH_RECORD));
     let item = menu_item(&env("ProgramData"), own);
     c.text("menuItem", item.display().to_string());
     c.check("menuItemThere", item.is_file());
@@ -467,6 +803,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.text("userPath", up.clone());
     c.check("onUserPath", on_path(&up, &rec));
     c.check("notOnMachinePath", !on_path(&mp, &rec));
+    c.check("pathKeyThere", key("HKCU", own, windows::PATH_RECORD));
     let item = menu_item(&env("APPDATA"), own);
     c.text("menuItem", item.display().to_string());
     c.check("menuItemThere", item.is_file());
@@ -488,8 +825,11 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.check("dataKept", marker.is_file());
     cells.push(c);
 
+    let path_off = format!("{}=0", windows::PATH_PROPERTY);
+    let desktop_off = format!("{}=0", windows::DESKTOP_PROPERTY);
+
     let mut c = Cell::new("withoutPathInstall");
-    let code = msiexec(&["/i", &msi_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1", "ADDLOCAL=Program"], &log("without-path-install"));
+    let code = msiexec(&["/i", &msi_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1", &path_off], &log("without-path-install"));
     c.int("exit", i64::from(code));
     c.check("installed", installed(code));
     let rec = record("HKCU", own).unwrap_or_default();
@@ -500,10 +840,30 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.text("machinePath", mp.clone());
     c.check("offUserPath", !on_path(&up, &rec));
     c.check("offMachinePath", !on_path(&mp, &rec));
+    c.check("noPathKey", !key("HKCU", own, windows::PATH_RECORD));
+    desktop_there(&mut c, false, own, &rec);
+    cells.push(c);
+
+    let mut c = Cell::new("withoutPathUpgrade");
+    let code = msiexec(&["/i", &higher_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1"], &log("without-path-upgrade"));
+    c.int("exit", i64::from(code));
+    c.check("installed", installed(code));
+    let listed = products(own);
+    c.list("listedVersions", listed.clone());
+    c.check("onlyTheHigherListed", listed == [windows::version_text(hi)]);
+    let rec = record("HKCU", own).unwrap_or_default();
+    c.text("userRecord", rec.clone());
+    laid_in(&mut c, own, &rec);
+    let (mp, up) = paths_now();
+    c.text("userPath", up.clone());
+    c.check("stillOffUserPath", !on_path(&up, &rec));
+    c.check("stillOffMachinePath", !on_path(&mp, &rec));
+    c.check("noPathKey", !key("HKCU", own, windows::PATH_RECORD));
+    desktop_there(&mut c, false, own, &rec);
     cells.push(c);
 
     let mut c = Cell::new("withoutPathRemove");
-    let code = msiexec(&["/x", &msi_s, "/qn", "/norestart"], &log("without-path-remove"));
+    let code = msiexec(&["/x", &higher_s, "/qn", "/norestart"], &log("without-path-remove"));
     c.int("exit", i64::from(code));
     c.check("removed", installed(code));
     c.check("folderGone", !rec.is_empty() && !Path::new(&rec).exists());
@@ -512,10 +872,11 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     let (mp, up) = paths_now();
     c.check("offUserPath", !on_path(&up, &rec));
     c.check("offMachinePath", !on_path(&mp, &rec));
+    desktop_none(&mut c, false, own);
     cells.push(c);
 
     let mut c = Cell::new("withoutDesktopInstall");
-    let code = msiexec(&["/i", &msi_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1", "ADDLOCAL=Program,OnPath"], &log("without-desktop-install"));
+    let code = msiexec(&["/i", &msi_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1", &desktop_off], &log("without-desktop-install"));
     c.int("exit", i64::from(code));
     c.check("installed", installed(code));
     let rec = record("HKCU", own).unwrap_or_default();
@@ -523,6 +884,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.check("recordIsTheCommandLinesFolder", !rec.is_empty() && Path::new(&rec).join(own.cli_exe).is_file());
     let (_, up) = paths_now();
     c.check("onUserPath", on_path(&up, &rec));
+    c.check("pathKeyThere", key("HKCU", own, windows::PATH_RECORD));
     desktop_none(&mut c, false, own);
     cells.push(c);
 
@@ -538,6 +900,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     laid_in(&mut c, own, &rec);
     let (_, up) = paths_now();
     c.check("stillOnUserPath", on_path(&up, &rec));
+    c.check("pathKeyThere", key("HKCU", own, windows::PATH_RECORD));
     desktop_none(&mut c, false, own);
     cells.push(c);
 
@@ -550,6 +913,34 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.check("listedNone", products(own).is_empty());
     let (_, up) = paths_now();
     c.check("offUserPath", !on_path(&up, &rec));
+    desktop_none(&mut c, false, own);
+    cells.push(c);
+
+    let mut c = Cell::new("neitherInstall");
+    let code = msiexec(&["/i", &msi_s, "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1", &path_off, &desktop_off], &log("neither-install"));
+    c.int("exit", i64::from(code));
+    c.check("installed", installed(code));
+    let rec = record("HKCU", own).unwrap_or_default();
+    c.text("userRecord", rec.clone());
+    laid_in(&mut c, own, &rec);
+    let item = menu_item(&env("APPDATA"), own);
+    c.text("menuItem", item.display().to_string());
+    c.check("menuItemThere", item.is_file());
+    let (mp, up) = paths_now();
+    c.check("offUserPath", !on_path(&up, &rec));
+    c.check("offMachinePath", !on_path(&mp, &rec));
+    c.check("noPathKey", !key("HKCU", own, windows::PATH_RECORD));
+    desktop_none(&mut c, false, own);
+    cells.push(c);
+
+    let mut c = Cell::new("neitherRemove");
+    let code = msiexec(&["/x", &msi_s, "/qn", "/norestart"], &log("neither-remove"));
+    c.int("exit", i64::from(code));
+    c.check("removed", installed(code));
+    c.check("folderGone", !rec.is_empty() && !Path::new(&rec).exists());
+    c.check("recordGone", record("HKCU", own).is_none());
+    c.check("listedNone", products(own).is_empty());
+    c.check("menuItemGone", !menu_item(&env("APPDATA"), own).exists());
     desktop_none(&mut c, false, own);
     cells.push(c);
 

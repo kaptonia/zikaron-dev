@@ -98,8 +98,13 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
     let at = laid("args");
     let out = at.parent().expect("out").to_path_buf();
     let mut seen: Vec<Vec<String>> = Vec::new();
+    let mut pictures: Vec<Vec<u8>> = Vec::new();
     let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, true, &mut |a| {
         seen.push(a.to_vec());
+        for k in ["DialogBmp=", "BannerBmp="] {
+            let p = a.iter().find_map(|x| x.strip_prefix(k)).ok_or_else(|| k.to_string())?;
+            pictures.push(std::fs::read(p).map_err(|e| e.to_string())?);
+        }
         let o = a.iter().position(|x| x == "-o").map(|i| a[i + 1].clone()).expect("-o");
         std::fs::write(&o, b"msi").map_err(|e| e.to_string())
     })
@@ -113,6 +118,7 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
     assert!(root().join(w::DEFINITION).is_file());
     let after = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].as_str());
     assert_eq!((after("-arch"), after("-pdbtype"), after("-ext"), after("-o")), (Some("x64"), Some("none"), Some(w::UI_EXTENSION), Some(msi.to_str().expect("utf-8"))));
+    assert_eq!((after("-culture"), after("-loc").map(PathBuf::from)), (Some(w::CULTURE), Some(root().join(w::LOCALIZATION))));
     let defined: Vec<(String, String)> = a.windows(2).filter(|p| p[0] == "-d").filter_map(|p| p[1].split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))).collect();
     let value = |k: &str| defined.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
     for (k, v) in [
@@ -132,6 +138,10 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
         ("LicenceFile", w::LICENCE),
         ("NoticesFile", w::NOTICES),
         ("RecordValue", w::RECORD_VALUE),
+        ("PathProperty", w::PATH_PROPERTY),
+        ("DesktopProperty", w::DESKTOP_PROPERTY),
+        ("PathRecord", w::PATH_RECORD),
+        ("DesktopRecord", w::DESKTOP_RECORD),
         ("Version", "0.2.2"),
     ] {
         assert_eq!(value(k), Some(v), "{k}");
@@ -139,6 +149,9 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
     assert_eq!(value("Laid").map(PathBuf::from), Some(at.clone()), "the installer is made of the one laid folder");
     assert!(value("Icon").is_some_and(|p| p.ends_with("icon.ico")) && value("LicenceRtf").is_some_and(|p| p.ends_with("licence.rtf")));
     assert!(!Path::new(value("Icon").unwrap_or("")).exists(), "the icon and the RTF are made for the build and gone after it");
+    let (dialog, banner) = zikaron_pack::art::wizard(&root().join(w::ICONS)).expect("pictures");
+    assert_eq!(pictures, vec![dialog, banner], "the wizard's two pictures are the ones made from this product's icons");
+    assert!(value("DialogBmp").is_some_and(|p| !Path::new(p).exists()) && value("BannerBmp").is_some_and(|p| !Path::new(p).exists()));
     let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
     let mut used: Vec<String> = definition.split("$(var.").skip(1).filter_map(|r| r.split(')').next()).map(str::to_string).collect();
     used.sort();
@@ -185,8 +198,11 @@ fn the_installers_architecture_is_the_targets_and_a_machine_install_goes_to_the_
     }
     let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
     assert!(definition.contains(r#"<StandardDirectory Id="ProgramFiles64Folder">"#));
-    let set = definition.lines().find(|l| l.contains(r#"<SetProperty Id="WixPerMachineFolder""#)).expect("the per-machine folder is set by the definition");
-    assert!(set.contains(r#"Value="[ProgramFiles64Folder][ApplicationFolderName]""#) && set.contains(r#"Before="WixSetPerMachineFolder""#), "{set}");
+    let set = definition.lines().find(|l| l.contains(r#"<CustomAction Id="WixSetDefaultPerMachineFolder""#)).expect("the per-machine folder is set by the definition");
+    assert!(set.contains(r#"Value="[ProgramFiles64Folder][ApplicationFolderName]""#), "{set}");
+    for step in [r#"<Custom Action="WixSetDefaultPerMachineFolder" After="WixSetDefaultPerUserFolder" />"#, r#"<Custom Action="WixSetPerMachineFolder" After="WixSetPerUserFolder""#] {
+        assert_eq!(definition.matches(step).count(), 2, "{step} in both sequences");
+    }
     assert!(!definition.contains("[ProgramFilesFolder]"));
 }
 
@@ -292,4 +308,56 @@ fn the_data_folder_kept_through_removal_is_the_one_the_platform_keeps_data_in() 
     let platform = std::fs::read_to_string(root().join("crates/zikaron-os/src/windows.rs")).expect("platform");
     let named = platform.lines().find_map(|l| l.trim().strip_prefix("const APP_FOLDER: &str = \"").and_then(|r| r.strip_suffix("\";"))).expect("the platform's data folder");
     assert_eq!(named, WINDOWS.data);
+}
+
+const STOCK_STRINGS: &[&str] = &[
+    "AdvancedWelcomeEulaDlgAdvanced",
+    "AdvancedWelcomeEulaDlgBannerBitmap",
+    "AdvancedWelcomeEulaDlgInstall",
+    "AdvancedWelcomeEulaDlgTitle",
+    "AdvancedWelcomeEulaDlg_Title",
+    "Advanced_Font_Bigger_Size",
+    "Advanced_Font_Emphasized_Size",
+    "Advanced_Font_FaceName",
+    "Advanced_Font_Normal_Size",
+    "Advanced_Font_Title_Size",
+    "InstallScopeDlgBannerBitmap",
+    "InstallScopeDlg_Title",
+    "WelcomeEulaDlgLicenseAcceptedCheckBox",
+    "WixUIBack",
+    "WixUICancel",
+    "WixUINext",
+    "WixUIPrint",
+];
+
+#[test]
+fn the_wizard_is_chinese_only_and_every_sentence_of_the_definition_comes_from_the_chinese_strings() {
+    use zikaron_pack::installcheck::{localization, CHINESE, OWN_TEXT, DOWNGRADE_TEXT};
+    let wxl = std::fs::read_to_string(root().join(w::LOCALIZATION)).expect("localization");
+    assert!(wxl.contains(&format!("Culture=\"{}\"", w::CULTURE)) && wxl.contains(&format!("Codepage=\"{CHINESE}\"")));
+    let own = localization(&wxl);
+    let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
+    let mut used: Vec<String> = definition.split("!(loc.").skip(1).filter_map(|r| r.split(')').next()).map(str::to_string).collect();
+    used.sort();
+    used.dedup();
+    for id in &used {
+        let ours = own.iter().any(|(k, _)| k == id);
+        assert!(ours || STOCK_STRINGS.contains(&id.as_str()), "{id} is neither ours nor the interface's");
+    }
+    for (_, _, id) in OWN_TEXT.iter() {
+        assert!(used.iter().any(|u| u == id), "{id} is shown");
+    }
+    assert!(used.iter().any(|u| u == DOWNGRADE_TEXT));
+    let ids: Vec<&str> = own.iter().map(|(k, _)| k.as_str()).collect();
+    for id in &ids {
+        assert!(used.iter().any(|u| u == id), "{id} is written and not used");
+    }
+    for (id, v) in &own {
+        assert!(v.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)), "{id} is Chinese: {v}");
+    }
+    for attr in ["Text=\"", "Title=\"", "Description=\"", "DowngradeErrorMessage=\""] {
+        for v in definition.split(attr).skip(1).filter_map(|r| r.split('"').next()) {
+            assert!(v.starts_with("!(loc.") || v.starts_with("$(var.") || v.starts_with("[") || v.is_empty(), "{attr}{v} is written in the definition, not taken from the strings");
+        }
+    }
 }
