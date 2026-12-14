@@ -314,7 +314,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `--as`: `file` (default) or `folder`.
 - `--kit`: a record package (`kit-verify` through a home: also an address); `publish-check` the local kit.
 - `--originals`: `none` (`kit-export`), `all` (`grant-package`).
-- `--originals-to`: an existing folder for originals taken out.
+- `--originals-to`: an existing folder for originals taken out; a kit only (a single record file or a ledger folder: `E_ARGS`, exit 2).
 - `--package`: a grant package to verify.
 - `--yes`: the word `yes`.
 - `--to-key`: a public key to seal a package to.

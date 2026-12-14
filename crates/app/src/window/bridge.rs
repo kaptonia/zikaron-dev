@@ -13,8 +13,12 @@ fn targets_said(s: &crate::settings::Settings, from: u64) -> String {
 }
 
 fn state_said(s: &crate::settings::Settings, r: &Row) -> String {
-    if let Some(why) = &r.unread {
-        return fill1(Key::BridgeUnreadNow, why);
+    if let Some(f) = &r.unread {
+        let why = match f.which() {
+            Some(crate::fault::Known::BridgeUnread) => f.shown(),
+            _ => f.line(),
+        };
+        return fill1(Key::BridgeUnreadNow, &why);
     }
     let to = chain_name(s, r.flow.to);
     match r.state {
@@ -62,6 +66,7 @@ impl Win {
             let here = s.chain(to).is_some();
             let (title, why) = match g {
                 Gate::NotHome { .. } if !here => (fill1(Key::BridgeKeyNone, super::own::GAS_UNIT), fill1(Key::BridgeAddFirst, &targets_said(s, chain))),
+                Gate::Unread { why, .. } => (fill2(Key::BridgeKey, super::own::GAS_UNIT, &chain_name(s, to)), why.line()),
                 _ => (fill2(Key::BridgeKey, super::own::GAS_UNIT, &chain_name(s, to)), g.refusal().map(|f| f.human().to_string()).unwrap_or_default()),
             };
             let open = matches!(g, Gate::Open { .. }) && !busy;
@@ -71,7 +76,10 @@ impl Win {
             }
         }
         let rows = shown.on(chain);
-        let lines = self.bridge_lines(&rows);
+        let mut lines = self.bridge_lines(&rows);
+        if let (Err(why), false) = (&shown.rows, shown.gates_on(chain).is_empty()) {
+            lines.push(crate::ethbridge::Line { id: String::new(), head: fill1(Key::BridgeUnreadNow, &why.line()), sub: String::new(), warn: true, late: false });
+        }
         if let Some(i) = super::ethbridge::flow_lines(ui, f, chain, &lines, t(Key::BridgeCopyTx)) {
             if let Some(r) = rows.get(i) {
                 ui.ctx().copy_text(r.tx());
@@ -112,7 +120,9 @@ impl Win {
     pub(super) fn bridge_shows(&self, f: &crate::fault::Fault) -> bool {
         let ux = &self.ux;
         let own = |k| self.shell.failed.get(&k) == Some(f);
-        ux.bridge_sheet.is_some() && (ux.bridge_acting || ux.bridge_trouble.as_ref() == Some(f) || own(crate::task::Kind::BridgeTrial) || own(crate::task::Kind::BridgeSend))
+        let trial = crate::task::Kind::BridgeTrial;
+        let dropped = own(trial) && ux.bridge_dropped == Some(self.shell.tasks.landings(trial));
+        dropped || (ux.bridge_sheet.is_some() && (ux.bridge_acting || ux.bridge_trouble.as_ref() == Some(f) || own(trial) || own(crate::task::Kind::BridgeSend)))
     }
 
     fn bridge_try(&mut self, amount: Amount) {
@@ -240,8 +250,7 @@ impl Win {
             },
         );
         if (back || out.esc) && !busy {
-            self.ux.bridge_sheet = None;
-            self.ux.bridge_trying = None;
+            self.bridge_close();
             return;
         }
         if let Some(x) = self.ux.bridge_sheet.as_mut() {
@@ -282,6 +291,13 @@ impl Win {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn bridge_close(&mut self) {
+        if let Some((_, stamp)) = self.ux.bridge_trying.take() {
+            self.ux.bridge_dropped = Some(stamp + 1);
+        }
+        self.ux.bridge_sheet = None;
     }
 
     pub(super) fn bridge_open(&mut self, from: u64, to: u64) {

@@ -4704,6 +4704,8 @@ mod r34b7;
 mod r34n10;
 #[path = "checks_more/update_turn.rs"]
 mod update_turn;
+#[path = "checks_more/lang_turn.rs"]
+mod lang_turn;
 
 #[test]
 fn a_broken_way_is_said_in_the_desktops_words_with_machine_evidence() {

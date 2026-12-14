@@ -531,7 +531,7 @@ pub(crate) fn barred(b: book::Barred, entry_id: &str) -> Answer {
             ],
         )
         .telling(out::pick(
-            "所给之钥写的条目不算这本账的(它不在这本账的世系里),没有写;用这本账的现行钥".to_string(),
+            "所给密钥写入的条目不计入此账本(该密钥不在此账本的世系中),未写入;请使用此账本的现行钥".to_string(),
             "Entries signed by the key given would not count for this ledger (it is outside the ledger's lineage); nothing was written. Use the ledger's key in office".to_string(),
         )),
     }
@@ -1881,6 +1881,9 @@ pub(crate) fn kit_verify(a: &Args) -> Answer {
     if zikaron_glue::doorverbs::is_address(&a.need("kit")) && a.one("originals-to").is_some() {
         out::misuse(Reason::Args, out::Subject::flag("originals-to"), out::Said::AddressNoOriginals);
     }
+    if zikaron_glue::recordcheck::loose_at(&a.need("kit")) && a.one("originals-to").is_some() {
+        out::misuse(Reason::Args, out::Subject::flag("originals-to"), out::Said::LooseNoOriginals);
+    }
     if let Some(answer) = crate::deskport::home_or_refused(a) {
         return answer;
     }
@@ -1899,11 +1902,7 @@ pub(crate) fn kit_verify(a: &Args) -> Answer {
         return out::denied(Reason::NotARecord, vec![(Key::Detail, s(&p.display().to_string()))]).telling(out::Said::NotARecord.text().to_string());
     }
     if opened.is_none() && !zikaron_glue::doorverbs::is_address(&at) && !zikaron_glue::container::is_container_at(p) && !p.join(zikaron_glue::names::MANIFEST).is_file() {
-        let answer = loose_entries(p, fragment.as_ref());
-        return match a.one("originals-to") {
-            Some(to) => originals_to(answer, p, std::path::Path::new(&to)),
-            None => answer,
-        };
+        return loose_entries(p, fragment.as_ref());
     }
     let unpacked = if zikaron_glue::container::is_container_at(p) {
         match zikaron_glue::read::unpack(p) {
@@ -2080,12 +2079,16 @@ pub(crate) fn entries_answer(entries: u64, rejected: &[zikaron_glue::door::Rejec
     if !unanswered.is_empty() {
         members.push((Key::Unanswered, Value::Arr(unanswered.iter().map(|x| s(x)).collect())));
     }
-    if !rejected.is_empty() || rows.iter().any(|r| r.chain == OnChain::NotAnchored) {
-        out::denied(Reason::Records, members).telling(out::Said::EntriesNotAll.text().to_string())
-    } else if rows.iter().all(|r| matches!(r.chain, OnChain::Anchored { .. })) {
+    concluded(!rejected.is_empty(), rows.iter().all(|r| matches!(r.chain, OnChain::Anchored { .. })), members, out::Said::EntriesNotAll)
+}
+
+fn concluded(refused: bool, settled: bool, members: Vec<(Key, Value)>, said: out::Said) -> Answer {
+    if refused {
+        out::denied(Reason::Records, members).telling(said.text().to_string())
+    } else if settled {
         out::affirmed(members)
     } else {
-        out::partial(Reason::Records, members).telling(out::Said::EntriesNotAll.text().to_string())
+        out::partial(Reason::Records, members).telling(said.text().to_string())
     }
 }
 
@@ -2121,13 +2124,7 @@ pub(crate) fn records_answer(kit_id: &str, entries: u64, rows: &[zikaron_glue::d
     if !unanswered.is_empty() {
         members.push((Key::Unanswered, Value::Arr(unanswered.iter().map(|x| s(x)).collect())));
     }
-    if rows.iter().any(|r| r.original == Original::Mismatch) {
-        out::denied(Reason::Records, members).telling(out::Said::RecordsNotAll.text().to_string())
-    } else if rows.iter().all(|r| r.original == Original::Match && matches!(r.chain, OnChain::Anchored { .. })) {
-        out::affirmed(members)
-    } else {
-        out::partial(Reason::Records, members).telling(out::Said::RecordsNotAll.text().to_string())
-    }
+    concluded(rows.iter().any(|r| r.original == Original::Mismatch), rows.iter().all(|r| r.original == Original::Match && matches!(r.chain, OnChain::Anchored { .. })), members, out::Said::RecordsNotAll)
 }
 
 pub(crate) fn with_taken(records: Answer, names: &[String], to: &str) -> Answer {

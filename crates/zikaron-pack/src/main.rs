@@ -51,6 +51,31 @@ fn run(args: &[String]) -> Result<String, String> {
             write(&out, text.as_bytes())?;
             Ok(format!("notices: {} crates for {target} written to {out}", text.lines().take_while(|l| !l.trim().is_empty()).count()))
         }
+        Some("own-licences") => {
+            let (mut into, mut page) = (None, None);
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                let v = it.next().ok_or_else(|| format!("{a} wants a value"))?;
+                match a.as_str() {
+                    "--into" => into = Some(PathBuf::from(v)),
+                    "--page" => page = Some(v.clone()),
+                    other => return Err(format!("unknown argument {other}")),
+                }
+            }
+            if into.is_none() && page.is_none() {
+                return Err("usage: own-licences [--into <folder>] [--page <file>]".into());
+            }
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let names = zikaron_pack::own::LICENCES;
+            let parts = zikaron_pack::notices::own_licences(&root, names)?;
+            if let Some(d) = &into {
+                zikaron_pack::notices::lay_own_licences(&root, names, d)?;
+            }
+            if let Some(p) = &page {
+                write(p, zikaron_pack::notices::own_licence_page(&parts).as_bytes())?;
+            }
+            Ok(format!("own licences: {}", names.join(", ")))
+        }
         Some("hfs-owners") => {
             let [_, img, flag, epoch] = args else { return Err("usage: hfs-owners <image> --epoch <seconds>".into()) };
             if flag != "--epoch" {

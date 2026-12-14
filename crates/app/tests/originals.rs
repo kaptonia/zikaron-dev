@@ -372,11 +372,41 @@ fn a_single_record_file_and_a_ledger_folder_are_answered_entry_by_entry() {
     assert_eq!(turned, vec![bad.display().to_string()], "{out}");
     let to = w.0.join("取出");
     std::fs::create_dir_all(&to).expect("a folder");
-    let (code, out, _) = run(&w.0, &["kit-verify", "--kit", &one.display().to_string(), "--originals-to", &to.display().to_string()]);
-    assert_eq!((code, member(&out, "reason").as_str().map(str::to_string)), (1, Some("E_KIT".to_string())), "no originals in a record file: {out}");
-    assert!(listing(&to).is_empty());
+    for given in [&one, &ledger] {
+        let (code, out, err) = run(&w.0, &["kit-verify", "--kit", &given.display().to_string(), "--originals-to", &to.display().to_string()]);
+        assert_eq!(code, 2, "guards a record file or a ledger folder given a place for originals refused as misuse; victim: one who reads the entries' answer as the originals' {}: {out} {err}", given.display());
+        assert!(err.starts_with("E_ARGS --originals-to"), "{err}");
+        assert!(out.trim().is_empty(), "no entry read: {out}");
+        assert!(listing(&to).is_empty());
+    }
     let empty = w.0.join("空");
     std::fs::create_dir_all(&empty).expect("a folder");
     let (code, out, _) = run(&w.0, &["kit-verify", "--kit", &empty.display().to_string()]);
     assert_eq!((code, member(&out, "reason").as_str().map(str::to_string)), (1, Some("E_NOT_A_RECORD".to_string())), "an empty folder is no record: {out}");
+}
+
+#[test]
+fn one_ledger_given_as_a_folder_or_inside_a_kit_reaches_one_conclusion() {
+    let w = scratch("one-conclusion");
+    let items = entries(&[hex(b"one work"), hex(b"another work")]);
+    let ledger = w.0.join("账本");
+    for b in &items {
+        entry_at(&ledger, b);
+    }
+    let kit = w.0.join("记录包");
+    zikaron_glue::pack::export_as(&kit, zikaron_glue::pack::Bundle { entries: items.clone(), note: String::new(), ..Default::default() }, zikaron_glue::pack::Form::Folder).expect("exports");
+    let fragment = Value::Obj(vec![("anchors".into(), Value::Arr(Vec::new())), ("basis".into(), Value::Obj(vec![("chains".into(), Value::Arr(Vec::new()))]))]);
+    std::fs::write(w.0.join("reading.json"), zikaron::json::canon_bytes(&Value::Obj(vec![("fragment".into(), fragment)]))).expect("write");
+    let anchored = |out: &str| -> Vec<String> {
+        let mut v: Vec<String> = rows(out).into_iter().map(|(_, on)| on).collect();
+        v.sort();
+        v
+    };
+    let (kc, ko, _) = run(&w.0, &["kit-verify", "--kit", &kit.display().to_string(), "--fragment", "reading.json"]);
+    let (lc, lo, _) = run(&w.0, &["kit-verify", "--kit", &ledger.display().to_string(), "--fragment", "reading.json"]);
+    assert!(!anchored(&ko).is_empty() && anchored(&ko).iter().all(|on| on == "notAnchored"), "a chain reading that holds none of them: {ko}");
+    assert!(!anchored(&lo).is_empty() && anchored(&lo).iter().all(|on| on == "notAnchored"), "a chain reading that holds none of them: {lo}");
+    assert_eq!(kc, 3, "the kit's own answer stays: {ko}");
+    assert_eq!(lc, kc, "guards one ledger reaching one conclusion on both roads; victim: one told a folder failed that passes as a kit: {lo}");
+    assert_eq!(member(&lo, "reason"), member(&ko, "reason"), "{lo} {ko}");
 }

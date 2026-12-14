@@ -720,3 +720,36 @@ fn a_failing_cell_names_the_checks_that_broke_and_what_it_read() {
     c.check("inThisLanguage", false);
     assert_eq!(check::failing(&c), "englishInstall: inThisLanguage [exit 0, productLanguage \"\"]");
 }
+
+fn swapped(bytes: &[u8], i: u32, j: u32) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    let sector = u32::from_le_bytes(out[0x30..0x34].try_into().expect("four bytes")) as usize;
+    let at = |k: u32| 512 + sector * 512 + k as usize * 128;
+    let (a, b) = (at(i), at(j));
+    let (x, y) = (out[a..a + 128].to_vec(), out[b..b + 128].to_vec());
+    out[a..a + 128].copy_from_slice(&y);
+    out[b..b + 128].copy_from_slice(&x);
+    let count = (0..).take_while(|k| at(*k) + 128 <= out.len() && out[at(*k) + 0x42] != 0).count() as u32;
+    for k in 0..count {
+        for f in [0x44usize, 0x48, 0x4C] {
+            let o = at(k) + f;
+            let v = u32::from_le_bytes(out[o..o + 4].try_into().expect("four bytes"));
+            let w = if v == i { j } else if v == j { i } else { v };
+            out[o..o + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_stream_is_taken_by_its_name_among_the_roots_own_even_when_a_storage_lists_the_same_name_first() {
+    let name = |x: &str| -> Vec<u16> { x.encode_utf16().collect() };
+    let pool = |cp: u16| -> Vec<u8> { [cp.to_le_bytes(), [0, 0]].concat() };
+    let made = compound(&[(msidb::stream_name("_StringPool"), pool(1252)), (msidb::packed("Binary.Pic"), vec![1, 2, 3])], &[(name("2052"), vec![(msidb::stream_name("_StringPool"), pool(936)), (msidb::packed("Binary.Pic"), vec![9])])]);
+    let first = swapped(&swapped(&made, 1, 4), 2, 5);
+    for (tag, bytes) in [("in order", &made), ("a storage's entries listed first", &first)] {
+        assert_eq!(msidb::codepage(bytes), Ok(1252), "{tag}: guards the package's own string pool read, not the Chinese transform's; victim: one whose English installer is judged by the Chinese strings");
+        assert_eq!(msidb::stream(bytes, "Binary.Pic"), Ok(vec![1, 2, 3]), "{tag}");
+        assert_eq!(msidb::storage_streams(bytes, "2052").map(|v| v.len()), Ok(2), "{tag}");
+    }
+}

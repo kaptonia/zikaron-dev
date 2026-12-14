@@ -240,6 +240,11 @@ pub fn work_of(kind: crate::book::Kind, body: &Value) -> Option<String> {
     }
 }
 
+pub fn loose_at(typed: &str) -> bool {
+    let p = Path::new(typed);
+    !crate::doorverbs::is_address(typed) && !crate::addressed::is_addressed_at(p) && !crate::container::is_container_at(p) && !p.join(crate::names::MANIFEST).is_file() && matches!(is_record_at(p), Ok(true))
+}
+
 pub fn is_record_at(p: &Path) -> std::io::Result<bool> {
     let md = std::fs::metadata(p)?;
     if md.is_dir() {

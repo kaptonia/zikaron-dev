@@ -148,7 +148,7 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str, file: &str)
                         )
                     })
                     .map(|p| p.display().to_string())
-                    .map_err(|f| [f.human().to_string(), f.shown()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")),
+                    .map_err(|f| f.line()),
             ),
             _ => None,
         };

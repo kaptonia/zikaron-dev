@@ -21,6 +21,13 @@ fn main() {
         .unwrap_or_else(|e| panic!("third-party notices: {e}"));
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("third-party-notices.txt");
     std::fs::write(&dest, notices).unwrap_or_else(|e| panic!("third-party notices: cannot write {}: {e}", dest.display()));
+    for n in zikaron_pack::own::LICENCES {
+        println!("cargo:rerun-if-changed={}", workspace.join(n).display());
+    }
+    let own = zikaron_pack::notices::own_licences(&workspace, zikaron_pack::own::LICENCES).unwrap_or_else(|e| panic!("own licences: {e}"));
+    let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("own-licences.txt");
+    std::fs::write(&dest, zikaron_pack::notices::own_licence_page(&own)).unwrap_or_else(|e| panic!("own licences: cannot write {}: {e}", dest.display()));
+    println!("cargo:rustc-env=ZIKARON_OWN_LICENCE_FILES={}", own.len());
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let icons = workspace.join("packaging/icon/hicolor");
         let res = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("zikaron-desk.res");

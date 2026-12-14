@@ -85,7 +85,7 @@ pub(super) fn read_bridges(shell: &mut Shell, scan: bool, find: Option<(u64, Str
         let shown = crate::bridge::seen(&home, &ask, secret.as_ref(), now, writes);
         if let Err(why) = &shown.rows {
             if scan || found.is_some() {
-                return Err(Fault::known(Known::BridgeUnread, why.clone()));
+                return Err(why.clone());
             }
         }
         Ok(Done::Bridges { shown, found, scanned })

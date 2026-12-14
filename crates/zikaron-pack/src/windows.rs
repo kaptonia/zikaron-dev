@@ -21,8 +21,6 @@ pub const CHINESE: Language = Language { culture: "zh-CN", localization: "packag
 
 pub const ICONS: &str = "packaging/icon/hicolor";
 
-pub const LICENCE: &str = "LICENSE.txt";
-
 pub const NOTICES: &str = "THIRD-PARTY-LICENSES.txt";
 
 pub const WIX_VAR: &str = "WIX_TOOL";
@@ -87,6 +85,7 @@ pub struct Own {
     pub window_exe: &'static str,
     pub cli_exe: &'static str,
     pub data: &'static str,
+    pub licences: &'static [&'static str],
 }
 
 pub fn folder_name(own: &Own, version: &str) -> String {
@@ -206,6 +205,7 @@ pub struct Msi<'a> {
     pub laid: PathBuf,
     pub icon: PathBuf,
     pub licence: PathBuf,
+    pub licence_files: PathBuf,
     pub dialog: PathBuf,
     pub banner: PathBuf,
     pub version: String,
@@ -229,7 +229,6 @@ pub fn defines(m: &Msi) -> Vec<(&'static str, String)> {
         ("Url", o.url.to_string()),
         ("WindowExe", o.window_exe.to_string()),
         ("CliExe", o.cli_exe.to_string()),
-        ("LicenceFile", LICENCE.to_string()),
         ("NoticesFile", NOTICES.to_string()),
         ("RecordValue", RECORD_VALUE.to_string()),
         ("PathProperty", PATH_PROPERTY.to_string()),
@@ -246,8 +245,24 @@ pub fn defines(m: &Msi) -> Vec<(&'static str, String)> {
     ]
 }
 
+pub const LICENCE_GROUP: &str = "Licences";
+
+fn xml_attr(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+pub fn licence_fragment(own: &Own) -> String {
+    let mut s = format!("<Wix xmlns=\"http://wixtoolset.org/schemas/v4/wxs\">\n  <Fragment>\n    <ComponentGroup Id=\"{LICENCE_GROUP}\" Directory=\"APPLICATIONFOLDER\">\n");
+    for (i, n) in own.licences.iter().enumerate() {
+        let name = xml_attr(&crate::notices::own_licence_name(n));
+        s.push_str(&format!("      <Component Id=\"Licence{i}\">\n        <File Id=\"LicenceFile{i}\" Source=\"$(var.Laid)\\{name}\" KeyPath=\"yes\" />\n      </Component>\n"));
+    }
+    s.push_str("    </ComponentGroup>\n  </Fragment>\n</Wix>\n");
+    s
+}
+
 pub fn wix_args(m: &Msi) -> Vec<String> {
-    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION, "-culture", m.culture, "-loc", &m.localization.display().to_string()].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), &m.licence_files.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION, "-culture", m.culture, "-loc", &m.localization.display().to_string()].iter().map(|s| s.to_string()).collect();
     for (k, v) in defines(m) {
         a.push("-d".into());
         a.push(format!("{k}={v}"));
@@ -355,18 +370,24 @@ pub fn make_msi_keeping(root: &Path, laid: &Path, out: &Path, version: &str, own
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let made = (|| {
+        let licence = crate::notices::own_licence_page(&crate::notices::own_licences(&root, own.licences)?);
         let icon_at = work.join("icon.ico");
         std::fs::write(&icon_at, icon(&root.join(ICONS))?).map_err(|e| format!("{}: {e}", icon_at.display()))?;
-        let licence = std::fs::read_to_string(root.join("LICENSE")).map_err(|e| format!("LICENSE: {e}"))?;
         let rtf_at = work.join("licence.rtf");
         std::fs::write(&rtf_at, rtf(&licence)).map_err(|e| format!("{}: {e}", rtf_at.display()))?;
+        let files_at = work.join("licences.wxs");
+        std::fs::write(&files_at, licence_fragment(own)).map_err(|e| format!("{}: {e}", files_at.display()))?;
         let (dialog, banner) = crate::art::wizard(&root.join(ICONS))?;
         let dialog_at = work.join("dialog.bmp");
         std::fs::write(&dialog_at, dialog).map_err(|e| format!("{}: {e}", dialog_at.display()))?;
         let banner_at = work.join("banner.bmp");
         std::fs::write(&banner_at, banner).map_err(|e| format!("{}: {e}", banner_at.display()))?;
-        let at = out.join(msi_name(own, &checked));
-        let base = Msi { own, definition: root.join(DEFINITION), culture: BASE.culture, localization: root.join(BASE.localization), product_code: product_code()?, laid: laid.clone(), icon: icon_at, licence: rtf_at, dialog: dialog_at, banner: banner_at, version: checked.clone(), arch, out: at.clone() };
+        let named = out.join(msi_name(own, &checked));
+        if named.is_file() {
+            std::fs::remove_file(&named).map_err(|e| format!("{}: {e}", named.display()))?;
+        }
+        let at = work.join(msi_name(own, &checked));
+        let base = Msi { own, definition: root.join(DEFINITION), culture: BASE.culture, localization: root.join(BASE.localization), product_code: product_code()?, laid: laid.clone(), icon: icon_at, licence: rtf_at, licence_files: files_at, dialog: dialog_at, banner: banner_at, version: checked.clone(), arch, out: at.clone() };
         let chinese_at = work.join(format!("{}.msi", CHINESE.culture));
         let chinese = Msi { culture: CHINESE.culture, localization: root.join(CHINESE.localization), out: chinese_at.clone(), ..base.clone() };
         step(Step::Wix(&wix_args(&base)))?;
@@ -377,6 +398,7 @@ pub fn make_msi_keeping(root: &Path, laid: &Path, out: &Path, version: &str, own
         if !at.is_file() {
             return Err(format!("{} was not made", at.display()));
         }
+        std::fs::rename(&at, &named).map_err(|e| format!("{}: {e}", named.display()))?;
         if let Some(k) = keep {
             std::fs::create_dir_all(k).map_err(|e| format!("{}: {e}", k.display()))?;
             for f in [&chinese_at, &transform] {
@@ -384,7 +406,7 @@ pub fn make_msi_keeping(root: &Path, laid: &Path, out: &Path, version: &str, own
                 std::fs::copy(f, k.join(name)).map_err(|e| format!("{}: {e}", f.display()))?;
             }
         }
-        Ok(Made::Msi(at))
+        Ok(Made::Msi(named))
     })();
     let _ = std::fs::remove_dir_all(&work);
     made
@@ -484,7 +506,7 @@ pub fn lay_out(root: &Path, bin: &Path, target: &str, out: &Path, version: &str,
     let copy = |from: PathBuf, to: &str| std::fs::copy(&from, at.join(to)).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()));
     copy(bin.join("app.exe"), own.window_exe)?;
     copy(bin.join("zikaron.exe"), own.cli_exe)?;
-    copy(root.join("LICENSE"), LICENCE)?;
+    crate::notices::lay_own_licences(root, own.licences, &at)?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let fonts: Vec<PathBuf> = FONT_LICENCES.iter().map(|f| root.join(f)).collect();
     let notices = crate::notices::make(&cargo, &root.join("Cargo.toml"), target, &["app", "zikaron-cli"], &fonts)?;

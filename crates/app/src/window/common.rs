@@ -580,10 +580,15 @@ mod amounts {
     }
 }
 
+pub(super) fn spoken() -> (crate::lang::Lang, crate::when::Zone) {
+    (crate::lang::lang(), crate::when::zone())
+}
+
 pub(super) fn kept<K: std::hash::Hash, V: Send + Sync + 'static>(ctx: &egui::Context, moved: u64, salt: &'static str, key: K, make: impl FnOnce() -> V) -> (std::sync::Arc<V>, u64) {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (moved, salt, crate::lang::lang() as u8, crate::when::zone() as u8).hash(&mut h);
+    let (lang, zone) = spoken();
+    (moved, salt, lang as u8, zone as u8).hash(&mut h);
     key.hash(&mut h);
     let k = h.finish();
     let id = egui::Id::new(("zikaron-kept", salt));

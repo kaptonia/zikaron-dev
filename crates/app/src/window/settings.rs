@@ -403,8 +403,7 @@ impl Win {
         self.ux.chain_move = None;
         self.ux.move_trouble = None;
         if self.ux.bridge_sending.is_none() {
-            self.ux.bridge_sheet = None;
-            self.ux.bridge_trying = None;
+            self.bridge_close();
         }
     }
 
@@ -860,7 +859,6 @@ impl Win {
             DirSheet::Home => {
                 let a = Action::ChangeHome { root: self.typed.home.clone() };
                 self.act(a, now);
-                self.ux.lang_applied = false;
                 self.ux.dir_sheet = None;
             }
             DirSheet::GrantDir => {
@@ -1016,6 +1014,18 @@ impl Win {
         stagger(ui, 2, |ui| details_card(ui, "about-details", &rows));
         stagger(ui, 3, |ui| {
             card::form(ui, |ui, f| {
+                let _ = f.fold(ui, "about-licence", t(Key::SetOwnLicence), crate::about::OWN_LICENCE_FILES, |ui, f| {
+                    f.free(ui, |ui| {
+                        let lines = crate::about::own_licence_lines();
+                        let row_h = Type::MonoSmall.line();
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        zikaron_ui::scroll::nested_rows(ui, egui::ScrollArea::both().id_salt("about-licence-text").max_height(320.0).auto_shrink([false, true]), row_h, lines.len(), |ui, range| {
+                            for l in &lines[range] {
+                                ui.add(egui::Label::new(egui::RichText::new(*l).font(Type::MonoSmall.font()).color(c(C::Ink2)).line_height(Some(row_h))).wrap_mode(egui::TextWrapMode::Extend));
+                            }
+                        });
+                    })
+                });
                 let _ = f.fold(ui, "about-notices", t(Key::SetNotices), &crate::about::count().to_string(), |ui, f| {
                     f.free(ui, |ui| {
                         let lines = crate::about::notice_lines();

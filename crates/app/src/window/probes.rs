@@ -1245,6 +1245,9 @@ pub enum DataScene {
     VerifyFileReading,
     VerifyFileUnread,
     VerifyNotRecord,
+    NetworkRefused,
+    GasNotRead,
+    KitPickBad,
 }
 
 pub const LONG_FOLDER: &str = "Delivery-2026-final-cut-with-storyboards-and-score-project-files-third-revision-terms-attached";
@@ -1482,6 +1485,8 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OtherEntry),
         Scene::Data(Place::Settings(Section::Keys), DataScene::KeysDetails),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OthersBadAuthor),
+        Scene::Data(Place::Settings(Section::Network), DataScene::NetworkRefused),
+        Scene::Data(Place::Settings(Section::Network), DataScene::GasNotRead),
     ]);
     if role == Role::Author {
         out.extend([Scene::Data(Place::Home, DataScene::NewRecordBatch)]);
@@ -1496,6 +1501,7 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
             Scene::Data(Place::View(View::Works, 2), DataScene::KitExportSealed),
             Scene::Data(Place::View(View::Works, 2), DataScene::KitExportSealedTo),
             Scene::Data(Place::View(View::Works, 2), DataScene::KitExportSealedKey),
+            Scene::Data(Place::View(View::Works, 2), DataScene::KitPickBad),
         ]);
     } else {
         let mine = Place::View(View::MyGrants, 0);
@@ -1567,7 +1573,7 @@ pub fn probe_geometry(ctx: &egui::Context, shell: Shell, scene: Scene, width: f3
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(place, role));
     ux.wizard_asked = true;
-    ux.lang_applied = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     let kept = (win.shell.vault.clone(), win.shell.anchor.clone(), win.shell.rooted, win.shell.machine.backup.clone(), win.shell.primary.clone(), win.shell.backup_peek.clone(), win.shell.gas, win.shell.vault_recoverable);
@@ -1851,6 +1857,27 @@ fn stage_data(win: &mut Win, d: DataScene) {
             }
         }
         DataScene::KitExport => win.ux.u3.kit_addressed = false,
+        DataScene::KitPickBad => win.typed.pick_from = "x".into(),
+        DataScene::NetworkRefused => {
+            let chains: Vec<u64> = win.own_chain_ids().into_iter().map(|c| c.0).collect();
+            if let Some(chain) = chains.iter().copied().find(|c| win.own_chain_rest(*c).is_some()).or(chains.first().copied()) {
+                let nodes = win.own_chain_nodes(chain);
+                win.typed.node_new.insert(chain, "not a node".into());
+                win.chain_node_add(chain, &nodes, 0.0);
+                if win.own_chain_rest(chain).is_some() {
+                    win.typed.rest_new.insert(chain, ("http://rest.example".into(), crate::secret::Secret::default()));
+                    win.chain_rest_add(chain, 0.0);
+                }
+            }
+        }
+        DataScene::GasNotRead => {
+            let write = win.shell.settings.chain_id();
+            if let Some(payer) = win.own_gas_payer() {
+                for chain in win.own_chain_ids().into_iter().map(|c| c.0).filter(|c| Some(*c) != write) {
+                    win.shell.chain_gas.landed(payer, chain, crate::chainpages::Gas::Failed(crate::lang::both_of(|| crate::lang::t(crate::lang::Key::FaultWhatNoEndpoint))));
+                }
+            }
+        }
         DataScene::KitPageSealed => {
             win.ux.u3.kit_folder = true;
             win.ux.u3.kit_addressed = true;
@@ -2376,7 +2403,7 @@ pub fn probe_picture(ctx: &egui::Context, shell: Shell, scene: Scene, width: f32
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(place, role));
     ux.wizard_asked = true;
-    ux.lang_applied = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     let kept = (win.shell.vault.clone(), win.shell.anchor.clone(), win.shell.rooted, win.shell.machine.backup.clone(), win.shell.primary.clone(), win.shell.backup_peek.clone(), win.shell.gas, win.shell.vault_recoverable);
@@ -2420,7 +2447,7 @@ pub fn probe_backup_export(ctx: &egui::Context, shell: Shell, pin: &str, passwor
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(Place::Settings(crate::nav::Section::Data), role));
     ux.wizard_asked = true;
-    ux.lang_applied = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
@@ -2503,7 +2530,7 @@ pub fn probe_more_open(ctx: &egui::Context, shell: Shell, width: f32, height: f3
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(Place::View(crate::nav::View::Log, 0), role));
     ux.wizard_asked = true;
-    ux.lang_applied = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
@@ -2567,7 +2594,7 @@ pub fn probe_annotate_target(ctx: &egui::Context, shell: Shell, entry: &str, seq
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(Place::View(crate::nav::View::Log, 0), role));
     ux.wizard_asked = true;
-    ux.lang_applied = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
@@ -3933,6 +3960,8 @@ pub enum BridgeStep {
     Close,
     Copy,
     Read,
+    Start(String),
+    Reopen,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -4017,7 +4046,23 @@ pub fn probe_bridge(ctx: &egui::Context, shell: Shell, steps: &[BridgeStep], bet
                     let _ = run(&mut win, click(p));
                 }
             }
-            BridgeStep::Close => win.ux.bridge_sheet = None,
+            BridgeStep::Close => win.bridge_close(),
+            BridgeStep::Start(text) => {
+                if let Some(x) = win.ux.bridge_sheet.as_mut() {
+                    x.typed = text.clone();
+                    x.all = false;
+                    x.said = None;
+                }
+                for _ in 0..2 {
+                    out = run(&mut win, Vec::new());
+                }
+            }
+            BridgeStep::Reopen => {
+                if let Some((from, to)) = win.ux.bridge_sheet.as_ref().map(|x| (x.from, x.to)) {
+                    win.bridge_close();
+                    win.bridge_open(from, to);
+                }
+            }
             BridgeStep::Copy => {
                 if let Some(p) = at(&out, t(Key::BridgeCopyTx)) {
                     let _ = run(&mut win, click(p));
@@ -4025,10 +4070,74 @@ pub fn probe_bridge(ctx: &egui::Context, shell: Shell, steps: &[BridgeStep], bet
             }
             BridgeStep::Read => win.shell.bridge = None,
         }
-        out = settle(&mut win, &mut run);
+        if !matches!(step, BridgeStep::Start(_)) {
+            out = settle(&mut win, &mut run);
+        }
         heard(&win, &mut toasts);
         let drawn = texts_of(&out).into_iter().map(|d| d.text).collect();
         seen.push(BridgeFrame { toasts: toasts.clone(), drawn, open: win.ux.bridge_sheet.is_some() });
+    }
+    (win.shell, seen)
+}
+
+#[derive(Clone, Debug)]
+pub enum LangStep {
+    Lang(crate::lang::Lang),
+    Act(Action),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LangFrame {
+    pub lang: Option<crate::lang::Lang>,
+    pub drawn: Vec<String>,
+    pub home: Option<std::path::PathBuf>,
+}
+
+pub fn probe_lang_turn(ctx: &egui::Context, shell: Shell, scene: Scene, steps: Vec<LangStep>, width: f32, height: f32) -> (Shell, Vec<LangFrame>) {
+    let role = shell.settings.role;
+    let place = match scene {
+        Scene::Page(p) | Scene::Sheet(p, _) | Scene::Data(p, _) => p,
+        _ => Place::Home,
+    };
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(place, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    stage(&mut win, scene);
+    stage_memory(ctx, scene);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut t = 0.0;
+    let settle = |win: &mut Win, t: &mut f64| -> Vec<String> {
+        let mut out = None;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let mut quiet = true;
+            for _ in 0..8 {
+                *t += 0.1;
+                let before = win.shell.tasks.flying().is_empty();
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(*t), ..Default::default() };
+                out = Some(ctx.run_ui(input, |ui| win.draw(ui)));
+                quiet &= before && win.shell.tasks.flying().is_empty();
+            }
+            if quiet || std::time::Instant::now() >= until {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        out.map(|o| texts_of(&o).into_iter().map(|d| d.text).collect()).unwrap_or_default()
+    };
+    let frame = |win: &Win, drawn: Vec<String>| LangFrame { lang: Some(crate::lang::lang()), drawn, home: win.shell.home.as_ref().map(|h| h.root().to_path_buf()) };
+    let drawn = settle(&mut win, &mut t);
+    let mut seen = vec![frame(&win, drawn)];
+    for step in steps {
+        let a = match step {
+            LangStep::Lang(lang) => Action::SetLang { lang },
+            LangStep::Act(a) => a,
+        };
+        let _ = win.act(a, t);
+        let drawn = settle(&mut win, &mut t);
+        seen.push(frame(&win, drawn));
     }
     (win.shell, seen)
 }

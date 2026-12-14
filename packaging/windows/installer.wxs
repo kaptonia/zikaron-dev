@@ -198,9 +198,7 @@
       <Component Id="CommandLine" Directory="APPLICATIONFOLDER">
         <File Id="CommandLineFile" Source="$(var.Laid)\$(var.CliExe)" KeyPath="yes" />
       </Component>
-      <Component Id="Licence" Directory="APPLICATIONFOLDER">
-        <File Id="LicenceFile" Source="$(var.Laid)\$(var.LicenceFile)" KeyPath="yes" />
-      </Component>
+      <ComponentGroupRef Id="Licences" />
       <Component Id="Notices" Directory="APPLICATIONFOLDER">
         <File Id="NoticesFile" Source="$(var.Laid)\$(var.NoticesFile)" KeyPath="yes" />
       </Component>

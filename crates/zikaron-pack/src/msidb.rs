@@ -156,7 +156,11 @@ impl<'a> File<'a> {
     }
 
     fn stream(&self, name: &[u16]) -> Option<Result<Vec<u8>, String>> {
-        let e = self.entries.iter().find(|e| e.kind == STREAM && e.name == name)?;
+        let top = match self.within(0) {
+            Ok(top) => top,
+            Err(why) => return Some(Err(why)),
+        };
+        let e = top.into_iter().map(|i| &self.entries[i]).find(|e| e.kind == STREAM && e.name == name)?;
         Some(self.read_entry(e))
     }
 

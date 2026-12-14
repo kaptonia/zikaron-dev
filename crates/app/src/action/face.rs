@@ -432,7 +432,7 @@ mod tests {
             (Barred::Consent("ROOT".into()), "CONSENT_REFUSED", "该同意是签给其他身份的。"),
             (Barred::Consent("SIGNER".into()), "CONSENT_REFUSED", "该同意不是此地址签的。"),
             (Barred::Consent("MISSING".into()), "CONSENT_REFUSED", "尚无同意:请粘贴对方签出的同意文本。"),
-            (Barred::Consent("FORM role".into()), "CONSENT_REFUSED", "该同意中的角色格式不对。"),
+            (Barred::Consent("FORM role".into()), "CONSENT_REFUSED", "该同意中的角色格式无效。"),
             (Barred::Consent("FORM sig".into()), "CONSENT_REFUSED", "该同意中的签名不完整。"),
             (Barred::HomeChain { outside: true, chain: 31_338 }, "FACE_HOME_CHAIN", "该链不在此账本的网络中。"),
             (Barred::HomeChain { outside: false, chain: 1 }, "FACE_HOME_CHAIN", "世系链已是该链。"),
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!((f.which().map(|k| k.as_str()), f.tail()), (Some("FACE_HOME_CHAIN"), "outside 31338"));
         assert_eq!(crate::lang::both_of(|| f.human().to_string()).zh, "该链上没有可用的登记合约。");
         let words = said_of(&Barred::Consent("FORM root".into())).expect("a sentence");
-        assert_eq!(words.zh, "身份地址或标记写得不对。");
+        assert_eq!(words.zh, "身份地址或标记格式无效。");
         assert_eq!(shown_char('a'), "a");
         assert_eq!(shown_char('\u{FE0F}'), "U+FE0F");
     }

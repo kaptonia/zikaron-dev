@@ -363,6 +363,7 @@ pub enum Said {
     NotWithHomeFlags,
     AddressThroughHome,
     AddressNoOriginals,
+    LooseNoOriginals,
     DirIsRepo,
     DayShape,
     DaysBackwards,
@@ -371,7 +372,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 126] = [
+    pub const ALL: [Said; 127] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -493,6 +494,7 @@ impl Said {
         Said::NotWithHomeFlags,
         Said::AddressThroughHome,
         Said::AddressNoOriginals,
+        Said::LooseNoOriginals,
         Said::DirIsRepo,
         Said::DayShape,
         Said::DaysBackwards,
@@ -629,6 +631,7 @@ impl Said {
             Said::NotWithHomeFlags => ("--ledger 指向数据目录时由桌面的操作执行,不接受此选项", "with --ledger at a home the desktop's own action does it and takes no such flag"),
             Said::AddressThroughHome => ("网址上的记录包须经由桌面(--home)或数据目录(--ledger 指向数据目录)获取", "a kit at an address is fetched through the desktop (--home) or a home (--ledger at a home)"),
             Said::AddressNoOriginals => ("无法从网址上的记录包取出原件", "originals can't be taken from a kit at an address"),
+            Said::LooseNoOriginals => ("单个记录文件或账本文件夹不含原件,请从记录包取出原件", "a single record file or a ledger folder holds no originals; take them from a kit"),
             Said::DirIsRepo => ("该文件夹是 git 仓库,请用 --repo 存证", "this folder is a git repository; record it with --repo"),
             Said::DayShape => ("日期写成 YYYY-MM-DD", "write the date as YYYY-MM-DD"),
             Said::DaysBackwards => ("--since 晚于 --until", "--since is later than --until"),
@@ -648,7 +651,7 @@ impl Said {
 
 pub fn body_line(member: &str, (zh, en): (&str, &str)) -> String {
     match lang() {
-        Lang::Zh => format!("{member}: 缺少或格式不对,请用 {zh} 给出"),
+        Lang::Zh => format!("{member}: 缺少或格式无效,请用 {zh} 给出"),
         Lang::En => format!("{member}: missing or malformed; given by {en}"),
     }
 }

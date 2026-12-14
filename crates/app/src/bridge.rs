@@ -203,7 +203,22 @@ fn signing_here(id: &str) -> bool {
 }
 
 fn said_of(f: &Fault) -> Said {
-    (f.which().map(Known::as_str).unwrap_or(judge::E_FLOW_UNREAD).to_string(), f.said().to_string())
+    (f.which().map(Known::as_str).unwrap_or(judge::E_FLOW_UNREAD).to_string(), f.tail().to_string())
+}
+
+#[derive(Clone, Default)]
+struct Told(std::rc::Rc<std::cell::RefCell<Vec<(Said, Fault)>>>);
+
+impl Told {
+    fn keep(&self, said: Said, f: Fault) -> Said {
+        self.0.borrow_mut().push((said.clone(), f));
+        said
+    }
+
+    fn fault(&self, said: Said) -> Fault {
+        let kept = self.0.borrow().iter().rev().find(|(x, _)| *x == said).map(|(_, f)| f.clone());
+        kept.unwrap_or_else(|| fault_of(said))
+    }
 }
 
 pub fn fault_of((name, detail): Said) -> Fault {
@@ -239,7 +254,7 @@ impl Book for Kept<'_> {
                 rows.push(f.clone());
             }
         })
-        .map_err(|f| (N_UNSAVED.to_string(), f.said().to_string()))
+        .map_err(|f| (N_UNSAVED.to_string(), f.tail().to_string()))
     }
     fn change(&self, id: &str, f: &mut dyn FnMut(&mut Flow)) -> Result<(), String> {
         self.amend(|rows| {
@@ -248,10 +263,10 @@ impl Book for Kept<'_> {
             }
             rows.iter_mut().filter(|x| x.id == id).for_each(&mut *f);
         })
-        .map_err(|f| f.said().to_string())
+        .map_err(|f| f.tail().to_string())
     }
     fn done(&self, id: &str) -> Result<(), String> {
-        self.amend(|rows| rows.retain(|x| x.id != id)).map_err(|f| f.said().to_string())
+        self.amend(|rows| rows.retain(|x| x.id != id)).map_err(|f| f.tail().to_string())
     }
     fn found(&self, step: &str, tx: &str, f: Flow) -> Result<(), Said> {
         self.amend(|rows| {
@@ -259,13 +274,14 @@ impl Book for Kept<'_> {
                 rows.push(f.clone());
             }
         })
-        .map_err(|f| (N_UNSAVED.to_string(), f.said().to_string()))
+        .map_err(|f| (N_UNSAVED.to_string(), f.tail().to_string()))
     }
 }
 
 pub struct On {
     pub chain: u64,
     pub eps: Vec<Endpoint>,
+    told: Told,
 }
 
 fn quantity(v: Option<&Value>) -> Option<u64> {
@@ -289,12 +305,16 @@ pub fn word_of(hex: &str) -> Option<[u8; 32]> {
 }
 
 impl On {
-    fn read(&self, method: &str, params: Vec<Value>, facts: &[&str]) -> Result<Value, Said> {
-        crate::chainx::ask_named(&self.eps, method, &Value::Arr(params), facts).map(|r| r.value).map_err(|f| (judge::E_FLOW_UNREAD.to_string(), f.said().to_string()))
+    fn kept(&self, f: Fault) -> Said {
+        self.told.keep(said_of(&f), f)
     }
 
-    pub fn has_code(&self, at: &str) -> Result<bool, Said> {
-        let code = crate::chainx::ask(&self.eps, M_CODE, &Value::Arr(vec![s(at), s("latest")])).map_err(|f| (judge::E_FLOW_UNREAD.to_string(), f.said().to_string()))?;
+    fn read(&self, method: &str, params: Vec<Value>, facts: &[&str]) -> Result<Value, Said> {
+        crate::chainx::ask_named(&self.eps, method, &Value::Arr(params), facts).map(|r| r.value).map_err(|f| self.kept(f))
+    }
+
+    pub fn has_code(&self, at: &str) -> Result<bool, Fault> {
+        let code = crate::chainx::ask(&self.eps, M_CODE, &Value::Arr(vec![s(at), s("latest")]))?;
         Ok(code.value.as_str().and_then(zikaron::hexfmt::decode).is_some_and(|c| !c.is_empty()))
     }
 
@@ -302,8 +322,8 @@ impl On {
         crate::chainx::balance(&self.eps, self.chain, who).map(|(n, _)| n)
     }
 
-    pub fn head(&self) -> Result<u64, Said> {
-        crate::chainx::head_block(&self.eps, self.chain).map(|(h, _)| h).map_err(|f| (judge::E_FLOW_UNREAD.to_string(), f.said().to_string()))
+    pub fn head(&self) -> Result<u64, Fault> {
+        crate::chainx::head_block(&self.eps, self.chain).map(|(h, _)| h)
     }
 
     pub fn sender_of(&self, tx: &str) -> Result<Option<String>, Said> {
@@ -378,7 +398,22 @@ impl Reads for On {
 }
 
 pub struct Wired<'a> {
-    pub eps: &'a [Endpoint],
+    eps: &'a [Endpoint],
+    told: Told,
+}
+
+impl<'a> Wired<'a> {
+    pub fn new(eps: &'a [Endpoint]) -> Wired<'a> {
+        Wired { eps, told: Told::default() }
+    }
+
+    pub fn fault(&self, said: Said) -> Fault {
+        self.told.fault(said)
+    }
+
+    fn opened(&self, chain: u64) -> Result<On, Fault> {
+        self.on(chain).map_err(|why| self.fault((judge::E_FLOW_UNREAD.to_string(), why)))
+    }
 }
 
 impl Chains for Wired<'_> {
@@ -386,9 +421,12 @@ impl Chains for Wired<'_> {
     fn on(&self, chain: u64) -> Result<On, String> {
         let eps: Vec<Endpoint> = self.eps.iter().filter(|e| e.chain == chain).cloned().collect();
         if eps.is_empty() {
-            return Err(crate::fault::Fault::known(Known::NoEndpoint, chain.to_string()).said().to_string());
+            let f = Fault::known(Known::NoEndpoint, chain.to_string());
+            let why = f.tail().to_string();
+            self.told.keep((judge::E_FLOW_UNREAD.to_string(), why.clone()), f);
+            return Err(why);
         }
-        Ok(On { chain, eps })
+        Ok(On { chain, eps, told: self.told.clone() })
     }
 }
 
@@ -414,10 +452,23 @@ impl Sender for Funnel<'_> {
         let to = crate::key::Address::parse(&call.to).ok_or_else(|| Fault::known(Known::BridgeNoBridge, call.to.clone()))?.0;
         let value: u128 = value.parse().map_err(|_| Fault::known(Known::BridgeAmount, value.to_string()))?;
         let c = zikaron_send::one::Call { chain: self.on.chain, to, value, data: call.data.clone(), again: zikaron_send::one::Again::Another };
-        zikaron_send::one::send_noted(zikaron_send::one::Through::Gate(self.pass), &self.on.urls(), &c, self.secret, self.fees, SEND_WAIT, note).map_err(|s| match s {
-            zikaron_send::one::Stopped::Send(t) => Fault::from(t),
-            zikaron_send::one::Stopped::Unnoted(why) => Fault::known(Known::BridgeUnsaved, why),
-        })
+        let once = || -> Result<(zikaron_send::one::Fell, Option<String>), Fault> {
+            let noted: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+            let note: &dyn Fn(&str) -> Result<(), String> = &|tx: &str| {
+                *noted.borrow_mut() = Some(tx.to_string());
+                note(tx)
+            };
+            let fell = zikaron_send::one::send_noted(zikaron_send::one::Through::Gate(self.pass), &self.on.urls(), &c, self.secret, self.fees, SEND_WAIT, note).map_err(|s| match s {
+                zikaron_send::one::Stopped::Send(t) => Fault::from(t),
+                zikaron_send::one::Stopped::Unnoted(why) => Fault::known(Known::BridgeUnsaved, why),
+            })?;
+            Ok((fell, noted.into_inner()))
+        };
+        let (fell, noted) = once()?;
+        if fell.status != 1 && !noted.is_some_and(|tx| tx.eq_ignore_ascii_case(&fell.tx)) {
+            return once().map(|(f, _)| f);
+        }
+        Ok(fell)
     }
     fn tx_of(&self, sent: &Self::Sent) -> String {
         sent.tx.clone()
@@ -487,7 +538,7 @@ pub enum Gate {
     NotHome { to: u64 },
     NoBridge { to: u64 },
     InFlight { to: u64 },
-    Unread { to: u64, why: String },
+    Unread { to: u64, why: Fault },
 }
 
 impl Gate {
@@ -505,7 +556,7 @@ impl Gate {
             Gate::NotHome { to } => Some(Fault::known(Known::BridgeNotHome, to.to_string())),
             Gate::NoBridge { to } => Some(Fault::known(Known::BridgeNoBridge, to.to_string())),
             Gate::InFlight { to } => Some(Fault::known(Known::BridgeInFlight, to.to_string())),
-            Gate::Unread { why, .. } => Some(Fault::known(Known::BridgeUnread, why.clone())),
+            Gate::Unread { why, .. } => Some(Fault::known(Known::BridgeUnread, why.tail().to_string())),
         }
     }
 }
@@ -538,7 +589,7 @@ pub fn gate_on(on: &On, lane: &EthLane) -> Gate {
     match on.has_code(lane.bridge.send) {
         Ok(true) => Gate::Open { to: lane.to },
         Ok(false) => Gate::NoBridge { to: lane.to },
-        Err((_, why)) => Gate::Unread { to: lane.to, why },
+        Err(why) => Gate::Unread { to: lane.to, why },
     }
 }
 
@@ -598,7 +649,7 @@ impl Trial {
 fn opened(home: &Home, ask: &Ask) -> Result<(EthLane, On), Fault> {
     let live = flows(home)?;
     let lane = gate_here(&ask.home, ask.from, ask.to, &live).map_err(|g| g.refusal().unwrap_or_else(|| Fault::known(Known::BridgeNoLane, String::new())))?;
-    let on = Wired { eps: &ask.eps }.on(lane.from).map_err(|why| Fault::known(Known::BridgeUnread, why))?;
+    let on = Wired::new(&ask.eps).on(lane.from).map_err(|why| Fault::known(Known::BridgeUnread, why))?;
     if let Some(f) = gate_on(&on, &lane).refusal() {
         return Err(f);
     }
@@ -694,7 +745,7 @@ pub fn send(home: &Home, ask: &Ask, secret: &crate::key::Secret, gate: &crate::e
 pub struct Row {
     pub flow: Flow,
     pub state: State,
-    pub unread: Option<String>,
+    pub unread: Option<Fault>,
 }
 
 impl Row {
@@ -721,7 +772,7 @@ impl Row {
             (key::ARRIVE_TX, s(&arrive)),
             (key::BEGAN, Value::Int(f.began)),
             (key::EXPECT_AT, Value::Int(self.expect_at())),
-            (key::UNREAD, self.unread.as_deref().map_or(Value::Null, s)),
+            (key::UNREAD, self.unread.as_ref().map_or(Value::Null, |f| s(&f.raw()))),
         ])
     }
 }
@@ -757,7 +808,7 @@ fn recover(home: &Home, eps: &[Endpoint], secret: &crate::key::Secret) {
         let dir = zikaron_send::sent::place(&machine, f.from, &me.0, &to.0, &call.data);
         let Some(seal) = secret.seal_at(&dir) else { continue };
         let Ok(held) = zikaron_send::sent::read(&dir, &seal) else { continue };
-        let Ok(on) = (Wired { eps }).on(f.from) else { continue };
+        let Ok(on) = Wired::new(eps).on(f.from) else { continue };
         let urls = on.urls();
         let out = held.iter().rev().map(|(_, h)| zikaron::hexfmt::encode(h)).find(|tx| matches!(on.receipt(tx), Ok(Some(_))) || zikaron::hexfmt::decode(tx).and_then(|b| <[u8; 32]>::try_from(b).ok()).is_some_and(|h| crate::chainx::tx_known(&urls, f.from, &h)));
         let id = f.id.clone();
@@ -787,7 +838,7 @@ pub fn judge_all(home: &Home, eps: &[Endpoint], secret: Option<&crate::key::Secr
     if let (Some(k), true) = (secret, writes) {
         recover(home, eps, k);
     }
-    let (chains, book) = (Wired { eps }, Kept { home, mine: None, writes });
+    let (chains, book) = (Wired::new(eps), Kept { home, mine: None, writes });
     let mut out = Rows { rows: Vec::new(), arrived: Vec::new(), reverted: Vec::new() };
     for mut f in flows(home)? {
         match judge::judge(&chains, &book, now, &mut f) {
@@ -797,7 +848,7 @@ pub fn judge_all(home: &Home, eps: &[Endpoint], secret: Option<&crate::key::Secr
                 Some(_) => out.arrived.push(f.to),
                 None => out.reverted.push(eb::step(&f, eb::STEP_DEPOSIT).map(|x| x.tx.clone()).unwrap_or_default()),
             },
-            Judged::At(state, unread) => out.rows.push(Row { flow: f, state, unread: unread.map(|u| fault_of(u).said().to_string()) }),
+            Judged::At(state, unread) => out.rows.push(Row { flow: f, state, unread: unread.map(|u| chains.fault(u)) }),
         }
     }
     Ok(out)
@@ -827,17 +878,22 @@ impl Scanned {
 }
 
 pub fn scan(home: &Home, ask: &Ask, me: &crate::key::Address, now: u64) -> Result<Vec<Scanned>, Fault> {
-    let (chains, book) = (Wired { eps: &ask.eps }, Kept { home, mine: None, writes: true });
+    let (chains, book) = (Wired::new(&ask.eps), Kept { home, mine: None, writes: true });
     let me = me.hex().to_ascii_lowercase();
     let mut out = Vec::new();
     for from in &ask.home {
-        let Ok(lane) = lane_of(&ask.home, *from, None) else { continue };
-        let on = chains.on(*from).map_err(|why| Fault::known(Known::BridgeUnread, why))?;
-        let head = on.head().map_err(fault_of)?;
+        let lanes: Vec<EthLane> = eb::targets(*from).into_iter().filter_map(|to| lane_of(&ask.home, *from, Some(to)).ok()).collect();
+        if lanes.is_empty() {
+            continue;
+        }
+        let on = chains.opened(*from)?;
+        let head = on.head()?;
         let start = head.saturating_sub(SCAN_BLOCKS);
-        let known = flows(home)?;
-        let (found, added) = find::scan_lane(&on, &chains, &book, &Dec, &lane, &me, start, head, &known, now).map_err(fault_of)?;
-        out.push(Scanned { chain: *from, to: lane.to, from_block: start, to_block: head, found, added });
+        for lane in lanes {
+            let known = flows(home)?;
+            let (found, added) = find::scan_lane(&on, &chains, &book, &Dec, &lane, &me, start, head, &known, now).map_err(|u| chains.fault(u))?;
+            out.push(Scanned { chain: *from, to: lane.to, from_block: start, to_block: head, found, added });
+        }
     }
     Ok(out)
 }
@@ -845,10 +901,10 @@ pub fn scan(home: &Home, ask: &Ask, me: &crate::key::Address, now: u64) -> Resul
 pub fn find_tx(home: &Home, ask: &Ask, me: &crate::key::Address, chain: u64, tx: &str, now: u64) -> Result<String, Fault> {
     let tx = tx.trim().to_ascii_lowercase();
     let me = me.hex().to_ascii_lowercase();
-    let chains = Wired { eps: &ask.eps };
-    let on = chains.on(chain).map_err(|why| Fault::known(Known::BridgeUnread, why))?;
-    let got = on.receipt(&tx).map_err(fault_of)?.ok_or_else(|| Fault::known(Known::BridgeFindPending, tx.clone()))?;
-    let from = on.sender_of(&tx).map_err(fault_of)?.unwrap_or_default();
+    let chains = Wired::new(&ask.eps);
+    let on = chains.opened(chain)?;
+    let got = on.receipt(&tx).map_err(|u| chains.fault(u))?.ok_or_else(|| Fault::known(Known::BridgeFindPending, tx.clone()))?;
+    let from = on.sender_of(&tx).map_err(|u| chains.fault(u))?.unwrap_or_default();
     if !from.eq_ignore_ascii_case(&me) {
         return Err(Fault::known(Known::BridgeFindOther, format!("{tx} {from}")));
     }
@@ -860,16 +916,18 @@ pub fn find_tx(home: &Home, ask: &Ask, me: &crate::key::Address, chain: u64, tx:
     if let Some(f) = known.iter().find(|f| f.steps.iter().any(|x| x.tx.eq_ignore_ascii_case(&tx))) {
         return Ok(f.id.clone());
     }
-    let lane = match lane_of(&ask.home, chain, None) {
-        Ok(l) => l,
-        Err(Gate::NotHome { to }) => {
-            let l = eb::lane(chain, to).ok_or_else(kind_no)?;
-            let deposit: Option<Flow> = find::find_one(&on, &Dec, &l, &got, &me, &tx, now).map_err(fault_of)?;
-            return Err(if deposit.is_some() { Fault::known(Known::BridgeNotHome, to.to_string()) } else { kind_no() });
+    let mut hit: Option<(EthLane, Flow)> = None;
+    for to in eb::targets(chain) {
+        let Some(l) = eb::lane(chain, to) else { continue };
+        if let Some(f) = find::find_one(&on, &Dec, &l, &got, &me, &tx, now).map_err(|u| chains.fault(u))? {
+            hit = Some((l, f));
+            break;
         }
-        Err(_) => return Err(kind_no()),
-    };
-    let f: Flow = find::find_one(&on, &Dec, &lane, &got, &me, &tx, now).map_err(fault_of)?.ok_or_else(kind_no)?;
+    }
+    let (lane, f) = hit.ok_or_else(kind_no)?;
+    if let Err(g) = lane_of(&ask.home, lane.from, Some(lane.to)) {
+        return Err(g.refusal().unwrap_or_else(kind_no));
+    }
     let id = f.id.clone();
     Kept { home, mine: None, writes: true }.found(eb::STEP_DEPOSIT, &tx, f).map_err(fault_of)?;
     Ok(id)
@@ -879,7 +937,7 @@ pub fn find_tx(home: &Home, ask: &Ask, me: &crate::key::Address, chain: u64, tx:
 pub struct Shown {
     pub home: std::path::PathBuf,
     pub chains: Vec<u64>,
-    pub rows: Result<Vec<Row>, String>,
+    pub rows: Result<Vec<Row>, Fault>,
     pub arrived: Vec<u64>,
     pub reverted: Vec<String>,
     pub gates: Vec<(u64, Gate)>,
@@ -923,8 +981,8 @@ pub fn listed(shown: &Shown, found: Option<&str>, scanned: &[Scanned]) -> (Value
     if let Some(id) = found {
         m.push((key::FOUND, s(id)));
     }
-    if let Err(why) = &shown.rows {
-        m.push((key::UNREAD, s(why)));
+    if let Err(f) = &shown.rows {
+        m.push((key::UNREAD, s(&f.raw())));
     }
     (obj(m), shown.rows.is_err() || shown.rows.as_ref().is_ok_and(|r| r.iter().any(|x| x.unread.is_some())))
 }
@@ -933,9 +991,9 @@ pub fn seen(home: &Home, ask: &Ask, secret: Option<&crate::key::Secret>, now: u6
     let judged = judge_all(home, &ask.eps, secret, now, writes);
     let arrived = judged.as_ref().map(|r| r.arrived.clone()).unwrap_or_default();
     let reverted = judged.as_ref().map(|r| r.reverted.clone()).unwrap_or_default();
-    let rows = judged.map(|r| r.rows).map_err(|f| f.human().to_string());
+    let rows = judged.map(|r| r.rows);
     let live: Vec<Flow> = rows.as_ref().map(|r| r.iter().map(|x| x.flow.clone()).collect()).unwrap_or_default();
-    let chains = Wired { eps: &ask.eps };
+    let chains = Wired::new(&ask.eps);
     let mut gates = Vec::new();
     for from in &ask.home {
         let tos = eb::targets(*from);
@@ -950,7 +1008,7 @@ pub fn seen(home: &Home, ask: &Ask, secret: Option<&crate::key::Secret>, now: u6
                         (Ok(lane), Err(why)) => Gate::Unread { to: lane.to, why: why.clone() },
                         (Ok(lane), Ok(_)) => match chains.on(*from) {
                             Ok(on) => gate_on(&on, &lane),
-                            Err(why) => Gate::Unread { to: lane.to, why },
+                            Err(why) => Gate::Unread { to: lane.to, why: chains.fault((judge::E_FLOW_UNREAD.to_string(), why)) },
                         },
                     };
                     gates.push((*from, g));
@@ -1043,7 +1101,7 @@ mod tests {
         assert_eq!(rows_of(b"[]"), None);
     }
 
-    fn shown_at(rows: Result<Vec<Row>, String>, at: u64) -> Shown {
+    fn shown_at(rows: Result<Vec<Row>, Fault>, at: u64) -> Shown {
         Shown { home: "/h".into(), chains: vec![1, 10], rows, arrived: Vec::new(), reverted: Vec::new(), gates: Vec::new(), at }
     }
 
@@ -1063,7 +1121,7 @@ mod tests {
         assert_eq!(reread(Some(&shown_at(Ok(Vec::new()), 1000)), std::path::Path::new("/other"), &[1, 10], false, 1001), Reread::Now, "another home is read at once");
         assert_eq!(reread(None, here, &[1, 10], false, 0), Reread::Now);
         let mut unread = shown_at(Ok(Vec::new()), 1000);
-        unread.gates = vec![(1, Gate::Unread { to: 10, why: "x".into() })];
+        unread.gates = vec![(1, Gate::Unread { to: 10, why: Fault::known(Known::Unreachable, "x".to_string()) })];
         assert_eq!(reread(Some(&unread), here, &[1, 10], false, 1000 + REREAD_SECS), Reread::Now, "victim: one whose node did not answer as the network page opened, left with the deposit key grey");
         assert_eq!(reread(Some(&unread), here, &[1, 10], false, 1010), Reread::In(REREAD_SECS - 10), "an unread gate is read again on the same beat");
         let mut absent = shown_at(Ok(Vec::new()), 1000);
@@ -1093,7 +1151,7 @@ mod tests {
         let live = vec![eb::deposit::<Value>("f", 1, 10, "0xaa", "5", 7)];
         assert_eq!(gate_here(&[1, 10, 42_161], 1, None, &live), Err(Gate::InFlight { to: 10 }));
         assert_eq!(gate_here(&[1, 10, 42_161], 1, Some(42_161), &live).map(|l| l.to), Ok(42_161), "one deposit in flight holds its own route only");
-        for (g, k) in [(Gate::NoLane, Known::BridgeNoLane), (Gate::NotHome { to: 10 }, Known::BridgeNotHome), (Gate::NoBridge { to: 10 }, Known::BridgeNoBridge), (Gate::InFlight { to: 10 }, Known::BridgeInFlight), (Gate::Unread { to: 10, why: "x".into() }, Known::BridgeUnread)] {
+        for (g, k) in [(Gate::NoLane, Known::BridgeNoLane), (Gate::NotHome { to: 10 }, Known::BridgeNotHome), (Gate::NoBridge { to: 10 }, Known::BridgeNoBridge), (Gate::InFlight { to: 10 }, Known::BridgeInFlight), (Gate::Unread { to: 10, why: Fault::known(Known::Unreachable, "x".to_string()) }, Known::BridgeUnread)] {
             assert_eq!(g.refusal().and_then(|f| f.which()), Some(k));
         }
         assert!(Gate::Open { to: 10 }.refusal().is_none());

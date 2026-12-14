@@ -261,8 +261,13 @@ fn files_in(dir: &str) -> Vec<String> {
     v
 }
 
-fn four(own: &Own) -> Vec<String> {
-    let mut v = vec![own.window_exe.to_string(), own.cli_exe.to_string(), windows::LICENCE.to_string(), windows::NOTICES.to_string()];
+fn licence_names(own: &Own) -> Vec<String> {
+    own.licences.iter().map(|n| crate::notices::own_licence_name(n)).collect()
+}
+
+fn laid_files(own: &Own) -> Vec<String> {
+    let mut v = vec![own.window_exe.to_string(), own.cli_exe.to_string(), windows::NOTICES.to_string()];
+    v.extend(licence_names(own));
     v.sort();
     v
 }
@@ -301,7 +306,8 @@ fn by_name(c: &mut Cell, own: &Own, dir: &str) {
 fn laid_in(c: &mut Cell, own: &Own, dir: &str) {
     let seen = files_in(dir);
     c.list("files", seen.clone());
-    c.check("theFourFiles", seen == four(own));
+    c.check("theFilesLaid", seen == laid_files(own));
+    c.check("licencesThere", licence_names(own).iter().all(|n| seen.contains(n)));
 }
 
 fn shortcut(own: &Own) -> String {

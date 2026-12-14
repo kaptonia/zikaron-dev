@@ -146,7 +146,7 @@ fn empty_basis() -> Value {
 
 fn no_root(n: book::NoRoot) -> Fault {
     match n {
-        book::NoRoot::Empty => Fault::known(Known::NoGenesis, "这本账里没有创世条目".to_string()),
+        book::NoRoot::Empty => Fault::known(Known::NoGenesis, "此账本中没有创世条目".to_string()),
         book::NoRoot::Forked(n) => Fault::known(Known::ForkedRoot, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail079, &[&(n).to_string()]))),
     }
 }

@@ -8896,7 +8896,7 @@
   },
   {
    "id": "packaging-release",
-   "familyVersion": 8,
+   "familyVersion": 9,
    "origin": {
     "by": "ZIKARON",
     "previous": 5
@@ -8947,6 +8947,10 @@
     {
      "path": "crates/app/src/about.rs",
      "name": "the_notices_name_the_crates_the_app_links"
+    },
+    {
+     "path": "crates/app/src/about.rs",
+     "name": "the_own_licence_is_the_packages_page"
     },
     {
      "path": "crates/zikaron-pack/src/elf.rs",
@@ -9018,11 +9022,27 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "a_licence_file_without_a_last_line_end_is_still_set_apart"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "a_named_licence_file_missing_stops_the_package_and_is_named"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "a_shortcut_is_read_to_the_program_it_opens"
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "an_installer_build_that_fails_after_the_base_leaves_no_package_under_the_products_name"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "an_installer_takes_three_numbers_within_the_installers_bounds"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "one_licence_file_makes_the_page_and_the_package_file_of_before"
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
@@ -9062,6 +9082,10 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "the_products_licence_files_are_carried_whole_in_its_order"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "the_systems_answers_are_read_as_they_are_written"
     },
     {
@@ -9078,7 +9102,15 @@
     },
     {
      "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "a_failing_cell_names_the_checks_that_broke_and_what_it_read"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
      "name": "a_file_that_is_not_a_whole_msi_is_refused_by_name"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msidb.rs",
+     "name": "a_stream_is_taken_by_its_name_among_the_roots_own_even_when_a_storage_lists_the_same_name_first"
     },
     {
      "path": "crates/zikaron-pack/tests/msidb.rs",
@@ -12397,6 +12429,12 @@
    "why": "this product's own network page (its RPC node rows and REST cards) driven through its own probe; each product tests its own pages.",
    "paths": [
     "crates/app/tests/checks_more/network_page.rs"
+   ]
+  },
+  {
+   "why": "this product's own window walks over a change of language and of home (the other entry's detail, the network page's refusals, the record kit page's pick, the home's own language on every way there), declared by the shared test root (`checks.rs`); each product tests its own pages.",
+   "paths": [
+    "crates/app/tests/checks_more/lang_turn.rs"
    ]
   },
   {

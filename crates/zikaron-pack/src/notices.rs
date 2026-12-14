@@ -24,6 +24,58 @@ pub fn make(cargo: &str, manifest: &Path, target: &str, roots: &[&str], extra: &
     Ok(text)
 }
 
+pub const OWN_SEPARATOR: &str = "----------------------------------------";
+
+pub fn own_licence_name(name: &str) -> String {
+    format!("{name}.txt")
+}
+
+pub fn own_licences(root: &Path, names: &[&str]) -> Result<Vec<(String, String)>, String> {
+    if names.is_empty() {
+        return Err("the product names no licence file of its own".into());
+    }
+    let mut read = Vec::new();
+    let mut missing = Vec::new();
+    for n in names {
+        match std::fs::read_to_string(root.join(n)) {
+            Ok(t) => read.push((n.to_string(), t)),
+            Err(e) => missing.push(format!("{n} ({e})")),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!("licence files named by the product are missing at {}: {}", root.display(), missing.join(", ")));
+    }
+    Ok(read)
+}
+
+pub fn own_licence_page(parts: &[(String, String)]) -> String {
+    let mut page = String::new();
+    for (i, (_, text)) in parts.iter().enumerate() {
+        if i > 0 {
+            if !page.ends_with('\n') {
+                page.push('\n');
+            }
+            page.push('\n');
+            page.push_str(OWN_SEPARATOR);
+            page.push_str("\n\n");
+        }
+        page.push_str(text);
+    }
+    page
+}
+
+pub fn lay_own_licences(root: &Path, names: &[&str], into: &Path) -> Result<Vec<PathBuf>, String> {
+    let parts = own_licences(root, names)?;
+    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let mut laid = Vec::new();
+    for (n, _) in &parts {
+        let to = into.join(own_licence_name(n));
+        std::fs::copy(root.join(n), &to).map_err(|e| format!("{n}: {e}"))?;
+        laid.push(to);
+    }
+    Ok(laid)
+}
+
 struct Pkg {
     name: String,
     version: String,
