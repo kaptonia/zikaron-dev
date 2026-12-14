@@ -698,6 +698,8 @@ fn the_language_an_install_ran_in_is_read_from_its_log_in_either_encoding() {
     assert_eq!(check::logged_language(log.as_bytes()), "2052");
     let wide: Vec<u8> = log.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     assert_eq!(check::logged_language(&wide), "2052");
+    let marked: Vec<u8> = [0xFF, 0xFE].into_iter().chain(wide.iter().copied()).collect();
+    assert_eq!(check::logged_language(&marked), "2052");
     assert_eq!(check::logged_language(b"no such line"), "");
 }
 
@@ -707,4 +709,14 @@ fn the_chinese_strings_are_read_with_their_escapes() {
     assert_eq!(own, vec![("A".to_string(), "上一步(&B)".to_string()), ("B".to_string(), "单击\u{201C}下一步\u{201D}".to_string())]);
     assert_eq!(check::control_text("<Dialog Id=\"D\"><Control Id=\"T\" Type=\"Text\"><Text>附加&amp;任务</Text></Control></Dialog>", "D", "T"), Some("附加&任务".to_string()));
     assert_eq!(check::control_text("<Dialog Id=\"D\"><Control Id=\"T\" Text=\"x\" /></Dialog>", "D", "U"), None);
+}
+
+#[test]
+fn a_failing_cell_names_the_checks_that_broke_and_what_it_read() {
+    let mut c = check::Cell::new("englishInstall");
+    c.int("exit", 0);
+    c.check("installed", true);
+    c.text("productLanguage", "");
+    c.check("inThisLanguage", false);
+    assert_eq!(check::failing(&c), "englishInstall: inThisLanguage [exit 0, productLanguage \"\"]");
 }

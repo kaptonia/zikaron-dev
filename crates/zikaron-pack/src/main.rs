@@ -115,12 +115,12 @@ fn run(args: &[String]) -> Result<String, String> {
             let (dist, out) = (dist.ok_or("--dist is required")?, out.ok_or("--out is required")?);
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
             let cells = zikaron_pack::installcheck::run(&root, &dist, &out, &zikaron_pack::own::WINDOWS)?;
-            let failed: Vec<&str> = cells.iter().filter(|c| !c.ok).map(|c| c.name).collect();
+            let failed: Vec<String> = cells.iter().filter(|c| !c.ok).map(zikaron_pack::installcheck::failing).collect();
             let at = out.join(zikaron_pack::installcheck::READINGS);
             if failed.is_empty() {
                 Ok(format!("windows-check: {} cells hold, readings in {}", cells.len(), at.display()))
             } else {
-                Err(format!("windows-check: {} of {} cells fail ({}), readings in {}", failed.len(), cells.len(), failed.join(", "), at.display()))
+                Err(format!("windows-check: {} of {} cells fail ({}), readings in {}", failed.len(), cells.len(), failed.join("; "), at.display()))
             }
         }
         Some("appimage-runtime") => {

@@ -62,6 +62,16 @@ impl Cell {
     }
 }
 
+pub fn failing(c: &Cell) -> String {
+    let broke: Vec<&str> = c.facts.iter().filter(|(_, f)| matches!(f, Fact::Yes(false))).map(|(k, _)| *k).collect();
+    let read: Vec<String> = c.facts.iter().filter_map(|(k, f)| match f {
+        Fact::Int(n) => Some(format!("{k} {n}")),
+        Fact::Text(t) => Some(format!("{k} {t:?}")),
+        _ => None,
+    }).collect();
+    format!("{}: {} [{}]", c.name, broke.join(", "), read.join(", "))
+}
+
 pub fn escaped(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
@@ -675,8 +685,9 @@ pub fn chinese_wizard(t: &Tables, codepage: u32, decompiled: &str, wxl: &str, in
 }
 
 pub fn logged_language(log: &[u8]) -> String {
-    let said = if log.len() >= 2 && log.iter().skip(1).step_by(2).take(64).all(|&b| b == 0) {
-        String::from_utf16_lossy(&log.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>())
+    let wide = log.strip_prefix(&[0xFF, 0xFE][..]).or_else(|| (log.len() >= 2 && log.iter().skip(1).step_by(2).take(64).all(|&b| b == 0)).then_some(log));
+    let said = if let Some(wide) = wide {
+        String::from_utf16_lossy(&wide.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>())
     } else {
         String::from_utf8_lossy(log).into_owned()
     };
