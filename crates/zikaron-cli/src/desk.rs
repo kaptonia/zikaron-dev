@@ -180,26 +180,10 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
                 Some(t) => verbs::with_taken(a, &t.names, &t.path),
                 None => a,
             };
-            match work {
-                Some(w) => {
-                    let mut m = Vec::new();
-                    if let Some(found) = w.found {
-                        m.push((Key::WorkFound, zikaron::json::Value::Bool(found)));
-                    }
-                    if let Some(f) = &w.file {
-                        m.push((Key::FileFound, zikaron::json::Value::Bool(f.found)));
-                        m.push((Key::FileDigest, s(&f.digest)));
-                        if let Some(e) = &f.entry {
-                            m.push((Key::FileEntryId, s(e)));
-                        }
-                    }
-                    m.push((Key::Mismatches, zikaron::json::Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
-                    a.with(m)
-                }
-                None => a,
-            }
+            with_work(a, work)
         }
         Reply::KitRefused { verdict, subject } => verbs::kit_refused(&verdict, subject.as_deref()),
+        Reply::Entries { entries, rejected, records, unanswered, work } => with_work(verbs::entries_answer(entries, &rejected, &records, &unanswered), work),
         Reply::Queued { count } => verbs::queued(count),
         Reply::OnDesktop => on_desktop(),
         Reply::Refused { code, tail, network, zh, en, .. } if verb == "anchor" => crate::sealedsend::send_refused(&code, &tail, network, out::pick(zh, en)),
@@ -217,7 +201,7 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
             None if crate::deskport::is_local(verb) => {
                 let members = vec![(Key::Detail, s(&tail))];
                 let a = if network { out::unanswered(Reason::Failed, members) } else { out::denied(Reason::Failed, members) };
-                a.telling(out::pick(format!("没做成:{zh}"), format!("Not done: {en}")))
+                a.telling(out::pick(format!("未完成:{zh}"), format!("Not done: {en}")))
             }
             None => absent(Door::Broken, Said::DoorBroken),
         },
@@ -228,9 +212,30 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
         Reply::Face { table, moment, omitted } => crate::faceverbs::table_answer(table.as_bytes(), moment, &omitted),
         Reply::Done { answer } => done(&answer),
         Reply::Unchecked { answer, unread } if verb == "publish-check" => answered(&answer, Some(Reason::Unchecked)).telling(out::pick(format!("有 {unread} 个文件缺失或不一致。"), format!("{unread} files missing or different."))),
-        Reply::Unchecked { answer, unread } => answered(&answer, Some(Reason::Unchecked)).telling(out::pick(format!("有 {unread} 处没核成:看各行的 reason。"), format!("{unread} not checked: see each row's reason."))),
+        Reply::Unchecked { answer, unread } => answered(&answer, Some(Reason::Unchecked)).telling(out::pick(format!("有 {unread} 处核验未完成:请查看各行的 reason。"), format!("{unread} not checked: see each row's reason."))),
         Reply::Judged { answer, code, network, zh, en } => judged(&answer, &code, network).telling(out::pick(zh, en)),
         Reply::Joined { joined, read } => crate::faceverbs::joined_answer(joined, &read.iter().map(|r| (r.root.clone(), r.moment, r.omitted.clone())).collect::<Vec<_>>()),
+    }
+}
+
+fn with_work(a: Answer, work: Option<zikaron_glue::door::WorkSeen>) -> Answer {
+    match work {
+        Some(w) => {
+            let mut m = Vec::new();
+            if let Some(found) = w.found {
+                m.push((Key::WorkFound, zikaron::json::Value::Bool(found)));
+            }
+            if let Some(f) = &w.file {
+                m.push((Key::FileFound, zikaron::json::Value::Bool(f.found)));
+                m.push((Key::FileDigest, s(&f.digest)));
+                if let Some(e) = &f.entry {
+                    m.push((Key::FileEntryId, s(e)));
+                }
+            }
+            m.push((Key::Mismatches, zikaron::json::Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
+            a.with(m)
+        }
+        None => a,
     }
 }
 

@@ -633,6 +633,75 @@ pub fn exchange(t: &Target, request: &[u8], limits: &Limits) -> Result<Vec<u8>, 
     }
 }
 
+pub struct Line {
+    live: keep::Live,
+    closed: bool,
+}
+
+pub fn line(t: &Target, limits: &Limits) -> Result<Line, Fail> {
+    let clock = Clock::start(limits.deadline);
+    let ways = route::way_for(t, clock.system_wait()?).ways();
+    let live = open(t, &ways, &clock)?;
+    route::note_reached(t);
+    Ok(Line { live, closed: false })
+}
+
+impl Line {
+    fn shut(&mut self) -> Fail {
+        self.closed = true;
+        keep::cut()
+    }
+
+    pub fn send(&mut self, bytes: &[u8], within: Duration) -> Result<(), Fail> {
+        if self.closed || keep::closing() {
+            self.closed = true;
+            return Err(Fail::Closed);
+        }
+        let clock = Clock::start(within);
+        if let Err(f) = clock.bound(self.live.conn.stream.tcp()) {
+            return Err(if keep::closing() { self.shut() } else { f });
+        }
+        match self.live.conn.stream.send(bytes) {
+            Ok(()) => Ok(()),
+            Err(_) if keep::closing() => Err(self.shut()),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Err(clock.late()),
+            Err(e) => Err(self.live.conn.stream.fail(e)),
+        }
+    }
+
+    pub fn read(&mut self, buf: &mut [u8], wait: Duration) -> Result<Option<usize>, Fail> {
+        if self.closed || keep::closing() {
+            self.closed = true;
+            return Err(Fail::Closed);
+        }
+        if buf.is_empty() {
+            return Ok(None);
+        }
+        let until = Instant::now() + wait;
+        loop {
+            let slice = until.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), SLICE);
+            let stream = &mut self.live.conn.stream;
+            let set = stream.tcp().set_read_timeout(Some(slice));
+            let got = set.and_then(|_| stream.read(buf));
+            if keep::closing() {
+                return Err(self.shut());
+            }
+            match got {
+                Ok(0) => return Err(Fail::Stream("the peer closed the line".into())),
+                Ok(n) => return Ok(Some(n)),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    if Instant::now() >= until {
+                        return Ok(None);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Err(Fail::Stream("the peer closed the line".into())),
+                Err(e) => return Err(self.live.conn.stream.fail(e)),
+            }
+        }
+    }
+}
+
 pub struct Answer {
     pub status: u16,
     pub location: Option<String>,

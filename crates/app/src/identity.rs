@@ -744,6 +744,7 @@ pub fn rename(reg: &mut Registry, id: &str, label: &str) -> Result<Row, Fault> {
 }
 
 pub fn choose_network(reg: &mut Registry, id: &str, name: &str) -> Result<Row, Fault> {
+    let name = crate::deploy::as_chosen(name);
     if !crate::deploy::is_choice(name) {
         return Err(Fault::known(Known::IdentitiesShape, name.to_string()));
     }

@@ -381,10 +381,27 @@ fn the_known_table_is_closed_and_each_member_has_a_sentence() {
     use app::fault::{translate, Known};
     let mut said: Vec<&str> = Vec::new();
     for k in Known::ALL {
-        let s = translate(k);
-        assert!(!s.is_empty(), "{} 没有人话", k.as_str());
-        assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
-        said.push(s);
+        let (zh, en) = translate(k);
+        for s in [zh, en] {
+            assert!(!s.is_empty(), "{} 没有人话", k.as_str());
+            assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
+            said.push(s);
+        }
+    }
+}
+
+#[test]
+fn an_english_fault_says_no_chinese_in_its_details() {
+    use app::fault::{Fault, Known};
+    let cjk = |s: &str| s.chars().any(|c| ('\u{3000}'..='\u{9fff}').contains(&c) || ('\u{ff00}'..='\u{ffef}').contains(&c));
+    for k in Known::ALL {
+        let (zh, en) = app::fault::translate(k);
+        assert!(!cjk(en), "{}: the English sentence holds Chinese: {en}", k.as_str());
+        assert!(cjk(zh), "{}: the Chinese sentence: {zh}", k.as_str());
+    }
+    for k in Known::ALL {
+        let s = app::lang::both_of(|| Fault::known(k, String::new()).evidence()).en;
+        assert!(!cjk(&s), "{}: an English window's details hold Chinese; victim: one who reads no Chinese: {s}", k.as_str());
     }
 }
 
@@ -458,7 +475,8 @@ fn there_is_no_system_keychain_interface_anywhere() {
         assert!(!hits(zh) && !hits(en), "话册 {k:?} 的人话还说钥匙串");
     }
     for k in app::fault::Known::ALL {
-        assert!(!hits(app::fault::translate(k)), "拒因 {} 的人话还说钥匙串", k.as_str());
+        let (zh, en) = app::fault::translate(k);
+        assert!(!hits(zh) && !hits(en), "拒因 {} 的人话还说钥匙串", k.as_str());
     }
     let platform = code_only(&read_src_file("platform.rs").expect("平台接口那一处"));
     assert_eq!(platform.matches("pub fn ask_path(").count(), 1, "选档框只此一处");
@@ -906,6 +924,61 @@ fn shipped_crate_files() -> Vec<(PathBuf, String)> {
         walk(&e.path().join("src"), &mut out);
     }
     out
+}
+
+fn gas_times_fee(line: &str) -> bool {
+    let mut bare = String::new();
+    let mut quoted = false;
+    let mut last = ' ';
+    for ch in line.chars() {
+        if ch == '"' && last != '\\' {
+            quoted = !quoted;
+        } else if !quoted {
+            bare.push(ch);
+        }
+        last = ch;
+    }
+    bare.split([',', ';', '{', '}']).any(|piece| {
+        let words: Vec<&str> = piece.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+        let labels: Vec<String> = piece.split("::").flat_map(|p| p.split(|c: char| c == ' ' || c == '(')).filter_map(|w| w.strip_suffix(':').map(str::to_string)).collect();
+        let named: Vec<&str> = words.iter().copied().filter(|w| !labels.iter().any(|l| l == w)).collect();
+        let times = piece.contains(" * ") || ["saturating_mul", "checked_mul", "wrapping_mul"].iter().any(|m| piece.contains(m));
+        let gas = named.iter().any(|w| w.to_ascii_lowercase().contains("gas") && !w.to_ascii_lowercase().contains("per_gas"));
+        let fee = named.iter().any(|w| {
+            let w = w.to_ascii_lowercase();
+            w.contains("fee") || w.contains("price") || w.contains("per_gas")
+        });
+        times && gas && fee
+    })
+}
+
+#[test]
+fn an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula() {
+    for was in [
+        "let need = u128::from(fees.gas_limit).saturating_mul(u128::from(fees.max_fee)).saturating_mul(2).saturating_mul(calls as u128);",
+        "let cost = u128::from(tf.gas_limit).saturating_mul(u128::from(tf.max_fee));",
+        "let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), u128::from(per_gas) * u128::from(stuck.sent.gas_limit));",
+    ] {
+        assert!(gas_times_fee(was), "the gauge sees the hand-rolled forms: {was}");
+    }
+    assert!(!gas_times_fee("Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }"));
+    assert!(!gas_times_fee("(\"insufficient funds for gas * price + value\", Refusal::Funds),"));
+    const TEST_TOOLING: &str = "zikaron-campaign";
+    let formula = Path::new("zikaron-anchor").join("src").join("send.rs");
+    let mut found = Vec::new();
+    for (path, text) in shipped_crate_files() {
+        if path.components().any(|c| c.as_os_str() == TEST_TOOLING) {
+            continue;
+        }
+        let shipped = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for line in code_only(shipped).lines() {
+            if gas_times_fee(line) {
+                found.push((path.clone(), line.trim().to_string()));
+            }
+        }
+    }
+    assert_eq!(found.len(), 1, "gas times fee is multiplied in one place only, `Fees::at_gas`: {found:?}");
+    assert!(found[0].0.ends_with(&formula) && found[0].1.contains("self.max_fee as u128 * gas as u128") && found[0].1.contains("self.data"), "{found:?}");
 }
 
 #[test]
@@ -3586,7 +3659,7 @@ fn every_exit_effect_takes_the_gates_pass() {
 
 #[test]
 fn the_desktop_says_the_connection_layers_before_it_reaches_the_sender() {
-    let wiring = ["chainx.rs", "sendx.rs", "exitgate.rs", "queue.rs", "auditx.rs", "action.rs", "sign.rs", "task.rs", "fault.rs", "lib.rs"];
+    let wiring = ["chainx.rs", "sendx.rs", "exitgate.rs", "queue.rs", "auditx.rs", "action.rs", "sign.rs", "task.rs", "fault.rs", "lib.rs", "bridge.rs"];
     for (name, text) in shipped() {
         let code = code_only(&text);
         if code.contains("zikaron_send::") {
@@ -4551,6 +4624,8 @@ mod gaps_r20b2;
 mod a8_gates;
 #[path = "checks_more/a8_send.rs"]
 mod a8_send;
+#[path = "checks_more/bridge.rs"]
+mod bridge;
 #[path = "checks_more/venue.rs"]
 mod venue;
 #[path = "checks_more/a8_skeleton.rs"]
@@ -4627,6 +4702,8 @@ mod r34b4;
 mod r34b7;
 #[path = "checks_more/r34n10.rs"]
 mod r34n10;
+#[path = "checks_more/update_turn.rs"]
+mod update_turn;
 
 #[test]
 fn a_broken_way_is_said_in_the_desktops_words_with_machine_evidence() {

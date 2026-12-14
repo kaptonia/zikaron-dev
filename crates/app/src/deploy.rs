@@ -38,12 +38,31 @@ pub fn of_kind(kind: Kind) -> impl Iterator<Item = &'static Deployment> {
     KNOWN.iter().filter(move |d| d.kind == kind)
 }
 
+pub fn test_set() -> impl Iterator<Item = &'static Deployment> {
+    of_kind(Kind::TestOnly)
+}
+
 pub fn test_row() -> Option<&'static Deployment> {
-    of_kind(Kind::TestOnly).next()
+    test_set().next()
+}
+
+pub fn test_watched() -> impl Iterator<Item = &'static Deployment> {
+    test_set().skip(1)
 }
 
 pub fn is_test_row(name: &str) -> bool {
-    test_row().is_some_and(|d| d.name == name)
+    test_set().any(|d| d.name == name)
+}
+
+pub fn in_test_set(chain_id: u64) -> bool {
+    test_set().any(|d| d.chain_id == chain_id)
+}
+
+pub fn as_chosen(name: &str) -> &str {
+    match test_row() {
+        Some(w) if is_test_row(name) => w.name,
+        _ => name,
+    }
 }
 
 pub fn choices() -> Vec<&'static str> {
@@ -155,13 +174,16 @@ mod tests {
     fn each_kind_is_read_by_its_kind_and_every_name_stays_known() {
         assert_eq!(of_kind(Kind::Wizard).map(|d| d.name).collect::<Vec<_>>(), vec![DEFAULT], "the wizard lists the default row");
         assert_eq!(of_kind(Kind::Preset).map(|d| d.chain_id).collect::<Vec<_>>(), vec![10], "the one preset");
-        assert_eq!(test_row().map(|d| d.chain_id), Some(11_155_111), "test mode's one row");
-        assert_eq!(of_kind(Kind::TestOnly).count(), 1);
+        assert_eq!(test_row().map(|d| d.chain_id), Some(11_155_111), "test mode writes to Sepolia");
+        assert_eq!(test_set().map(|d| d.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420], "test mode is Sepolia and OP Sepolia; victim: one trying an L2 in test mode");
+        assert_eq!(test_watched().map(|d| d.chain_id).collect::<Vec<_>>(), vec![11_155_420], "OP Sepolia is watched");
+        assert!(in_test_set(11_155_111) && in_test_set(11_155_420) && !in_test_set(1) && !in_test_set(10));
+        assert_eq!((as_chosen("op-sepolia"), as_chosen("sepolia"), as_chosen("mainnet"), as_chosen(CUSTOM)), ("sepolia", "sepolia", "mainnet", CUSTOM), "any row of the set by name is test mode");
         assert_eq!(of_kind(Kind::Legacy).map(|d| d.name).collect::<Vec<_>>(), vec!["arbitrum-one"], "read for old data alone");
         for d in KNOWN {
             assert_eq!(named(d.name), Some(&d), "{} is still known by name", d.name);
         }
-        assert!(is_test_row("sepolia") && !is_test_row("mainnet") && !is_test_row("op-mainnet"));
+        assert!(is_test_row("sepolia") && is_test_row("op-sepolia") && !is_test_row("mainnet") && !is_test_row("op-mainnet"));
     }
 
     #[test]

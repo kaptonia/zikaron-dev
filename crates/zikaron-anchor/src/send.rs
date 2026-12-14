@@ -92,24 +92,25 @@ pub struct Fees {
     pub priority: u64,
     pub gas_limit: u64,
     pub from_chain: bool,
+    pub data: u128,
 }
 
 impl Fees {
     pub fn fallback() -> Fees {
-        Fees { max_fee: MAX_FEE, priority: PRIORITY_FEE, gas_limit: GAS_LIMIT, from_chain: false }
+        Fees { max_fee: MAX_FEE, priority: PRIORITY_FEE, gas_limit: GAS_LIMIT, from_chain: false, data: 0 }
     }
 
     pub fn of(base_fee: Option<u64>, tip: Option<u64>) -> Fees {
         let Some(base) = base_fee else { return Fees::fallback() };
         let priority = tip.map(|t| t.min(PRIORITY_FEE)).unwrap_or(PRIORITY_FEE);
-        Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true }
+        Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }
     }
 
     pub fn replacing(old: Fees, now: Fees) -> Fees {
         let up = |x: u64| x.saturating_mul(100 + REPLACE_BUMP_PERCENT).div_ceil(100).max(x.saturating_add(1));
         let max_fee = now.max_fee.max(up(old.max_fee));
         let priority = now.priority.max(up(old.priority)).min(max_fee);
-        Fees { max_fee, priority, gas_limit: old.gas_limit, from_chain: now.from_chain }
+        Fees { max_fee, priority, gas_limit: old.gas_limit, from_chain: now.from_chain, data: now.data }
     }
 
     pub fn with_estimate(self, estimate: u64) -> Fees {
@@ -120,9 +121,46 @@ impl Fees {
         Fees { gas_limit: plain_limit_for(estimate), ..self }
     }
 
-    pub fn cap_wei(self) -> u128 {
-        self.max_fee as u128 * self.gas_limit as u128
+    pub fn with_data(self, data: u128) -> Fees {
+        Fees { data, ..self }
     }
+
+    pub fn at_gas(self, gas: u64) -> u128 {
+        (self.max_fee as u128 * gas as u128).saturating_add(self.data)
+    }
+
+    pub fn cap_wei(self) -> u128 {
+        self.at_gas(self.gas_limit)
+    }
+
+    pub fn draft(self, chain_id: u64, to: [u8; 20], value: u128, data: &[u8]) -> Unsigned {
+        Unsigned { chain_id, nonce: u64::MAX, max_priority_fee: self.priority, max_fee: self.max_fee, gas: self.gas_limit, to, value, data: data.to_vec() }
+    }
+}
+
+pub const DATA_FEE_ORACLE: [u8; 20] = [0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f];
+
+pub fn data_fee<T>(tx: &Unsigned, ask: &mut dyn FnMut(&str, &Value) -> Result<Value, T>, shape: &dyn Fn(&str, &Value) -> T) -> Result<u128, T> {
+    let at = zikaron::hexfmt::encode(&DATA_FEE_ORACLE);
+    let code = ask("eth_getCode", &Value::Arr(vec![Value::Str(at), Value::Str("latest".into())]))?;
+    let code = code.as_str().and_then(zikaron::hexfmt::decode).ok_or_else(|| shape("eth_getCode", &code))?;
+    if code.is_empty() {
+        return Ok(0);
+    }
+    let bytes = tx.payload();
+    let word = |n: usize| {
+        let mut w = [0u8; 32];
+        w[24..].copy_from_slice(&(n as u64).to_be_bytes());
+        w
+    };
+    let mut data = zikaron::cryptox::keccak256(b"getL1Fee(bytes)")[..4].to_vec();
+    data.extend_from_slice(&word(32));
+    data.extend_from_slice(&word(bytes.len()));
+    data.extend_from_slice(&bytes);
+    data.resize(4 + 64 + bytes.len().div_ceil(32) * 32, 0);
+    let fee = ask("eth_call", &crate::book::call_params(&DATA_FEE_ORACLE, &data, "latest"))?;
+    let answered = fee.as_str().and_then(zikaron::hexfmt::decode).filter(|w| w.len() == 32 && w[..16].iter().all(|b| *b == 0));
+    answered.map(|w| u128::from_be_bytes(w[16..].try_into().unwrap_or([0; 16]))).ok_or_else(|| shape("eth_call", &fee))
 }
 
 pub fn tip_params(block: u64) -> Value {
@@ -361,11 +399,11 @@ pub fn anchor_landed(
     let from = cryptox::address_of_privkey(key).ok_or(NotSent::Send(Trouble::Transport(Broke::KeyRange)))?;
     let (to, data) = target(form, registry, hashes, calldata_override.clone(), from).map_err(NotSent::Send)?;
     let call = estimate_call(&from, &to, &data);
+    let mut ask = |method: &str, params: &Value| -> Result<Value, Trouble> {
+        let w = crate::patience::ask(ep, method, params)?;
+        crate::judge::read_as_decided(method, params, &w).ok_or_else(|| Trouble::Transport(Broke::Unread { method: method.to_string() }))
+    };
     let gas = {
-        let mut ask = |method: &str, params: &Value| -> Result<Value, Trouble> {
-            let w = crate::patience::ask(ep, method, params)?;
-            crate::judge::read_as_decided(method, params, &w).ok_or_else(|| Trouble::Transport(Broke::Unread { method: method.to_string() }))
-        };
         let head = match ask("eth_blockNumber", &Value::Arr(vec![])) {
             Ok(v) => v.as_str().and_then(quantity).ok_or_else(|| Trouble::Transport(Broke::Unread { method: "eth_blockNumber".into() })),
             Err(Trouble::Node(m)) => Err(Trouble::Transport(Broke::Said(m))),
@@ -375,6 +413,8 @@ pub fn anchor_landed(
     }
     .map_err(NotSent::Gas)?;
     let fees = fees.with_estimate(gas);
+    let shape = |method: &str, _: &Value| Trouble::Transport(Broke::Unread { method: method.to_string() });
+    let fees = fees.with_data(data_fee(&fees.draft(chain_id, to, 0, &data), &mut ask, &shape).map_err(NotSent::Send)?);
     funds(&mut *ep, fees.cap_wei(), &from).map_err(|_| NotSent::Funds)?;
     let nonce = match nonce {
         Some(n) => n,
@@ -940,16 +980,32 @@ mod fee_tests {
         assert_eq!(tip_of(&history(&[])), None);
         assert_eq!(tip_of(&Value::Null), None);
         assert_eq!(tip_of(&Value::Obj(vec![("reward".into(), Value::Arr(vec![Value::Arr(vec![Value::Str("0xzz".into())])]))])), None);
-        assert_eq!(Fees::of(Some(10), Some(3)), Fees { max_fee: 23, priority: 3, gas_limit: GAS_LIMIT, from_chain: true });
+        assert_eq!(Fees::of(Some(10), Some(3)), Fees { max_fee: 23, priority: 3, gas_limit: GAS_LIMIT, from_chain: true, data: 0 });
         assert_eq!(Fees::of(Some(10), Some(PRIORITY_FEE * 3)).priority, PRIORITY_FEE);
         assert_eq!(Fees::of(Some(10), None).priority, PRIORITY_FEE);
-        assert_eq!(Fees::of(Some(0), Some(0)), Fees { max_fee: 0, priority: 0, gas_limit: GAS_LIMIT, from_chain: true });
+        assert_eq!(Fees::of(Some(0), Some(0)), Fees { max_fee: 0, priority: 0, gas_limit: GAS_LIMIT, from_chain: true, data: 0 });
         assert_eq!(Fees::of(Some(u64::MAX), Some(1)).max_fee, u64::MAX);
         assert_eq!(Fees::of(None, Some(1)), Fees::fallback());
         assert!(!Fees::fallback().from_chain);
         let even = Fees::of(Some(PRIORITY_FEE), Some(PRIORITY_FEE * 5));
         assert_eq!((even.max_fee, even.priority), (MAX_FEE, PRIORITY_FEE));
         assert!(even.from_chain);
+    }
+
+    #[test]
+    fn the_cap_is_the_gas_cap_and_the_data_charge_and_nothing_else_adds_it() {
+        let f = Fees { max_fee: 23, priority: 3, gas_limit: 45_000, from_chain: true, data: 0 };
+        assert_eq!(f.cap_wei(), 23 * 45_000, "a chain that charges no data: the gas cap alone");
+        let op = f.with_data(7_000);
+        assert_eq!(op.cap_wei(), 23 * 45_000 + 7_000, "a chain that charges for data: both");
+        assert_eq!(op.at_gas(30_000), 23 * 30_000 + 7_000, "an amount at a gas count carries the data charge once");
+        assert_eq!(Fees { max_fee: u64::MAX, gas_limit: u64::MAX, ..op.with_data(u128::MAX) }.cap_wei(), u128::MAX, "the widest never wraps");
+        assert_eq!(Fees::fallback().data, 0);
+        assert_eq!(Fees::of(Some(10), Some(3)).data, 0);
+        assert_eq!(op.with_estimate(30_000).data, 7_000, "a new limit keeps the charge");
+        assert_eq!(Fees::replacing(op, f.with_data(9_000)).data, 9_000, "a resend carries the charge read now");
+        let d = op.draft(10, [0x22; 20], 5, &[1, 2]);
+        assert_eq!((d.chain_id, d.nonce, d.max_priority_fee, d.max_fee, d.gas, d.to, d.value, d.data.as_slice()), (10, u64::MAX, 3, 23, 45_000, [0x22; 20], 5, &[1u8, 2][..]), "the transaction priced is the one sent, its nonce at the widest");
     }
 
     #[test]

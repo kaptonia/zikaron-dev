@@ -334,3 +334,32 @@ fn the_writing_chain_is_read_again_once_a_withdrawal_notice_lands_on_it() {
     }
     assert_eq!(started, vec![(1, 0), (0, 1)], "landed on the writing chain: its reading again; on another chain: each chain's gas");
 }
+
+#[test]
+fn installing_a_package_changed_since_it_was_checked_says_so_deletes_it_and_opens_nothing() {
+    if super::alone_in(module_path!(), "installing_a_package_changed_since_it_was_checked_says_so_deletes_it_and_opens_nothing") {
+        return;
+    }
+    use app::lang::{fill1, t, Key};
+    let (mut s, at) = r39_author("open-changed");
+    for (form, swap) in [("changed", true), ("gone", false)] {
+        let dir = at.join(format!("update-{form}"));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = dir.join("p.dmg");
+        std::fs::write(&path, b"package").expect("package");
+        let digest = app::update::digest_of_file(&path).expect("digest");
+        if swap {
+            std::fs::write(&path, b"packagf").expect("changed");
+        } else {
+            std::fs::remove_file(&path).expect("gone");
+        }
+        s.update.phase = app::update::Phase::Ready(app::update::Ready { version: (0, 2, 3), path: path.clone(), digest, block: 12 });
+        let ctx = zikaron_ui::egui::Context::default();
+        let _ = zikaron_ui::skin::dress(&ctx);
+        let (back, said) = app::window::probe_update_open(&ctx, s, 900.0, 700.0);
+        s = back;
+        assert_eq!(said, Some((fill1(Key::UpdateSumsFailed, "0.2.3"), t(Key::UpdateDeletedSmall).to_string())), "{form}: the press is answered by name");
+        assert!(!path.exists(), "{form}: no package is left to open");
+        assert_eq!(s.update.phase, app::update::Phase::Unknown, "{form}: the row asks for a check again");
+    }
+}

@@ -30,6 +30,10 @@ pub enum Kind {
     ChainCheck,
     ChainReads,
     ChainGas,
+    TestChains,
+    BridgeTrial,
+    BridgeSend,
+    BridgeRead,
     Gas,
     Take,
     Record,
@@ -81,6 +85,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -126,6 +134,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Extract
@@ -177,6 +189,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -200,7 +216,7 @@ impl Kind {
         }
     }
 
-    pub const ALL: [Kind; 51] = [
+    pub const ALL: [Kind; 55] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -230,6 +246,10 @@ impl Kind {
         Kind::ChainCheck,
         Kind::ChainReads,
         Kind::ChainGas,
+        Kind::TestChains,
+        Kind::BridgeTrial,
+        Kind::BridgeSend,
+        Kind::BridgeRead,
         Kind::Gas,
         Kind::Take,
         Kind::Record,
@@ -272,6 +292,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -316,6 +340,10 @@ impl Kind {
             Kind::ChainCheck => "chaincheck",
             Kind::ChainReads => "chain-reads",
             Kind::ChainGas => "chain-gas",
+            Kind::TestChains => "test-chains",
+            Kind::BridgeTrial => "bridge-trial",
+            Kind::BridgeSend => "bridge-send",
+            Kind::BridgeRead => "bridge-read",
             Kind::Gas => "gas",
             Kind::Take => "take",
             Kind::Record => "record",

@@ -168,7 +168,7 @@ fn text_rect(out: &egui::FullOutput, said: &str) -> Rect {
 #[test]
 fn a_status_with_a_small_line_keeps_both_lines_inside_its_row_and_a_one_line_row_keeps_its_height() {
     use zikaron_ui::{button, mark, tokens};
-    let (line, small) = ("0.2.3 已下载,已经链上 Zikaron 核验", "发布者锚定于以太坊主网 · 块 26,912,440");
+    let (line, small) = ("0.2.3 已下载,已经链上 Zikaron 核验", "发布者已在以太坊主网上链 · 块 26,912,440");
     let ctx = dressed();
     let mut out = None;
     for _ in 0..2 {

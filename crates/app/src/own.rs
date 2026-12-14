@@ -43,11 +43,12 @@ pub fn receipts_behind(shell: &crate::shell::Shell) -> Vec<String> {
     ids
 }
 
-pub const DEPLOYMENTS: [crate::deploy::Deployment; 4] = [
+pub const DEPLOYMENTS: [crate::deploy::Deployment; 5] = [
     deploy_row("mainnet", crate::lang::Key::DeployMainnet, crate::deploy::Kind::Wizard),
     deploy_row("sepolia", crate::lang::Key::DeploySepolia, crate::deploy::Kind::TestOnly),
     deploy_row("arbitrum-one", crate::lang::Key::ChainArbitrumOne, crate::deploy::Kind::Legacy),
     deploy_row("op-mainnet", crate::lang::Key::ChainOpMainnet, crate::deploy::Kind::Preset),
+    deploy_row("op-sepolia", crate::lang::Key::ChainOpSepolia, crate::deploy::Kind::TestOnly),
 ];
 
 pub const UPDATE_PAGE: &str = "https://api.github.com";
@@ -57,6 +58,8 @@ pub const UPDATE_REPO: &str = "kaptonia/zikaron";
 pub const UPDATE_PUBLISHER: &str = "0x3be672658efa08b9820bbebaf7c4f0e77433f878";
 
 pub const UPDATE_DEPLOY: &str = "mainnet";
+
+pub const UPDATE_REGISTRY: &str = registry_of(UPDATE_DEPLOY);
 
 pub const UPDATE_PACKAGES: [crate::update::Package; 7] = [
     update_row(crate::update::Form::Dmg, "macos", "aarch64", "ZIKARON-{v}-macos-arm64.dmg"),
@@ -85,6 +88,14 @@ const fn same(a: &str, b: &str) -> bool {
         i += 1;
     }
     true
+}
+
+const fn registry_of(name: &str) -> &'static str {
+    let mut i = 0;
+    while !same(DEPLOYMENTS[i].name, name) {
+        i += 1;
+    }
+    DEPLOYMENTS[i].registry
 }
 
 const fn deploy_row(name: &str, label: crate::lang::Key, kind: crate::deploy::Kind) -> crate::deploy::Deployment {
@@ -228,6 +239,33 @@ pub fn preset_cells(d: &crate::deploy::Deployment) -> Vec<String> {
     cells
 }
 
+static ROW_NODES: std::sync::Mutex<Vec<(u64, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_row_nodes(chain: u64, nodes: Option<Vec<String>>) {
+    let mut held = ROW_NODES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(c, _)| *c != chain);
+    if let Some(n) = nodes {
+        held.push((chain, n));
+    }
+}
+
+pub fn row_nodes(d: &crate::deploy::Deployment) -> Vec<String> {
+    let held = ROW_NODES.lock().unwrap_or_else(|e| e.into_inner());
+    match held.iter().find(|(c, _)| *c == d.chain_id) {
+        Some((_, n)) => n.clone(),
+        None => d.nodes.iter().map(|u| u.to_string()).collect(),
+    }
+}
+
+pub fn test_watch(d: &crate::deploy::Deployment) -> zikaron_seal::ground::Chain {
+    zikaron_seal::ground::Chain {
+        nodes: row_nodes(d),
+        revocations: Contract::Revocations.table(d.chain_id).map(|a| a.0),
+        book: Contract::Book.table(d.chain_id).map(|a| a.0),
+        ..zikaron_seal::ground::Chain::new(d.chain_id, zikaron_seal::ground::Standing::Watch, d.registry_address().0, d.from_block)
+    }
+}
+
 pub fn online(v: &Verdicts) -> bool {
     v.iter().any(|(k, x)| *k == Contract::Registry && x.passed())
 }
@@ -248,7 +286,7 @@ impl NetPick {
     pub fn of_name(name: &str) -> NetPick {
         if name == crate::deploy::CUSTOM {
             NetPick::Custom
-        } else if crate::deploy::test_row().is_some_and(|d| d.name == name) {
+        } else if crate::deploy::is_test_row(name) {
             NetPick::Test
         } else {
             NetPick::Main

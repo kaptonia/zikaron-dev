@@ -231,6 +231,7 @@ pub enum Key {
     SingleSourceChains,
     SingleSourceHistory,
     Unanswered,
+    Rejected,
     Unproven,
     Differed,
     Book,
@@ -308,6 +309,7 @@ impl Key {
             Key::SingleSourceChains => "singleSourceChains",
             Key::SingleSourceHistory => "singleSourceHistory",
             Key::Unanswered => "unanswered",
+            Key::Rejected => "rejected",
             Key::Unproven => "unproven",
             Key::Differed => "differed",
             Key::Book => "book",
@@ -357,7 +359,7 @@ impl Key {
             Key::Sealed => "sealed",
         }
     }
-    pub const ALL: [Key; 72] = [
+    pub const ALL: [Key; 73] = [
         Key::Ok,
         Key::Reason,
         Key::Detail,
@@ -383,6 +385,7 @@ impl Key {
         Key::SingleSourceChains,
         Key::SingleSourceHistory,
         Key::Unanswered,
+        Key::Rejected,
         Key::Unproven,
         Key::Differed,
         Key::Book,

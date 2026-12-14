@@ -128,7 +128,19 @@ pub fn estimate(a: &GasAsk) -> Result<Estimate, Trouble> {
     let (fees, more_left) = node::fees(eps, chain);
     let fees_left: Vec<Why> = left.into_iter().chain(more_left).collect();
     let fees = fees.with_estimate(gas);
+    let to = call.member("to").and_then(Value::as_str).and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok()).ok_or_else(|| Trouble::new(Code::ChainShape, Why::Text(format!("{call:?}"))))?;
+    let fees = fees.with_data(data_fee(eps, &fees.draft(chain, to, 0, data))?);
     Ok(Estimate { gas, calldata: zikaron::hexfmt::encode(data), fees, fees_left, head_time })
+}
+
+pub fn data_fee(eps: &[Endpoint], tx: &zikaron_anchor::send::Unsigned) -> Result<u128, Trouble> {
+    let shape = |_: &str, w: &Value| Trouble::new(Code::ChainShape, Why::Text(format!("{w:?}")));
+    zikaron_anchor::send::data_fee(tx, &mut |method, params| node::ask(eps, method, params).map(|r| r.value), &shape)
+}
+
+fn resent_with_data(eps: &[Endpoint], chain: u64, to: [u8; 20], nonce: u64, input: &[u8], fees: Fees) -> Option<Fees> {
+    let tx = zikaron_anchor::send::Unsigned { nonce, ..fees.draft(chain, to, 0, input) };
+    data_fee(eps, &tx).ok().map(|d| fees.with_data(d))
 }
 
 pub fn funds_gate(b: &Batch, signer: &dyn Signer, fees: Fees, note: &dyn Fn(Note)) -> Result<(), Trouble> {
@@ -1103,7 +1115,10 @@ fn again_of(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce
     .ok();
     let offer = match (txs.len() > RESENDS_MAX, now.base, gas) {
         (true, _, _) => Offer::Spent,
-        (false, Some(base_now), Some(gas)) => Offer::Unheld { fees: now.fees.with_estimate(gas), base_now },
+        (false, Some(base_now), Some(gas)) => match resent_with_data(&eps, chain, who.registry, nonce, &input, now.fees.with_estimate(gas)) {
+            Some(fees) => Offer::Unheld { fees, base_now },
+            None => Offer::PriceUnread,
+        },
         (false, _, _) => Offer::PriceUnread,
     };
     let sent = match &offer {
@@ -1128,7 +1143,7 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
     let qty = |k: &str| text_member(held, k).as_deref().and_then(node::wei).and_then(|n| u64::try_from(n).ok());
     let addr = |k: &str| text_member(held, k).as_deref().and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok());
     let input = text_member(held, "input").as_deref().and_then(zikaron::hexfmt::decode)?;
-    let sent = Fees { max_fee: qty("maxFeePerGas")?, priority: qty("maxPriorityFeePerGas")?, gas_limit: qty("gas")?, from_chain: true };
+    let sent = Fees { max_fee: qty("maxFeePerGas")?, priority: qty("maxPriorityFeePerGas")?, gas_limit: qty("gas")?, from_chain: true, data: 0 };
     let (from, nonce, to) = (addr("from")?, qty("nonce")?, addr("to")?);
     let (offer, left) = if txs.len() > RESENDS_MAX {
         (Offer::Spent, Vec::new())
@@ -1136,7 +1151,10 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
         let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
         let now = node::fee_reading(&eps, chain);
         let offer = match now.base {
-            Some(base_now) if base_now > sent.max_fee => Offer::Resend { fees: Fees::replacing(sent, now.fees), base_now },
+            Some(base_now) if base_now > sent.max_fee => match resent_with_data(&eps, chain, to, nonce, &input, Fees::replacing(sent, now.fees)) {
+                Some(fees) => Offer::Resend { fees, base_now },
+                None => Offer::PriceUnread,
+            },
             Some(base_now) => Offer::NotAbove { base_now },
             None => Offer::PriceUnread,
         };
@@ -1474,6 +1492,34 @@ mod tests {
         let h = wait(vec![unread], 31337, vec![tx], ids, None, std::time::Duration::ZERO, &[], Some(who), Some(4), None).expect("heard");
         let s = h.stuck.expect("a stuck batch");
         assert_eq!((s.offer, s.unpriced, h.receipt), (Offer::PriceUnread, Some(Unpriced::Unread), Receipt::Unused));
+    }
+
+    #[test]
+    fn a_batch_offered_again_on_a_chain_that_charges_for_data_carries_the_charge_or_no_price() {
+        let who = Sender { from: [0x22; 20], registry: [0x11; 20] };
+        let ids = vec![format!("0x{}", "33".repeat(32))];
+        let tx = format!("0x{}", "44".repeat(32));
+        fn priced(m: &str, call: &'static str) -> Option<&'static str> {
+            match m {
+                "eth_chainId" => Some("\"0x7a69\""),
+                "eth_blockNumber" => Some("\"0x40\""),
+                "eth_getBlockByNumber" => Some("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}"),
+                "eth_feeHistory" => Some("{\"oldestBlock\":\"0x3e\",\"reward\":[[\"0x5f5e100\"]]}"),
+                "eth_estimateGas" => Some("\"0xc350\""),
+                "eth_getCode" => Some("\"0x6080\""),
+                "eth_call" => Some(call),
+                _ => None,
+            }
+        }
+        let read = rpc_node(|m| priced(m, "\"0x0000000000000000000000000000000000000000000000000000000000001b58\""));
+        let s = again_of(&[read], 31337, std::slice::from_ref(&tx), &ids, 4, who, None).expect("a stuck batch");
+        match s.offer {
+            Offer::Unheld { fees, .. } => assert_eq!((fees.data, fees.cap_wei() - fees.max_fee as u128 * fees.gas_limit as u128), (7_000, 7_000), "the charge read for the transaction resent, in its cap"),
+            other => panic!("offered {other:?}"),
+        }
+        let unread = rpc_node(|m| priced(m, "\"0x7b\""));
+        let s = again_of(&[unread], 31337, std::slice::from_ref(&tx), &ids, 4, who, None).expect("a stuck batch");
+        assert_eq!(s.offer, Offer::PriceUnread, "a charge that does not read is no price, never a price without it");
     }
 
     #[test]

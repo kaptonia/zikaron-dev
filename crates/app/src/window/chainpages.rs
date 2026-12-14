@@ -29,10 +29,7 @@ pub(super) fn with_unit(amount: &str, unit: Option<&str>) -> String {
 impl Win {
     pub(super) fn chain_page(&mut self, ui: &mut egui::Ui, now: f64) {
         let fixed = self.own_chain_fixed();
-        let mut shown = cp::order(self.own_chain_ids(), |c| c.2);
-        if fixed {
-            shown.truncate(1);
-        }
+        let shown = cp::order(self.own_chain_ids(), |c| c.2);
         let chains: Vec<u64> = shown.iter().map(|c| c.0).collect();
         let online = cp::Online::of(&chains, |c| self.own_chain_online(c).map(|o| o.2));
         let (title, tint) = match (online.chains, online.read, online.all()) {

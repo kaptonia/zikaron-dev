@@ -391,7 +391,7 @@ impl Win {
     }
 
     pub(super) fn net_sheet_open(&self) -> bool {
-        self.ux.publish_sheet || self.ux.publish_edit || self.ux.chain_sheet || self.ux.chain_move.is_some()
+        self.ux.publish_sheet || self.ux.publish_edit || self.ux.chain_sheet || self.ux.chain_move.is_some() || self.ux.bridge_sheet.is_some()
     }
 
     pub(super) fn net_sheets_clear(&mut self) {
@@ -402,6 +402,10 @@ impl Win {
         self.ux.chain_trouble = None;
         self.ux.chain_move = None;
         self.ux.move_trouble = None;
+        if self.ux.bridge_sending.is_none() {
+            self.ux.bridge_sheet = None;
+            self.ux.bridge_trying = None;
+        }
     }
 
     pub(super) fn set_publish(&mut self, ui: &mut egui::Ui) {

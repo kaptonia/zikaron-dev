@@ -320,6 +320,19 @@ impl FeeReading {
     }
 }
 
+pub fn reroot_reading(eps: &[crate::chainx::Endpoint], chain: u64, registry: Address, entry: &[u8], calls: usize, to: Address, office: Address) -> Result<FeeReading, Fault> {
+    let call = zikaron_send::one::Call { chain, to: registry.0, value: 0, data: zikaron_anchor::send::carried_calldata(entry), again: zikaron_send::one::Again::Same };
+    let (_, fees) = zikaron_send::one::estimate(eps, &to.0, &call)?;
+    let need = fees.cap_wei().saturating_mul(2).saturating_mul(calls as u128);
+    let (has, _) = crate::chainx::balance(eps, chain, &to)?;
+    let (office_has, _) = crate::chainx::balance(eps, chain, &office)?;
+    let give = need.saturating_add(need / 4).saturating_sub(has);
+    let transfer = zikaron_send::one::Call::transfer(chain, to.0, give.max(1));
+    let (_, tf) = zikaron_send::one::estimate(eps, &office.0, &transfer)?;
+    let cost = tf.cap_wei();
+    Ok(FeeReading { chain, to, has, need, give, office_has, cost, sent: None })
+}
+
 pub(super) fn reroot_fee(shell: &mut Shell, go: bool) -> Result<Spawned, Fault> {
     let pair = shell.face_pair.clone().filter(|p| p.side == crate::facex::Side::Old).ok_or_else(|| barred(Barred::Unread("pair".to_string())))?;
     let chain = pair.other_chain.ok_or_else(|| barred(Barred::Unread("chain".to_string())))?;
@@ -334,18 +347,7 @@ pub(super) fn reroot_fee(shell: &mut Shell, go: bool) -> Result<Spawned, Fault> 
     let (current, ask) = if go { (Some(signing_key(shell, crate::sign::Use::Anchor)?), Some(crate::exitgate::ask_of(shell)?)) } else { (None, None) };
     Ok(shell.tasks.spawn(Kind::RerootFee, move || {
         crate::chainx::speak();
-        let read = || -> Result<FeeReading, Fault> {
-            let call = zikaron_send::one::Call { chain, to: registry.0, value: 0, data: zikaron_anchor::send::carried_calldata(&entry), again: zikaron_send::one::Again::Same };
-            let (_, fees) = zikaron_send::one::estimate(&eps, &to.0, &call)?;
-            let need = u128::from(fees.gas_limit).saturating_mul(u128::from(fees.max_fee)).saturating_mul(2).saturating_mul(calls as u128);
-            let (has, _) = crate::chainx::balance(&eps, chain, &to)?;
-            let (office_has, _) = crate::chainx::balance(&eps, chain, &office)?;
-            let give = need.saturating_add(need / 4).saturating_sub(has);
-            let transfer = zikaron_send::one::Call::transfer(chain, to.0, give.max(1));
-            let (_, tf) = zikaron_send::one::estimate(&eps, &office.0, &transfer)?;
-            let cost = u128::from(tf.gas_limit).saturating_mul(u128::from(tf.max_fee));
-            Ok(FeeReading { chain, to, has, need, give, office_has, cost, sent: None })
-        };
+        let read = || reroot_reading(&eps, chain, registry, &entry, calls, to, office);
         let now = read()?;
         let (Some(current), Some(ask)) = (current, ask) else { return Ok(Done::RerootFee(now)) };
         if now.met() || now.give == 0 {
@@ -416,26 +418,26 @@ mod tests {
             (Barred::Unwritten(U::NameBarred(' ')), "FACE_UNWRITABLE", "显示名里不能有「空格」。"),
             (Barred::Unwritten(U::NameBarred('\u{200D}')), "FACE_UNWRITABLE", "显示名里不能有「U+200D」。"),
             (Barred::Unwritten(U::NameBarred('\u{E000}')), "FACE_UNWRITABLE", "显示名里不能有「U+E000」。"),
-            (Barred::Unwritten(U::SameRoot { member: "to" }), "FACE_UNWRITABLE", "不能换根到这个身份自己。"),
-            (Barred::Unwritten(U::SameRoot { member: "from" }), "FACE_UNWRITABLE", "起源不能是这个身份自己。"),
-            (Barred::Row(format!("bound account x alice")), "FACE_ROW", "这一项已经关联着。"),
-            (Barred::Row(format!("bound key {id} payout")), "FACE_ROW", "这一项已经关联着。"),
-            (Barred::Row(format!("not bound {id}")), "FACE_ROW", "这一项没有关联着,无从解除。"),
-            (Barred::Row(format!("seated {id}")), "FACE_ROW", "这一条已经落座,不用重签。"),
-            (Barred::Row(format!("queued {id}")), "FACE_ROW", "这一条已在待上链队列里,先上链。"),
-            (Barred::Row(format!("origin {id}")), "FACE_ROW", "这个根已经写过起源。"),
-            (Barred::Row(format!("made {id}")), "FACE_ROW", "这个身份已经换过根,新身份已在本机。"),
+            (Barred::Unwritten(U::SameRoot { member: "to" }), "FACE_UNWRITABLE", "不能换根到此身份自己。"),
+            (Barred::Unwritten(U::SameRoot { member: "from" }), "FACE_UNWRITABLE", "起源不能是此身份自己。"),
+            (Barred::Row(format!("bound account x alice")), "FACE_ROW", "此项已关联。"),
+            (Barred::Row(format!("bound key {id} payout")), "FACE_ROW", "此项已关联。"),
+            (Barred::Row(format!("not bound {id}")), "FACE_ROW", "此项未关联,无从解除。"),
+            (Barred::Row(format!("seated {id}")), "FACE_ROW", "该条目已生效,无需重签。"),
+            (Barred::Row(format!("queued {id}")), "FACE_ROW", "该条目已在待上链队列中,请先上链。"),
+            (Barred::Row(format!("origin {id}")), "FACE_ROW", "该根已写入过起源。"),
+            (Barred::Row(format!("made {id}")), "FACE_ROW", "此身份已换根,新身份已在本机。"),
             (Barred::Consent("PREFIX".into()), "CONSENT_REFUSED", "这不是一份同意文本。"),
             (Barred::Consent("FORM".into()), "CONSENT_REFUSED", "这不是一份同意文本。"),
-            (Barred::Consent("ROOT".into()), "CONSENT_REFUSED", "这份同意是签给别的身份的。"),
-            (Barred::Consent("SIGNER".into()), "CONSENT_REFUSED", "这份同意不是这个地址签的。"),
-            (Barred::Consent("MISSING".into()), "CONSENT_REFUSED", "还没有同意:贴入对方签出的同意文本。"),
-            (Barred::Consent("FORM role".into()), "CONSENT_REFUSED", "这份同意里的角色写法不对。"),
-            (Barred::Consent("FORM sig".into()), "CONSENT_REFUSED", "这份同意里的签名不完整。"),
-            (Barred::HomeChain { outside: true, chain: 31_338 }, "FACE_HOME_CHAIN", "这条链不在这本账的网络里。"),
-            (Barred::HomeChain { outside: false, chain: 1 }, "FACE_HOME_CHAIN", "世系链已经是这条链。"),
-            (Barred::Waiting { entry: id.clone(), home: Some(1) }, "FACE_HOME_CHAIN", "这条链的立链条目已经写下,等它上链。"),
-            (Barred::Waiting { entry: id.clone(), home: None }, "FACE_ROW", "这一项已经写下,等它上链。"),
+            (Barred::Consent("ROOT".into()), "CONSENT_REFUSED", "该同意是签给其他身份的。"),
+            (Barred::Consent("SIGNER".into()), "CONSENT_REFUSED", "该同意不是此地址签的。"),
+            (Barred::Consent("MISSING".into()), "CONSENT_REFUSED", "尚无同意:请粘贴对方签出的同意文本。"),
+            (Barred::Consent("FORM role".into()), "CONSENT_REFUSED", "该同意中的角色格式不对。"),
+            (Barred::Consent("FORM sig".into()), "CONSENT_REFUSED", "该同意中的签名不完整。"),
+            (Barred::HomeChain { outside: true, chain: 31_338 }, "FACE_HOME_CHAIN", "该链不在此账本的网络中。"),
+            (Barred::HomeChain { outside: false, chain: 1 }, "FACE_HOME_CHAIN", "世系链已是该链。"),
+            (Barred::Waiting { entry: id.clone(), home: Some(1) }, "FACE_HOME_CHAIN", "该链的立链条目已写入,请等待它上链。"),
+            (Barred::Waiting { entry: id.clone(), home: None }, "FACE_ROW", "此项已写入,请等待它上链。"),
         ];
         let mut ens = std::collections::BTreeSet::new();
         for (b, code, zh) in forms {
@@ -476,7 +478,7 @@ mod tests {
     fn a_registry_missing_on_the_chain_and_a_marker_not_read_say_their_own_sentence() {
         let f = reroot_row(31_338).expect_err("no registry");
         assert_eq!((f.which().map(|k| k.as_str()), f.tail()), (Some("FACE_HOME_CHAIN"), "outside 31338"));
-        assert_eq!(crate::lang::both_of(|| f.human().to_string()).zh, "这条链上没有可用的登记合约。");
+        assert_eq!(crate::lang::both_of(|| f.human().to_string()).zh, "该链上没有可用的登记合约。");
         let words = said_of(&Barred::Consent("FORM root".into())).expect("a sentence");
         assert_eq!(words.zh, "身份地址或标记写得不对。");
         assert_eq!(shown_char('a'), "a");

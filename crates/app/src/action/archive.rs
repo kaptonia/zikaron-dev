@@ -163,10 +163,10 @@ pub(super) fn endpoints_changed(shell: &mut Shell) {
 
 pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network, testing: Option<bool>) -> Result<(), crate::fault::Fault> {
     shell.commit_settings(|s| {
-        network_into(s, n);
         if let Some(t) = testing {
-            s.testing = t;
+            set_testing(s, t);
         }
+        network_into(s, n);
     })?;
     endpoints_changed(shell);
     Ok(())
@@ -191,6 +191,20 @@ pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::
             s.network = Some(crate::deploy::CUSTOM.to_string());
         }
     }
+    if s.testing {
+        for d in crate::deploy::test_watched() {
+            if s.chain(d.chain_id).is_none() {
+                s.put_chain(crate::own::test_watch(d));
+            }
+        }
+    }
+}
+
+pub(super) fn set_testing(s: &mut crate::settings::Settings, on: bool) {
+    if s.testing && !on {
+        s.chains.retain(|c| c.standing != zikaron_seal::ground::Standing::Watch || !crate::deploy::in_test_set(c.chain_id));
+    }
+    s.testing = on;
 }
 
 pub(super) fn chain_nodes(settings: &crate::settings::Settings, chain: u64, row: &crate::deploy::Deployment) -> Vec<String> {
@@ -212,7 +226,7 @@ pub(super) fn clear_network(shell: &mut Shell) -> Result<(), crate::fault::Fault
     shell.commit_settings(|s| {
         s.drop_write();
         s.network = None;
-        s.testing = false;
+        set_testing(s, false);
     })?;
     endpoints_changed(shell);
     Ok(())

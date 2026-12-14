@@ -741,6 +741,10 @@ impl Win {
             Applied::CliPathRead(_) => (String::new(), Tone::Note),
             Applied::CliAnchorSet(to) => (fill1(Key::SaidCliAnchor, t(cli_anchor_label(to))), Tone::Note),
             Applied::Update(crate::update::Did::Shown(at)) => (fill1(Key::UpdatePackageAt, &at), Tone::Note),
+            Applied::Update(crate::update::Did::Unmatched(v)) => {
+                self.toasts.say_full(fill1(Key::UpdateSumsFailed, &crate::update::shown(v)), t(Key::UpdateDeletedSmall), "", Tone::Bad, now);
+                (String::new(), Tone::Bad)
+            }
             Applied::Update(_) => (String::new(), Tone::Note),
             Applied::CliDesktopSet(on) => (t(if on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string(), Tone::Note),
             Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires)), Tone::Note),
@@ -1011,6 +1015,9 @@ impl Win {
     }
 
     fn say_fault(&mut self, f: &crate::fault::Fault, now: f64) {
+        if self.bridge_shows(f) {
+            return;
+        }
         let (what, mut next) = match self.import_face(f) {
             Some((what, next)) => (what.to_string(), next.to_string()),
             None => (f.human().to_string(), f.next()),
@@ -1077,6 +1084,7 @@ impl Win {
         .any(|x| x == f)
             || (ux.u4.import_open && ux.u4.import_err.as_ref().is_some_and(|(_, _, raw)| *raw == f.shown()))
             || ((ux.chain_sheet || ux.wiz_own_page) && f.which() == Some(crate::fault::Known::ContractCheck))
+            || self.bridge_shows(f)
     }
 
     fn import_face(&self, f: &crate::fault::Fault) -> Option<(&'static str, &'static str)> {
@@ -1163,6 +1171,12 @@ struct WorkLine {
 
 #[derive(Default)]
 struct Ux {
+    bridge_sheet: Option<crate::bridge::Sheet>,
+    bridge_trying: Option<(crate::bridge::Amount, u64)>,
+    bridge_sending: Option<u64>,
+    bridge_trouble: Option<crate::fault::Fault>,
+    bridge_acting: bool,
+    update_notice: Option<(u64, crate::update::Say)>,
     about_open: bool,
     about_icon: Option<egui::TextureHandle>,
     register_at: Option<String>,
@@ -1561,12 +1575,14 @@ use own::{own_delete_effect, own_net_key, own_stage, own_start, task_key, task_l
 
 mod about;
 mod backup;
+mod bridge;
 mod chainmove;
 mod chainpages;
 mod check;
 mod chrome;
 mod common;
 mod drive;
+mod ethbridge;
 mod faces;
 mod gate;
 mod grants;

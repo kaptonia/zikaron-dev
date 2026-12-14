@@ -105,6 +105,40 @@ fn unlocked(now: u64) -> Result<Unlocked, Trouble> {
     Ok(Unlocked { machine, account, vault, local, names })
 }
 
+pub struct EntryOpener {
+    now: u64,
+    keys: Option<(LocalKey, NameKey)>,
+    pub locked: Option<Trouble>,
+}
+
+impl EntryOpener {
+    pub fn new(now: u64) -> EntryOpener {
+        EntryOpener { now, keys: None, locked: None }
+    }
+
+    pub fn open(&mut self, at: &Path, raw: &[u8]) -> Result<Vec<u8>, Trouble> {
+        if let Some(t) = &self.locked {
+            return Err(t.clone());
+        }
+        let (local, names) = match self.keys.take() {
+            Some(k) => k,
+            None => match unlocked(self.now) {
+                Ok(u) => (u.local, u.names),
+                Err(t) => {
+                    self.locked = Some(t.clone());
+                    return Err(t);
+                }
+            },
+        };
+        let ledger = at.parent().unwrap_or(at);
+        let home = ledger.parent().unwrap_or(ledger);
+        let name = at.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        let opened = env::read_label(home, &local).and_then(|label| env::open_with(&local, &Expect { owner: label.map(|l| Owner::Home(l.number)), doc: Doc::Entry, rel: None }, raw, &name, Some(&names)));
+        self.keys = Some((local, names));
+        opened
+    }
+}
+
 pub fn machine_here() -> Result<PathBuf, Trouble> {
     let (m, _) = zikaron_os::machine::here().map_err(|_| Trouble::new(Code::MachineShape, String::new()))?;
     std::fs::create_dir_all(&m).map_err(|e| Trouble::io(&e, &m.display().to_string()))?;

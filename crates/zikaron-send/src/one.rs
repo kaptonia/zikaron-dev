@@ -83,33 +83,9 @@ pub fn estimate(eps: &[Endpoint], from: &[u8; 20], call: &Call) -> Result<(u64, 
         NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", zikaron_anchor::send::PLAIN_GAS_MAX)),
     })?;
     let (fees, _) = node::fees(eps, call.chain);
-    Ok((gas, fees.with_plain_estimate(gas)))
-}
-
-pub const DATA_FEE_ORACLE: [u8; 20] = [0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f];
-
-pub fn data_fee(eps: &[Endpoint], tx: &zikaron_anchor::send::Unsigned) -> Result<u128, Trouble> {
-    let shape = |w: &Value| Trouble::new(Code::ChainShape, Why::Text(format!("{w:?}")));
-    let at = zikaron::hexfmt::encode(&DATA_FEE_ORACLE);
-    let code = node::ask(eps, "eth_getCode", &Value::Arr(vec![Value::Str(at), Value::Str("latest".into())]))?;
-    let code = code.value.as_str().and_then(zikaron::hexfmt::decode).ok_or_else(|| shape(&code.value))?;
-    if code.is_empty() {
-        return Ok(0);
-    }
-    let bytes = tx.payload();
-    let word = |n: usize| {
-        let mut w = [0u8; 32];
-        w[24..].copy_from_slice(&(n as u64).to_be_bytes());
-        w
-    };
-    let mut data = zikaron::cryptox::keccak256(b"getL1Fee(bytes)")[..4].to_vec();
-    data.extend_from_slice(&word(32));
-    data.extend_from_slice(&word(bytes.len()));
-    data.extend_from_slice(&bytes);
-    data.resize(4 + 64 + bytes.len().div_ceil(32) * 32, 0);
-    let fee = node::ask(eps, "eth_call", &zikaron_anchor::book::call_params(&DATA_FEE_ORACLE, &data, "latest"))?;
-    let answered = fee.value.as_str().and_then(zikaron::hexfmt::decode).filter(|w| w.len() == 32 && w[..16].iter().all(|b| *b == 0));
-    answered.map(|w| u128::from_be_bytes(w[16..].try_into().unwrap_or([0; 16]))).ok_or_else(|| shape(&fee.value))
+    let fees = fees.with_plain_estimate(gas);
+    let data = crate::batch::data_fee(eps, &fees.draft(call.chain, call.to, call.value, &call.data))?;
+    Ok((gas, fees.with_data(data)))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -126,7 +102,34 @@ pub struct Fell {
     pub gas_used: Option<u64>,
 }
 
-pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration) -> Result<Fell, Trouble> {
+pub fn send(through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration) -> Result<Fell, Trouble> {
+    sending(through, urls, call, signer, fees, wait, &mut |_| true)
+}
+
+#[derive(Debug)]
+pub enum Stopped<E> {
+    Send(Trouble),
+    Unnoted(E),
+}
+
+pub fn send_noted<E>(through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration, note: &dyn Fn(&str) -> Result<(), E>) -> Result<Fell, Stopped<E>> {
+    let mut unnoted: Option<E> = None;
+    let got = sending(through, urls, call, signer, fees, wait, &mut |hash| match note(&zikaron::hexfmt::encode(hash)) {
+        Ok(()) => true,
+        Err(e) => {
+            unnoted = Some(e);
+            false
+        }
+    });
+    match (got, unnoted) {
+        (_, Some(e)) => Err(Stopped::Unnoted(e)),
+        (Ok(f), None) => Ok(f),
+        (Err(t), None) => Err(Stopped::Send(t)),
+    }
+}
+
+fn sending(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration, noted: &mut dyn FnMut(&[u8; 32]) -> bool) -> Result<Fell, Trouble> {
+    let unnoted = |hash: &[u8; 32]| Trouble::text(Code::NotIncluded, zikaron::hexfmt::encode(hash));
     let from = signer.from().ok_or_else(|| Trouble::new(Code::KeyMalformed, Why::NoAddress))?;
     let (urls, _) = crate::batch::serving_urls(urls, call.chain)?;
     let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(call.chain, u.clone())).collect();
@@ -139,7 +142,12 @@ pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn Plai
         match earlier(&urls, call.chain, &from, &before)? {
             zikaron_anchor::send::Earlier::Included { tx, status, block_number } if status != 1 || call.same_once_included() => return reverted_void(&dir, &seal, Ok(fell(&urls, &tx, status, block_number))),
             zikaron_anchor::send::Earlier::Included { .. } => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
-            zikaron_anchor::send::Earlier::Held { tx } => return reverted_void(&dir, &seal, confirmed(&urls, &tx, wait)),
+            zikaron_anchor::send::Earlier::Held { tx } => {
+                if !noted(&tx) {
+                    return Err(unnoted(&tx));
+                }
+                return reverted_void(&dir, &seal, confirmed(&urls, &tx, wait));
+            }
             zikaron_anchor::send::Earlier::Unread { tx, said } => return Err(Trouble::text(Code::Unreachable, format!("{} {said}", zikaron::hexfmt::encode(&tx)))),
             zikaron_anchor::send::Earlier::Unused { nonce } => at_nonce = Some(nonce),
             zikaron_anchor::send::Earlier::Void => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
@@ -157,6 +165,9 @@ pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn Plai
     };
     let (raw, hash) = signer.sign_plain(call.chain, call.to, call.value, &call.data, fees, nonce).map_err(|t| node::said_trouble(urls.first().map(NodeAddr::for_transport).unwrap_or_default(), &t))?;
     crate::sent::land(&dir, &seal, nonce, &hash).map_err(unread)?;
+    if !noted(&hash) {
+        return Err(unnoted(&hash));
+    }
     let mut sent = false;
     let mut last: Option<Trouble> = None;
     for u in &urls {

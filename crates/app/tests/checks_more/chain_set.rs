@@ -418,7 +418,7 @@ fn a_watched_chains_nodes_change_its_own_reading_alone() {
 #[test]
 fn one_answer_names_the_network_shown_and_the_name_sent() {
     use app::own::NetPick;
-    for (name, pick) in [("mainnet", NetPick::Main), ("sepolia", NetPick::Test), ("custom", NetPick::Custom), ("op-mainnet", NetPick::Main), ("arbitrum-one", NetPick::Main), ("undecided", NetPick::Main)] {
+    for (name, pick) in [("mainnet", NetPick::Main), ("sepolia", NetPick::Test), ("op-sepolia", NetPick::Test), ("custom", NetPick::Custom), ("op-mainnet", NetPick::Main), ("arbitrum-one", NetPick::Main), ("undecided", NetPick::Main)] {
         assert_eq!(NetPick::of_name(name), pick, "{name}");
     }
     assert_eq!(NetPick::of_name("op-mainnet").name(), app::deploy::DEFAULT, "guards: an old name is shown as the default row and the default row is what is sent; victim: whoever sees one network and gets another");
@@ -558,6 +558,158 @@ fn a_home_watching_a_chain_is_refused_test_mode_by_name_until_the_chain_is_remov
     assert_eq!(app::machine::read().ok().and_then(|m| m.network), machine_before, "the machine's choice neither");
     assert!(matches!(apply(&mut shell, Action::RemoveChain { chain: "10".into() }), Applied::ChainRemoved { .. }));
     assert!(matches!(apply(&mut shell, Action::ChooseNetwork { name: test.name.into() }), Applied::NetworkChosen { .. }));
-    assert!(shell.settings.test_mode() && shell.settings.watched().is_empty(), "removed first, then test mode");
+    assert!(shell.settings.test_mode() && shell.settings.watched().iter().map(|n| n.chain_id).collect::<Vec<_>>() == vec![11_155_420], "removed first, then test mode, watching OP Sepolia alone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const OP_SEPOLIA: u64 = 11_155_420;
+
+fn table_contracts(chain_hex: &'static str, chain: u64) -> Node {
+    let at = |k: app::own::Contract| k.table(chain).map(|a| a.hex()).unwrap_or_default();
+    let (reg, rev, book) = (at(app::own::Contract::Registry), at(app::own::Contract::Revocations), at(app::own::Contract::Book));
+    node(move |m, body| match m {
+        "eth_chainId" => Reply::Result(format!("\"{chain_hex}\"")),
+        "eth_getCode" => {
+            let at = first_param(body).to_ascii_lowercase();
+            let code = if at == reg {
+                REGISTRY_CODE.trim()
+            } else if at == rev {
+                REVOCATION_CODE.trim()
+            } else if at == book {
+                BOOK_CODE.trim()
+            } else {
+                "0x"
+            };
+            Reply::Result(format!("\"{code}\""))
+        }
+        _ => Reply::Result("null".into()),
+    })
+}
+
+fn set_of(s: &app::settings::Settings) -> Vec<(u64, Standing)> {
+    s.chains.iter().map(|c| (c.chain_id, c.standing)).collect()
+}
+
+#[test]
+fn test_mode_writes_to_sepolia_and_watches_op_sepolia_whichever_row_is_named() {
+    let (mut shell, dir) = shell_with_home("test-set");
+    let op = app::deploy::named("op-sepolia").expect("OP Sepolia is a row");
+    for name in ["op-sepolia", "sepolia"] {
+        assert!(matches!(apply(&mut shell, Action::ChooseNetwork { name: name.into() }), Applied::NetworkChosen { .. }), "{name}");
+        assert!(shell.settings.test_mode(), "{name}: test mode");
+        assert_eq!(set_of(&shell.settings), vec![(11_155_111, Standing::Write), (OP_SEPOLIA, Standing::Watch)], "{name}: guards the set laid whole on a new test home; victim: one trying an L2 in test mode");
+        let c = shell.settings.chain(OP_SEPOLIA).cloned().expect("OP Sepolia laid");
+        assert_eq!((c.registry, c.from_block, c.revocations, c.book), (op.registry_address().0, 52_436_763, zikaron_anchor::revoke::at(OP_SEPOLIA), zikaron_anchor::book::at(OP_SEPOLIA)), "{name}: the table's three contracts");
+        assert_eq!(c.nodes, op.nodes.iter().map(|u| u.to_string()).collect::<Vec<_>>(), "{name}: the row's nodes");
+        assert!(matches!(apply(&mut shell, Action::ChooseNetwork { name: app::deploy::DEFAULT.into() }), Applied::NetworkChosen { .. }));
+        assert!(!shell.settings.test_mode(), "{name}: off again");
+        assert_eq!(set_of(&shell.settings), vec![(1, Standing::Write)], "{name}: the main home carries no test chain");
+    }
+    let on_disk = app::settings::Settings::read(shell.home.as_ref().expect("home")).expect("reads");
+    assert_eq!(set_of(&on_disk), vec![(1, Standing::Write)], "and on disk");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_test_home_adds_moves_and_removes_no_chain_of_its_set() {
+    let (mut shell, dir) = shell_with_home("test-set-fixed");
+    assert!(matches!(apply(&mut shell, Action::ChooseNetwork { name: "sepolia".into() }), Applied::NetworkChosen { .. }));
+    let good = contracts(BOOK_CODE);
+    assert_eq!(refused(apply(&mut shell, add("31337", &good.url, &hex(&REG)))), "TEST_MODE_FIXED", "add");
+    assert_eq!(refused(apply(&mut shell, Action::MoveChain { chain: OP_SEPOLIA.to_string() })), "TEST_MODE_FIXED", "move");
+    assert_eq!(refused(apply(&mut shell, Action::RemoveChain { chain: OP_SEPOLIA.to_string() })), "TEST_MODE_FIXED", "remove; victim: one whose test home would lose its L2");
+    assert_eq!(refused(apply(&mut shell, Action::RemoveChain { chain: "11155111".into() })), "CHAIN_KEPT", "the writing chain as before");
+    assert_eq!(set_of(&shell.settings), vec![(11_155_111, Standing::Write), (OP_SEPOLIA, Standing::Watch)], "exactly the two");
+    let words = app::lang::t(app::lang::Key::FaultWhatTestModeFixed);
+    assert!(words.contains("移除") || words.contains("remove"), "the sentence says removal: {words}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_main_home_lists_no_test_row_as_preset_and_adds_one_by_its_cells_as_before() {
+    let presets: Vec<u64> = app::deploy::of_kind(app::deploy::Kind::Preset).map(|d| d.chain_id).collect();
+    assert!(!presets.contains(&OP_SEPOLIA) && !presets.contains(&11_155_111), "neither test row is a preset: {presets:?}");
+    let (mut shell, dir) = shell_with_home("main-op-sepolia");
+    assert!(matches!(apply(&mut shell, Action::ChooseNetwork { name: app::deploy::DEFAULT.into() }), Applied::NetworkChosen { .. }));
+    let node = table_contracts("0xaa37dc", OP_SEPOLIA);
+    let at = |k: app::own::Contract| k.table(OP_SEPOLIA).map(|a| a.hex()).unwrap_or_default();
+    let cells = Action::AddChain { name: String::new(), chain: OP_SEPOLIA.to_string(), from_block: "52436763".into(), nodes: node.url.clone(), rest: String::new(), registry: at(app::own::Contract::Registry), revocations: at(app::own::Contract::Revocations), book: at(app::own::Contract::Book) };
+    assert_eq!(apply(&mut shell, cells), Applied::Started(Kind::ChainCheck));
+    assert!(checked(&mut shell).iter().all(|(_, x)| x.passed()), "the three pass");
+    assert_eq!(set_of(&shell.settings), vec![(1, Standing::Write), (OP_SEPOLIA, Standing::Watch)], "added by its cells as any chain, no test mode");
+    assert!(!shell.settings.test_mode());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn opened_test_home(dir: &std::path::Path) -> app::shell::Shell {
+    let ctx = zikaron_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    super::seated(&mut shell, dir);
+    answers!(apply(&mut shell, Action::OpenHome { root: dir.display().to_string() }), Applied::Homed { .. });
+    shell
+}
+
+fn filled(shell: &mut app::shell::Shell) -> bool {
+    if !shell.tasks.in_flight(Kind::TestChains) {
+        return false;
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !shell.drain().iter().any(|o| o.kind == Kind::TestChains) {
+        assert!(std::time::Instant::now() < until, "the fill landed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
+}
+
+#[test]
+fn an_old_test_home_takes_op_sepolia_on_opening_once_its_contracts_pass_and_never_twice() {
+    if super::alone_in(module_path!(), "an_old_test_home_takes_op_sepolia_on_opening_once_its_contracts_pass_and_never_twice") {
+        return;
+    }
+    vault_open();
+    let dir = std::env::temp_dir().join(format!("zk-chains-old-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let test = app::deploy::test_row().expect("the test row");
+    {
+        let h = app::home::Home::open_or_create(&dir).expect("a home");
+        let mut s = app::settings::Settings::read(&h).expect("reads");
+        s.put_write(test.chain_id, test.registry_address(), test.from_block, vec!["http://127.0.0.1:9".into()]);
+        s.testing = true;
+        s.write(&h).expect("an old test home: Sepolia alone");
+    }
+    let dead = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        format!("http://{}", l.local_addr().expect("addr"))
+    };
+    app::own::set_row_nodes(OP_SEPOLIA, Some(vec![dead]));
+    let mut shell = opened_test_home(&dir);
+    assert!(filled(&mut shell), "opening a test home missing OP Sepolia reads it in the background");
+    assert_eq!(set_of(&shell.settings), vec![(11_155_111, Standing::Write)], "no node answers: nothing saved this time");
+    assert!(shell.faults.is_empty(), "and nothing said: {:?}", shell.faults.iter().map(|f| f.said()).collect::<Vec<_>>());
+    drop(shell);
+    let node = table_contracts("0xaa37dc", OP_SEPOLIA);
+    app::own::set_row_nodes(OP_SEPOLIA, Some(vec![node.url.clone()]));
+    let mut shell = opened_test_home(&dir);
+    assert!(filled(&mut shell), "read again on the next opening");
+    assert_eq!(set_of(&shell.settings), vec![(11_155_111, Standing::Write), (OP_SEPOLIA, Standing::Watch)], "the three pass: OP Sepolia watched");
+    assert_eq!(shell.settings.chain(OP_SEPOLIA).map(|c| c.nodes.clone()), Some(vec![node.url.clone()]));
+    drop(shell);
+    let mut shell = opened_test_home(&dir);
+    assert!(!filled(&mut shell), "filled once: no read again");
+    assert_eq!(set_of(&shell.settings), vec![(11_155_111, Standing::Write), (OP_SEPOLIA, Standing::Watch)], "and no second row");
+    drop(shell);
+    let local = dir.join("local");
+    {
+        let h = app::home::Home::open_or_create(&local).expect("a home");
+        let mut s = app::settings::Settings::read(&h).expect("reads");
+        s.put_write(31_337, test.registry_address(), 0, vec!["http://127.0.0.1:9".into()]);
+        s.testing = true;
+        s.write(&h).expect("a test home a driver moved onto a local chain");
+    }
+    let mut shell = opened_test_home(&local);
+    assert!(!filled(&mut shell), "only a test home writing to Sepolia is filled; victim: a driver's run on a local chain reading the public OP Sepolia nodes");
+    assert_eq!(set_of(&shell.settings), vec![(31_337, Standing::Write)]);
+    drop(shell);
+    app::own::set_row_nodes(OP_SEPOLIA, None);
     let _ = std::fs::remove_dir_all(&dir);
 }

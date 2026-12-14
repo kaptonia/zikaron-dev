@@ -271,6 +271,28 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
         }
         "chain-remove" => Action::RemoveChain { chain: need("chain")?.to_string() },
         "chain-move" => Action::MoveChain { chain: need("chain")?.to_string() },
+        "chain-bridge" => Action::Bridge {
+            from: None,
+            to: match one("to-chain") {
+                Some(_) => Some(count("to-chain")?),
+                None => None,
+            },
+            amount: need("amount")?.to_string(),
+            estimate: match one("estimate") {
+                Some(_) => on_off("estimate")?,
+                None => false,
+            },
+        },
+        "chain-bridge-list" => Action::ReadBridges {
+            scan: match one("scan") {
+                Some(_) => on_off("scan")?,
+                None => false,
+            },
+            find: match one("tx") {
+                Some(_) => Some((count("chain")?, hex32("tx", Said::Not32)?)),
+                None => None,
+            },
+        },
         "rest-add" => Action::AddRest {
             chain: need("chain")?.to_string(),
             base: need("base")?.to_string(),
@@ -546,6 +568,8 @@ pub fn writes_home(verb: &str) -> bool {
             | "tail-check"
             | "chain-add"
             | "chain-remove"
+            | "chain-bridge"
+            | "chain-bridge-list"
             | "rest-add"
             | "rest-remove"
             | "rest-mode"
@@ -582,6 +606,10 @@ fn cli_state(s: &zikaron_os::cli_path::State) -> &'static str {
 
 fn obj(members: Vec<(&str, Value)>) -> Value {
     Value::Obj(members.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+fn canon(v: &Value) -> Reply {
+    Reply::Done { answer: String::from_utf8_lossy(&zikaron::json::canon_bytes(v)).into_owned() }
 }
 
 fn done(members: Vec<(&str, Value)>) -> Reply {
@@ -922,6 +950,15 @@ pub fn landed(got: &Result<Done, Fault>) -> Option<Reply> {
             })
         }
         Ok(Done::Submitted { .. } | Done::Anchored { .. }) => crate::door::sent_reply(got),
+        Ok(Done::BridgeTried(trial)) => Some(done(trial.face())),
+        Ok(Done::Bridged(sent)) => Some(canon(&sent.face())),
+        Ok(Done::Bridges { shown, found, scanned }) => {
+            let (answer, unread) = crate::bridge::listed(shown, found.as_deref(), scanned);
+            Some(match canon(&answer) {
+                Reply::Done { answer } if unread => Reply::Unchecked { answer, unread: 1 },
+                other => other,
+            })
+        }
         Ok(Done::Held { held, rejected }) => Some(held_rows(held, rejected)),
         Ok(Done::Reviewed { cards: c, now }) => Some(cards(c, *now)),
         Ok(Done::Others(r)) => Some(others(r)),
@@ -1082,6 +1119,8 @@ mod tests {
             ("chain-add", a(&[("preset", "op-mainnet")])),
             ("chain-remove", a(&[("chain", "10")])),
             ("chain-move", a(&[("chain", "10")])),
+            ("chain-bridge", a(&[("amount", "0.1")])),
+            ("chain-bridge-list", a(&[])),
             ("rest-add", a(&[("chain", "10"), ("base", "https://api.example.org/v2/api"), ("rest-key-file", &pass)])),
             ("rest-remove", a(&[("chain", "10"), ("base", "https://api.example.org/v2/api")])),
             ("rest-mode", a(&[("state", "on")])),
@@ -1206,6 +1245,15 @@ mod tests {
         assert_eq!((nodes.as_str(), rest.as_str()), ("http://a http://b", "https://r"), "this chain's own prefix, or none");
         assert_eq!(bad("chain-add", &[("chain", "42"), ("endpoint", "43=http://a")]), Some(("endpoint", Reason::Args, Said::EndpointOtherChain)));
         assert_eq!(bad("chain-test", &[("preset", "arbitrum-one")]), Some(("preset", Reason::Args, Said::PresetWord)), "a legacy row is no preset");
+        for test in ["sepolia", "op-sepolia"] {
+            assert_eq!(bad("chain-add", &[("preset", test)]), Some(("preset", Reason::Args, Said::PresetWord)), "{test}: a test row is no preset");
+        }
+        assert!(matches!(action_of("chain-bridge", &a(&[("amount", "0.1"), ("to-chain", "11155420"), ("estimate", "on")])), Ok(Action::Bridge { from: None, to: Some(11_155_420), estimate: true, ref amount }) if amount == "0.1"));
+        assert_eq!(bad("chain-bridge", &[]), Some(("amount", Reason::Args, Said::Missing)));
+        assert_eq!(bad("chain-bridge", &[("amount", "1"), ("estimate", "maybe")]), Some(("estimate", Reason::Args, Said::OnOff)));
+        assert_eq!(bad("chain-bridge-list", &[("tx", &*format!("0x{}", "ab".repeat(32)))]), Some(("chain", Reason::Args, Said::Missing)), "a hash is found on a named chain");
+        assert_eq!(bad("chain-bridge-list", &[("chain", "1"), ("tx", "0xab")]), Some(("tx", Reason::Args, Said::Not32)));
+        assert!(matches!(action_of("chain-bridge-list", &a(&[("scan", "on")])), Ok(Action::ReadBridges { scan: true, find: None })));
         let (_, _, _, registry, _) = cells(&[("chain", "424242")]);
         assert_eq!(registry, crate::own::prefilled(crate::own::Contract::Registry, None), "a chain off the table takes the addresses prefilled");
         assert_eq!(bad("rest-mode", &[("state", "yes")]), Some(("state", Reason::Args, Said::OnOff)));

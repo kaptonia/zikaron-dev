@@ -75,7 +75,7 @@ fn a_batch_no_node_holds_is_signed_again_only_unused_and_only_on_send() {
     use zikaron_anchor::send::Fees;
     use zikaron_seal::machine::CliAnchor;
     use zikaron_send::batch::{Offer, Receipt};
-    let fees = Fees { max_fee: 9, priority: 1, gas_limit: 50_000, from_chain: true };
+    let fees = Fees { max_fee: 9, priority: 1, gas_limit: 50_000, from_chain: true, data: 0 };
     let unheld = || Some(Offer::Unheld { fees, base_now: 4 });
     let at = zikaron_send::batch::again_at;
     let got = at(&landed(Receipt::Unused, unheld(), false), CliAnchor::Send).expect("signed again");

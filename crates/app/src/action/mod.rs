@@ -174,6 +174,8 @@ pub enum Action {
     RemoveChain { chain: String },
     ReadChains,
     ReadChainGas,
+    Bridge { from: Option<u64>, to: Option<u64>, amount: String, estimate: bool },
+    ReadBridges { scan: bool, find: Option<(u64, String)> },
     ListChains,
     ListKits,
     ReadCliPath,
@@ -352,6 +354,8 @@ impl Action {
             | Action::CliPassAdd { .. }
             | Action::CliPassDrop { .. } => true,
             Action::RevealWords { .. } => false,
+            Action::Bridge { estimate, .. } => !estimate,
+            Action::ReadBridges { .. } => false,
             Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate => false,
             Action::Rotate { step: RotateStep::Look | RotateStep::Vet { .. } | RotateStep::SweepTo { .. } } | Action::UpgradeCost => false,
             Action::NameIdentity { .. } => false,
@@ -526,6 +530,8 @@ impl Action {
             | Action::RemoveChain { .. }
             | Action::ReadChains
             | Action::ReadChainGas
+            | Action::Bridge { .. }
+            | Action::ReadBridges { .. }
             | Action::ListChains
             | Action::SetProxy { .. } => Feature::H4,
             Action::Genesis { .. } | Action::Adopt { .. } => Feature::H5,
@@ -649,6 +655,8 @@ impl Action {
             Action::RemoveChain { .. } => None,
             Action::ReadChains => None,
             Action::ReadChainGas => None,
+            Action::Bridge { .. } => None,
+            Action::ReadBridges { .. } => None,
             Action::Genesis { .. } => None,
             Action::Adopt { .. } => None,
             Action::ReadLedger => None,
@@ -886,6 +894,8 @@ impl Action {
             Action::CheckChain { .. } => Some("chain-test"),
             Action::AddChain { .. } => Some("chain-add"),
             Action::RemoveChain { .. } => Some("chain-remove"),
+            Action::Bridge { .. } => Some("chain-bridge"),
+            Action::ReadBridges { .. } => Some("chain-bridge-list"),
             Action::MoveChain { .. } => Some("chain-move"),
             Action::AddRest { .. } => Some("rest-add"),
             Action::RemoveRest { .. } => Some("rest-remove"),
@@ -1386,26 +1396,21 @@ fn update_check(shell: &mut Shell) -> Applied {
     if !crate::update::may_go(shell.update.auto) {
         return Applied::Update(crate::update::Did::Nothing);
     }
-    if shell.tasks.in_flight(Kind::UpdateFetch) {
+    if shell.tasks.in_flight(Kind::UpdateFetch) || shell.tasks.in_flight(Kind::UpdateCheck) {
         return Applied::Refused(Kind::UpdateCheck);
     }
     let dir = match update_dir() {
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.stop.clone());
+    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.fresh_stop());
     match shell.tasks.spawn(Kind::UpdateCheck, move || {
         let got = crate::update::check(&src, here, &stop, &crate::update::name_here);
         let at = crate::when::wall_secs();
         crate::update::note_checked(&dir, at);
         Ok(Done::Updated(Box::new(crate::update::Landed::Checked { at, got })))
     }) {
-        Spawned::Started => {
-            if !matches!(shell.update.phase, crate::update::Phase::Ready(_)) {
-                shell.update.phase = crate::update::Phase::Checking;
-            }
-            Applied::Started(Kind::UpdateCheck)
-        }
+        Spawned::Started => Applied::Started(Kind::UpdateCheck),
         Spawned::InFlight => Applied::Refused(Kind::UpdateCheck),
     }
 }
@@ -1418,8 +1423,10 @@ pub fn update_fetch_of(shell: &mut Shell, release: crate::update::Release) -> Ap
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    shell.update.stop.store(false, std::sync::atomic::Ordering::SeqCst);
-    let (src, stop, rel) = (crate::update::source(), shell.update.stop.clone(), release.clone());
+    if shell.tasks.in_flight(Kind::UpdateFetch) {
+        return Applied::Refused(Kind::UpdateFetch);
+    }
+    let (src, stop, rel) = (crate::update::source(), shell.update.fresh_stop(), release.clone());
     match shell.tasks.spawn(Kind::UpdateFetch, move || {
         let count = |done: u64, total: u64| crate::task::count(Kind::UpdateFetch, done >> 10, total >> 10);
         let stage = |at: u8| crate::task::stage_at(Kind::UpdateFetch, at);
@@ -1443,9 +1450,9 @@ fn update_fetch(shell: &mut Shell) -> Applied {
 
 fn update_open(shell: &mut Shell) -> Applied {
     let crate::update::Phase::Ready(r) = shell.update.phase.clone() else { return Applied::Update(crate::update::Did::Nothing) };
-    let did = crate::update::open_checked(&r, &crate::platform::open_package);
+    let did = crate::update::open_checked(&r, &crate::update::opener());
     match &did {
-        crate::update::Did::Unmatched => {
+        crate::update::Did::Unmatched(_) => {
             if let Some(dir) = r.path.parent() {
                 crate::update::clear(dir);
             }
@@ -2341,6 +2348,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Spawned::InFlight => Applied::Refused(Kind::ChainGas),
             }
         }
+        Action::Bridge { from, to, amount, estimate } => bridge::bridge(shell, from, to, &amount, estimate),
+        Action::ReadBridges { scan, find } => bridge::read_bridges(shell, scan, find),
         Action::ReadChains => match chain::read_chains(shell) {
             Ok(Spawned::Started) => Applied::Started(Kind::ChainReads),
             Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainReads),
@@ -2432,12 +2441,13 @@ pub use self::anchor::dropped_source;
 mod archive;
 mod audit;
 mod badge;
+mod bridge;
 mod check;
 mod rest;
 mod delivery;
 mod diligence;
 mod face;
-pub use self::face::{face_cleared, face_entries, reroot_nodes, reroot_row, unseated, unseated_of, FeeReading};
+pub use self::face::{face_cleared, face_entries, reroot_nodes, reroot_reading, reroot_row, unseated, unseated_of, FeeReading};
 pub(crate) use self::face::{barred as face_barred, said_of as face_said};
 mod genesis;
 mod grant;
@@ -2461,6 +2471,7 @@ mod revoke;
 mod sentinel;
 mod chain;
 mod rotate;
+pub use self::rotate::declare_funds;
 mod upgrade;
 pub use self::upgrade::{upgrade_now, upgrade_seen, upgrade_turn, UpTurn, Walked};
 mod vault;
@@ -2506,7 +2517,7 @@ use self::upgrade::*;
 pub use self::rotate::{follow_office, last_move, ledger_root, seat_before, LedgerFaces, rotation_owed, rotation_stage, start_stage, sweep_key, sweep_open, swept_now, RotateStep};
 use self::rotate::enrolment_read;
 use self::rotate::rotate;
-pub use self::chain::{carried, chain_checked, moved_ids, record_of, to_carry, Cells, Then};
+pub use self::chain::{carried, chain_checked, moved_ids, record_of, test_chain_landed, to_carry, Cells, Then};
 use self::chain::move_chain;
 use self::grants::*;
 pub use self::home::*;

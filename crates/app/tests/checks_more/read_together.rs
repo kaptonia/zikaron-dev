@@ -113,10 +113,10 @@ fn a_record_kit_row_found_on_no_chain_read_is_unread_only_while_a_chain_went_unr
     let missed = vec![app::widex::Missed { chain_id: WATCHED, registry: app::key::Address([0x13; 20]), from_block: 0, name: "看".into(), reading: app::widex::Reading::Down, nodes: 1 }];
     let review = || -> Result<app::verifyx::AnchorReview, String> { Ok(app::verifyx::AnchorReview { anchors: 1, asked: 1, unanchored: vec!["0xab".into()], anchored: 1, unread: Vec::new() }) };
     let mut all_read = review();
-    app::verifyx::unread_where_missed(false, &mut all_read, &mut []);
+    app::verifyx::unread_where_missed(false, &mut all_read, &mut [], &mut []);
     assert_eq!(all_read.as_ref().map(|r| (r.anchored, r.unanchored.len(), r.unread.len())), Ok((1, 1, 0)), "every chain read: not anchored stays not anchored");
     let mut one_unread = review();
-    app::verifyx::unread_where_missed(!missed.is_empty(), &mut one_unread, &mut []);
+    app::verifyx::unread_where_missed(!missed.is_empty(), &mut one_unread, &mut [], &mut []);
     assert_eq!(one_unread.as_ref().map(|r| (r.anchored, r.unanchored.len(), r.unread.len())), Ok((1, 0, 1)), "a chain went unread: the row found nowhere is unread, the anchored one stays anchored");
 }
 

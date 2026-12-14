@@ -146,6 +146,7 @@ fn an_estimate_is_refused_by_the_one_table_and_a_broadcast_goes_once() {
             "eth_getBlockByNumber" => Reply::Say(200, "{\"id\":{id},\"result\":{\"baseFeePerGas\":\"0x1\"}}".into()),
             "eth_feeHistory" => Reply::Say(200, "{\"id\":{id},\"result\":{\"reward\":[[\"0x1\"]]}}".into()),
             "eth_estimateGas" => reply(),
+            "eth_getCode" => Reply::Say(200, "{\"id\":{id},\"result\":\"0x\"}".into()),
             "eth_getTransactionCount" => Reply::Say(200, "{\"id\":{id},\"result\":\"0x0\"}".into()),
             _ => Reply::Drop,
         });

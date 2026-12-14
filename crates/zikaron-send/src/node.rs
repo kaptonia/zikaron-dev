@@ -427,6 +427,36 @@ pub fn ask_call(eps: &[Endpoint], method: &str, params: &Value) -> Result<Readin
     ask_with(eps, method, params, true)
 }
 
+pub fn ask_named(eps: &[Endpoint], method: &str, params: &Value, facts: &[&str]) -> Result<Reading, Trouble> {
+    use zikaron_anchor::judge::{self, NoReading};
+    let _read = OneRead::open();
+    if eps.is_empty() {
+        return Err(Trouble::text(Code::NoEndpoint, method));
+    }
+    let (answers, unread) = ask_all(eps, method, params);
+    let asked = answers.len() + unread.len();
+    match judge::judge_named(facts, answers) {
+        Ok(r) => {
+            let unanswered: Vec<Why> = unread.iter().cloned().chain(r.missing.iter().map(|(u, m)| missing_said(u, m))).collect();
+            let differed: Vec<Why> = r.differed.iter().map(|u| Why::Differs { node: zikaron_net::sayable(u) }).collect();
+            Ok(Reading { value: r.value, sources: r.sources.len(), single_source: r.single_source, unanswered, differed })
+        }
+        Err(NoReading::Differ(d)) => Err(Trouble::new(Code::Disagree, Why::Differ { count: d.sources.len(), sources: sayable_all(&d.sources) })),
+        Err(NoReading::NotYet { has, not_yet }) => Err(Trouble::new(Code::Disagree, Why::NotYetAt { has: sayable_all(&has), not_yet: sayable_all(&not_yet) })),
+        Err(NoReading::NoneAnswered(missing)) => {
+            let first = missing.iter().find_map(|(u, m)| match m {
+                judge::Missing::Trouble(t) => Some((u, t)),
+                _ => None,
+            });
+            let refused: Vec<Why> = unread.iter().cloned().chain(missing.iter().map(|(u, m)| missing_said(u, m))).collect();
+            if unread.len() == asked {
+                return Err(no_address_reads(refused));
+            }
+            Err(none_answered(first.map(|(u, t)| said_trouble(u, t)), missing.iter().any(|(_, m)| shapeless(m, false)), refused))
+        }
+    }
+}
+
 pub const TX_FACTS: [&str; 3] = zikaron_anchor::judge::TX_FACTS;
 
 pub const FEE_FACTS: [&str; 1] = zikaron_anchor::judge::BLOCK_FACTS;

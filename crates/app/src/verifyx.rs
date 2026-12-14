@@ -79,65 +79,20 @@ impl Rejected {
 }
 
 pub fn entries_of(p: &Path) -> Result<(Vec<Vec<u8>>, Vec<Rejected>), Fault> {
-    let mut good: Vec<Vec<u8>> = Vec::new();
-    let mut bad: Vec<Rejected> = Vec::new();
-    let md = std::fs::symlink_metadata(p).map_err(|e| crate::fault::classify(&e, &p.display().to_string()))?;
-    let mut files: Vec<PathBuf> = Vec::new();
-    if md.is_file() {
-        files.push(p.to_path_buf());
-    } else {
-        let mut stack = vec![p.to_path_buf()];
-        while let Some(at) = stack.pop() {
-            let listing = match std::fs::read_dir(&at) {
-                Ok(l) => l,
-                Err(e) => {
-                    bad.push(Rejected::io(at.display().to_string(), &e));
-                    continue;
-                }
-            };
-            let mut names: Vec<PathBuf> = listing.filter_map(|e| e.ok().map(|e| e.path())).collect();
-            names.sort();
-            for q in names {
-                let m = match std::fs::symlink_metadata(&q) {
-                    Ok(m) => m,
-                    Err(e) => {
-                        bad.push(Rejected::io(q.display().to_string(), &e));
-                        continue;
-                    }
-                };
-                if m.is_dir() {
-                    stack.push(q);
-                    continue;
-                }
-                if !m.is_file() {
-                    continue;
-                }
-                let name = q.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-                if zikaron_store::layout::parse_entry_file(&name).is_some() {
-                    files.push(q);
-                }
-            }
-        }
-    }
-    for f in files {
-        let bytes = std::fs::read(&f).map_err(|e| crate::fault::classify(&e, &f.display().to_string()))?;
-        let bytes = if crate::local::is_sealed(&bytes) {
-            let name = f.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-            match crate::keybox::local_key().and_then(|k| crate::local::open_with(&k, &crate::local::expect_entry(f.parent().unwrap_or(&f))?, &bytes, &name)) {
-                Ok(plain) => plain,
-                Err(e) => {
-                    bad.push(Rejected::of_fault(f.display().to_string(), &e));
-                    continue;
-                }
-            }
-        } else {
-            bytes
-        };
-        match zikaron_glue::book::check(&bytes) {
-            Ok(_) => good.push(bytes),
-            Err(t) => bad.push(Rejected::token(f.display().to_string(), t)),
-        }
-    }
+    use zikaron_glue::recordcheck::Unread;
+    let mut open = |f: &Path, bytes: &[u8]| -> Result<Vec<u8>, Fault> {
+        let name = f.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        crate::keybox::local_key().and_then(|k| crate::local::open_with(&k, &crate::local::expect_entry(f.parent().unwrap_or(f))?, bytes, &name))
+    };
+    let (good, bad) = zikaron_glue::recordcheck::entries_at(p, &mut open).map_err(|(at, e)| crate::fault::classify(&e, &at.display().to_string()))?;
+    let bad: Vec<Rejected> = bad
+        .into_iter()
+        .map(|(f, why)| match why {
+            Unread::Token(t) => Rejected::token(f.display().to_string(), t),
+            Unread::Io(e) => Rejected::io(f.display().to_string(), &e),
+            Unread::Sealed(fault) => Rejected::of_fault(f.display().to_string(), &fault),
+        })
+        .collect();
     if good.is_empty() && bad.is_empty() {
         return Err(Fault::known(Known::NoBytes, p.display().to_string()));
     }
@@ -356,7 +311,7 @@ pub fn own_anchors(bytes: &[Vec<u8>], fragment: &Value, anchors: usize, asked: u
     AnchorReview { anchors, asked, anchored: ledger.len() - unanchored.len(), unanchored, unread: Vec::new() }
 }
 
-pub fn unread_where_missed(some_unread: bool, review: &mut Result<AnchorReview, String>, records: &mut [RecordRow]) {
+pub fn unread_where_missed(some_unread: bool, review: &mut Result<AnchorReview, String>, records: &mut [RecordRow], on_chain: &mut [(String, OnChain)]) {
     if !some_unread {
         return;
     }
@@ -366,6 +321,14 @@ pub fn unread_where_missed(some_unread: bool, review: &mut Result<AnchorReview, 
     for row in records.iter_mut().filter(|row| row.chain == OnChain::NotAnchored) {
         row.chain = OnChain::Unread;
     }
+    for (_, chain) in on_chain.iter_mut().filter(|(_, c)| *c == OnChain::NotAnchored) {
+        *chain = OnChain::Unread;
+    }
+}
+
+pub fn on_chain(bytes: &[Vec<u8>], fragment: Option<&Value>) -> Vec<(String, OnChain)> {
+    let first = fragment.and_then(|f| crate::auditx::read(bytes, f).ok()).map(|r| r.first);
+    zikaron_glue::recordcheck::on_chain(bytes, first.as_ref())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -495,6 +458,7 @@ pub struct Verified {
     pub works: Vec<(String, String)>,
     pub mismatches: Vec<String>,
     pub records: Vec<RecordRow>,
+    pub on_chain: Vec<(String, OnChain)>,
     pub takes: Option<Result<zikaron_glue::extract::Plan, zikaron_glue::extract::Refused>>,
     pub not_added: Option<crate::kitsindex::AnchoredOn>,
     pub missed: Vec<crate::widex::Missed>,

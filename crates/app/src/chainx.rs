@@ -282,6 +282,11 @@ pub fn ask(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, Fa
     zikaron_send::node::ask(eps, method, params).map(reading_of).map_err(Fault::from)
 }
 
+pub fn ask_named(eps: &[Endpoint], method: &str, params: &Value, facts: &[&str]) -> Result<Reading, Fault> {
+    speak();
+    zikaron_send::node::ask_named(eps, method, params, facts).map(reading_of).map_err(Fault::from)
+}
+
 pub fn ask_call(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, (Fault, bool)> {
     speak();
     zikaron_send::node::ask_call(eps, method, params).map(reading_of).map_err(|(t, call)| (Fault::from(t), call))
@@ -438,8 +443,8 @@ mod plain_tests {
             Why::Text("eth_getLogs".into()),
         ];
         let w = crate::lang::both_of(|| plain_of(&ws).join(" · "));
-        assert_eq!(w.zh, "https://a: 建立安全连接失败 · http://b: 连不上 · https://f: 连不上 · http://c: 未在时限内应答 · http://d: 证不出 · http://e: 答得不同");
-        assert_eq!(w.en, "https://a: Secure connection failed · http://b: Could not connect · https://f: Could not connect · http://c: No answer in time · http://d: No proof · http://e: Answered differently");
+        assert_eq!(w.zh, "https://a: 建立安全连接失败 · http://b: 无法连接 · https://f: 无法连接 · http://c: 未在时限内响应 · http://d: 无法证实 · http://e: 结果不一致");
+        assert_eq!(w.en, "https://a: Secure connection failed · http://b: Could not connect · https://f: Could not connect · http://c: No response in time · http://d: No proof · http://e: Results differ");
         let evidence = ws.iter().map(said_of).collect::<Vec<_>>().join(" · ");
         assert!(evidence.contains("TLS_HANDSHAKE") && evidence.contains("os error 61"), "the evidence keeps them: {evidence}");
     }

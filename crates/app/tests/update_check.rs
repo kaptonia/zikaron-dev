@@ -143,7 +143,7 @@ fn opening_hashes_the_package_again_first() {
     assert_eq!(u::open_checked(&r, &|_, _| false), u::Did::Nothing, "the system could not open it");
     std::fs::write(&r.path, b"swapped").expect("swap");
     let opened = std::cell::Cell::new(false);
-    assert_eq!(u::open_checked(&r, &|_, _| { opened.set(true); true }), u::Did::Unmatched);
+    assert_eq!(u::open_checked(&r, &|_, _| { opened.set(true); true }), u::Did::Unmatched((0, 2, 3)));
     assert!(!opened.get(), "a changed package is never opened");
 }
 
@@ -197,4 +197,51 @@ fn only_a_window_or_a_source_set_for_a_test_goes_online() {
     u::set_source(None);
     assert!(!u::may_go(false));
     assert!(u::may_go(true));
+}
+
+#[test]
+fn this_machines_version_is_the_one_set_for_a_test_and_else_its_own() {
+    let own = u::version_of(app::about::VERSION).expect("this build's version");
+    u::set_here(None);
+    assert_eq!(u::here(), own, "nothing set: this build's own");
+    u::set_here(Some((0, 2, 2)));
+    assert_eq!(u::here(), (0, 2, 2), "set: the one set");
+    u::set_here(None);
+    assert_eq!(u::here(), own, "taken away: this build's own again");
+}
+
+#[test]
+fn the_default_source_reads_the_registry_of_the_deploy_tables_mainnet_row() {
+    u::set_source(None);
+    let mainnet = app::deploy::named("mainnet").expect("the deploy table's mainnet row");
+    let src = u::source();
+    assert_eq!(src.registry, mainnet.registry, "the registry the update is held by");
+    assert_eq!(src.registry, app::own::UPDATE_REGISTRY);
+    assert_eq!(src.chain, mainnet.chain_id);
+}
+
+static PRESSED: std::sync::Mutex<Vec<(std::path::PathBuf, Option<u::Form>)>> = std::sync::Mutex::new(Vec::new());
+
+fn stand_in(path: &std::path::Path, form: Option<u::Form>) -> bool {
+    PRESSED.lock().unwrap_or_else(|e| e.into_inner()).push((path.to_path_buf(), form));
+    true
+}
+
+#[test]
+fn install_opens_through_the_platform_unless_a_stand_in_is_set_and_then_through_the_stand_in() {
+    assert!(std::ptr::fn_addr_eq(u::opener(), app::platform::open_package as u::Opener), "no stand-in: the platform's own opener");
+    let dir = tmp("opener");
+    let name = "ZIKARON-0.2.3-macos-arm64.dmg";
+    std::fs::write(dir.join(name), b"package").expect("package");
+    let r = u::Ready { version: (0, 2, 3), path: dir.join(name), digest: u::digest_of_file(&dir.join(name)).expect("digest"), block: 12 };
+    let ctx = zikaron_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    shell.update.phase = Phase::Ready(r.clone());
+    u::set_opener(Some(stand_in));
+    let said = app::action::apply(&mut shell, app::action::Action::OpenUpdate);
+    u::set_opener(None);
+    assert_eq!(said, app::action::Applied::Update(u::Did::Opened));
+    assert_eq!(*PRESSED.lock().unwrap_or_else(|e| e.into_inner()), vec![(r.path.clone(), Some(u::Form::Dmg))], "Install went to the stand-in, once, as the package's own form");
+    assert!(std::ptr::fn_addr_eq(u::opener(), app::platform::open_package as u::Opener), "the stand-in taken away: the platform's opener again");
+    let _ = std::fs::remove_dir_all(&dir);
 }

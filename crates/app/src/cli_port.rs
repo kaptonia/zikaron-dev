@@ -263,7 +263,7 @@ fn applied(shell: &mut Shell, act: Action, opened: crate::keybox::Opened, verb: 
             Some(o) => crate::cli_local::landed_here(shell, &o.result).unwrap_or_else(|| lost(kind)),
             None => lost(kind),
         };
-        if let (Reply::Verified { .. }, Some(crate::task::Done::Verified(v)), false) = (&reply, own.and_then(|o| o.result.as_ref().ok()), then_to.is_empty()) {
+        if let (Reply::Verified { .. } | Reply::Entries { .. }, Some(crate::task::Done::Verified(v)), false) = (&reply, own.and_then(|o| o.result.as_ref().ok()), then_to.is_empty()) {
             let take = Action::ExtractOriginals { kit: v.path.clone(), to: then_to };
             return match crate::action::apply(shell, take) {
                 Applied::Started(k) => {

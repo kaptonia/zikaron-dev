@@ -7,6 +7,18 @@ pub const FONT_LICENCES: &[&str] = &["crates/zikaron-ui/fonts/OFL-Inter.txt", "c
 
 pub const DEFINITION: &str = "packaging/windows/installer.wxs";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Language {
+    pub culture: &'static str,
+    pub localization: &'static str,
+    pub id: &'static str,
+    pub codepage: u32,
+}
+
+pub const BASE: Language = Language { culture: "en-US", localization: "packaging/windows/en-US.wxl", id: "1033", codepage: 1252 };
+
+pub const CHINESE: Language = Language { culture: "zh-CN", localization: "packaging/windows/zh-CN.wxl", id: "2052", codepage: 936 };
+
 pub const ICONS: &str = "packaging/icon/hicolor";
 
 pub const LICENCE: &str = "LICENSE.txt";
@@ -23,7 +35,32 @@ pub const ICON_SIDE_MOST: u32 = 256;
 
 pub const RECORD_VALUE: &str = "InstallDir";
 
+pub const PATH_PROPERTY: &str = "ADD_TO_PATH";
+
+pub const DESKTOP_PROPERTY: &str = "DESKTOP_SHORTCUT";
+
+pub const PATH_RECORD: &str = "OnPath";
+
+pub const DESKTOP_RECORD: &str = "OnDesktop";
+
 pub const ARCH: &str = "x86_64";
+
+pub fn platform(arch: &str) -> &'static str {
+    if arch == "arm64" { "Arm64" } else { "x64" }
+}
+
+pub fn template(arch: &str) -> String {
+    format!("{};{},{}", platform(arch), BASE.id, CHINESE.id)
+}
+
+pub fn product_code() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    zikaron_os::fill_random(&mut b).map_err(|e| format!("product code: {e}"))?;
+    b[6] = (b[6] & 0x0F) | 0x40;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
+    Ok(format!("{{{}-{}-{}-{}-{}}}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
+}
 
 pub fn wix_arch(target: &str) -> Result<&'static str, String> {
     match target.split('-').next() {
@@ -42,6 +79,7 @@ pub struct Own {
     pub registry: &'static str,
     pub upgrade: &'static str,
     pub menu_id: &'static str,
+    pub desktop_id: &'static str,
     pub machine_path_id: &'static str,
     pub user_path_id: &'static str,
     pub url: &'static str,
@@ -158,12 +196,18 @@ pub fn rtf(text: &str) -> String {
     out
 }
 
+#[derive(Clone)]
 pub struct Msi<'a> {
     pub own: &'a Own,
     pub definition: PathBuf,
+    pub culture: &'static str,
+    pub localization: PathBuf,
+    pub product_code: String,
     pub laid: PathBuf,
     pub icon: PathBuf,
     pub licence: PathBuf,
+    pub dialog: PathBuf,
+    pub banner: PathBuf,
     pub version: String,
     pub arch: &'static str,
     pub out: PathBuf,
@@ -179,6 +223,7 @@ pub fn defines(m: &Msi) -> Vec<(&'static str, String)> {
         ("Registry", o.registry.to_string()),
         ("UpgradeCode", o.upgrade.to_string()),
         ("MenuId", o.menu_id.to_string()),
+        ("DesktopId", o.desktop_id.to_string()),
         ("MachinePathId", o.machine_path_id.to_string()),
         ("UserPathId", o.user_path_id.to_string()),
         ("Url", o.url.to_string()),
@@ -187,15 +232,22 @@ pub fn defines(m: &Msi) -> Vec<(&'static str, String)> {
         ("LicenceFile", LICENCE.to_string()),
         ("NoticesFile", NOTICES.to_string()),
         ("RecordValue", RECORD_VALUE.to_string()),
+        ("PathProperty", PATH_PROPERTY.to_string()),
+        ("DesktopProperty", DESKTOP_PROPERTY.to_string()),
+        ("PathRecord", PATH_RECORD.to_string()),
+        ("DesktopRecord", DESKTOP_RECORD.to_string()),
         ("Version", m.version.clone()),
+        ("ProductCode", m.product_code.clone()),
         ("Laid", m.laid.display().to_string()),
         ("Icon", m.icon.display().to_string()),
         ("LicenceRtf", m.licence.display().to_string()),
+        ("DialogBmp", m.dialog.display().to_string()),
+        ("BannerBmp", m.banner.display().to_string()),
     ]
 }
 
 pub fn wix_args(m: &Msi) -> Vec<String> {
-    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION, "-culture", m.culture, "-loc", &m.localization.display().to_string()].iter().map(|s| s.to_string()).collect();
     for (k, v) in defines(m) {
         a.push("-d".into());
         a.push(format!("{k}={v}"));
@@ -205,8 +257,61 @@ pub fn wix_args(m: &Msi) -> Vec<String> {
     a
 }
 
+pub fn transform_args(base: &Path, updated: &Path, out: &Path) -> Vec<String> {
+    ["msi", "transform", "-t", "language", "-o", &out.display().to_string(), &base.display().to_string(), &updated.display().to_string()].iter().map(|s| s.to_string()).collect()
+}
+
+pub enum Step<'a> {
+    Wix(&'a [String]),
+    AddLanguage { package: &'a Path, storage: &'a str, transform: &'a Path, template: &'a str },
+}
+
+pub fn run_step(step: Step, root: &Path) -> Result<(), String> {
+    match step {
+        Step::Wix(args) => run_wix(args, root),
+        Step::AddLanguage { package, storage, transform, template } => {
+            add_language(package, storage, transform, template)?;
+            added_as_made(package, storage, transform, template)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn add_language(package: &Path, storage: &str, transform: &Path, template: &str) -> Result<(), String> {
+    zikaron_os::msi::add_language(package, storage, transform, template)
+}
+
+#[cfg(not(windows))]
+fn add_language(_: &Path, _: &str, _: &Path, _: &str) -> Result<(), String> {
+    Err("a language transform is added to the installer with Windows Installer: it runs on Windows only".into())
+}
+
+pub fn added_as_made(package: &Path, storage: &str, transform: &Path, template: &str) -> Result<(), String> {
+    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let (bytes, made) = (read(package)?, read(transform)?);
+    let inside = crate::msidb::storage_streams(&bytes, storage)?;
+    let wanted = crate::msidb::top_streams(&made)?;
+    if inside != wanted {
+        let names = |v: &[(String, Vec<u8>)]| v.iter().map(|(n, d)| format!("{} ({} bytes)", n.escape_unicode(), d.len())).collect::<Vec<_>>().join(", ");
+        return Err(format!("the transform in storage {storage} is not the one made: {} against {}", names(&inside), names(&wanted)));
+    }
+    let storages = crate::msidb::storages(&bytes)?;
+    if storages != [storage] {
+        return Err(format!("the installer holds storages {storages:?}, not only {storage}"));
+    }
+    let summary = crate::msidb::summary(&bytes)?;
+    if summary.template.as_deref() != Some(template) {
+        return Err(format!("the installer's languages read {:?}, not {template}", summary.template));
+    }
+    Ok(())
+}
+
+pub fn wix_tool() -> String {
+    std::env::var(WIX_VAR).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| WIX.to_string())
+}
+
 pub fn run_wix(args: &[String], root: &Path) -> Result<(), String> {
-    let wix = std::env::var(WIX_VAR).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| WIX.to_string());
+    let wix = wix_tool();
     let status = Command::new(&wix).args(args).current_dir(root).status().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!("{wix} not found: install WiX 5.0.2 and its UI extension, name it in {WIX_VAR}, or pass --no-msi")
@@ -231,7 +336,11 @@ pub fn absolute(p: &Path) -> PathBuf {
     plain(&std::env::current_dir().map(|d| d.join(p)).unwrap_or_else(|_| p.to_path_buf()))
 }
 
-pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
+pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, step: &mut dyn FnMut(Step) -> Result<(), String>) -> Result<Made, String> {
+    make_msi_keeping(root, laid, out, version, own, target, None, step)
+}
+
+pub fn make_msi_keeping(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, keep: Option<&Path>, step: &mut dyn FnMut(Step) -> Result<(), String>) -> Result<Made, String> {
     let checked = match msi_version(version) {
         Ok(v) => version_text(v),
         Err(why) => return Ok(Made::Refused(why)),
@@ -251,11 +360,29 @@ pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, 
         let licence = std::fs::read_to_string(root.join("LICENSE")).map_err(|e| format!("LICENSE: {e}"))?;
         let rtf_at = work.join("licence.rtf");
         std::fs::write(&rtf_at, rtf(&licence)).map_err(|e| format!("{}: {e}", rtf_at.display()))?;
+        let (dialog, banner) = crate::art::wizard(&root.join(ICONS))?;
+        let dialog_at = work.join("dialog.bmp");
+        std::fs::write(&dialog_at, dialog).map_err(|e| format!("{}: {e}", dialog_at.display()))?;
+        let banner_at = work.join("banner.bmp");
+        std::fs::write(&banner_at, banner).map_err(|e| format!("{}: {e}", banner_at.display()))?;
         let at = out.join(msi_name(own, &checked));
-        let m = Msi { own, definition: root.join(DEFINITION), laid: laid.clone(), icon: icon_at, licence: rtf_at, version: checked.clone(), arch, out: at.clone() };
-        wix(&wix_args(&m))?;
+        let base = Msi { own, definition: root.join(DEFINITION), culture: BASE.culture, localization: root.join(BASE.localization), product_code: product_code()?, laid: laid.clone(), icon: icon_at, licence: rtf_at, dialog: dialog_at, banner: banner_at, version: checked.clone(), arch, out: at.clone() };
+        let chinese_at = work.join(format!("{}.msi", CHINESE.culture));
+        let chinese = Msi { culture: CHINESE.culture, localization: root.join(CHINESE.localization), out: chinese_at.clone(), ..base.clone() };
+        step(Step::Wix(&wix_args(&base)))?;
+        step(Step::Wix(&wix_args(&chinese)))?;
+        let transform = work.join(format!("{}.mst", CHINESE.id));
+        step(Step::Wix(&transform_args(&at, &chinese_at, &transform)))?;
+        step(Step::AddLanguage { package: &at, storage: CHINESE.id, transform: &transform, template: &template(arch) })?;
         if !at.is_file() {
             return Err(format!("{} was not made", at.display()));
+        }
+        if let Some(k) = keep {
+            std::fs::create_dir_all(k).map_err(|e| format!("{}: {e}", k.display()))?;
+            for f in [&chinese_at, &transform] {
+                let name = f.file_name().unwrap_or_default();
+                std::fs::copy(f, k.join(name)).map_err(|e| format!("{}: {e}", f.display()))?;
+            }
         }
         Ok(Made::Msi(at))
     })();
@@ -263,11 +390,11 @@ pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, 
     made
 }
 
-pub fn finish(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, msi: bool, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
+pub fn finish(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, msi: bool, step: &mut dyn FnMut(Step) -> Result<(), String>) -> Result<Made, String> {
     if !msi {
         return Ok(Made::NoMsi);
     }
-    make_msi(root, laid, out, version, own, target, wix)
+    make_msi(root, laid, out, version, own, target, step)
 }
 
 pub fn version(root: &Path) -> Result<String, String> {
@@ -347,7 +474,7 @@ pub fn package(root: &Path, target: &str, out: &Path, own: &Own, msi: bool) -> R
         return Err(format!("cargo build for {target} failed"));
     }
     let laid = lay_out(root, &target_dir.join(target).join("release"), target, out, &version, own)?;
-    let made = finish(root, &laid, out, &version, own, target, msi, &mut |a| run_wix(a, root))?;
+    let made = finish(root, &laid, out, &version, own, target, msi, &mut |s| run_step(s, root))?;
     Ok((laid, made))
 }
 

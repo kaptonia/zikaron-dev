@@ -252,6 +252,7 @@ impl Win {
         self.publish_edit_sheet(ctx, now);
         self.chain_add_sheet(ctx, now);
         self.chain_move_sheet(ctx, now);
+        self.bridge_sheet(ctx, now);
         self.extract_sheet(ctx, now);
         self.clean_sheet(ctx, now);
         self.dir_sheet(ctx, now);
@@ -1472,7 +1473,7 @@ impl Win {
             self,
             |ui, me| {
                 sheet::title(ui, t(if unheld { Key::U3ResendKey } else { Key::U3BumpTitle }), "");
-                let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), u128::from(per_gas) * u128::from(stuck.sent.gas_limit));
+                let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), zikaron_anchor::send::Fees { max_fee: per_gas, ..fees }.at_gas(stuck.sent.gas_limit));
                 card::form(ui, |ui, f| {
                     let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&entries.to_string()));
                     if !unheld {

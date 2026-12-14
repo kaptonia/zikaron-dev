@@ -290,3 +290,91 @@ fn holds_entry_file(dir: &Path) -> bool {
     }
     false
 }
+
+pub enum Unread<E> {
+    Token(zikaron::tokens::Token),
+    Io(std::io::Error),
+    Sealed(E),
+}
+
+pub type EntriesRead<E> = (Vec<Vec<u8>>, Vec<(std::path::PathBuf, Unread<E>)>);
+
+pub fn entries_at<E>(p: &Path, open: &mut dyn FnMut(&Path, &[u8]) -> Result<Vec<u8>, E>) -> Result<EntriesRead<E>, (std::path::PathBuf, std::io::Error)> {
+    let mut good: Vec<Vec<u8>> = Vec::new();
+    let mut bad: Vec<(std::path::PathBuf, Unread<E>)> = Vec::new();
+    let md = std::fs::metadata(p).map_err(|e| (p.to_path_buf(), e))?;
+    let mut files: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    if md.is_file() {
+        let at = std::fs::canonicalize(p).map_err(|e| (p.to_path_buf(), e))?;
+        files.push((p.to_path_buf(), at));
+    } else {
+        let mut stack = vec![p.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            let listing = match std::fs::read_dir(&at) {
+                Ok(l) => l,
+                Err(e) => {
+                    bad.push((at, Unread::Io(e)));
+                    continue;
+                }
+            };
+            let mut names: Vec<std::path::PathBuf> = listing.filter_map(|e| e.ok().map(|e| e.path())).collect();
+            names.sort();
+            for q in names {
+                let m = match std::fs::symlink_metadata(&q) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        bad.push((q, Unread::Io(e)));
+                        continue;
+                    }
+                };
+                if m.is_dir() {
+                    stack.push(q);
+                    continue;
+                }
+                if !m.is_file() {
+                    continue;
+                }
+                let name = q.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                if zikaron_store::layout::parse_entry_file(&name).is_some() {
+                    files.push((q.clone(), q));
+                }
+            }
+        }
+    }
+    for (f, at) in files {
+        let bytes = std::fs::read(&at).map_err(|e| (f.clone(), e))?;
+        let bytes = if crate::sealed::is_sealed(&bytes) {
+            match open(&at, &bytes) {
+                Ok(plain) => plain,
+                Err(e) => {
+                    bad.push((f, Unread::Sealed(e)));
+                    continue;
+                }
+            }
+        } else {
+            bytes
+        };
+        match crate::book::check(&bytes) {
+            Ok(_) => good.push(bytes),
+            Err(t) => bad.push((f, Unread::Token(t))),
+        }
+    }
+    Ok((good, bad))
+}
+
+pub fn on_chain(bytes: &[Vec<u8>], read: Option<&std::collections::BTreeMap<String, FirstAnchor>>) -> Vec<(String, OnChain)> {
+    bytes
+        .iter()
+        .filter_map(|b| crate::book::check(b).ok())
+        .map(|e| {
+            let id = e.id_hex();
+            let found = read.map(|m| m.iter().find(|(h, _)| h.eq_ignore_ascii_case(&id)).map(|(_, f)| f.block_timestamp));
+            let chain = match found {
+                Some(Some(first_at)) => OnChain::Anchored { first_at },
+                Some(None) => OnChain::NotAnchored,
+                _ => OnChain::Unread,
+            };
+            (id, chain)
+        })
+        .collect()
+}

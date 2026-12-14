@@ -118,7 +118,8 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str, file: &str)
                 crate::auditx::name_registry(f, &emitters);
             }
         }
-        crate::verifyx::unread_where_missed(!missed.is_empty() || not_added.is_some(), &mut review, &mut records);
+        let mut on_chain = if kit.is_none() { crate::verifyx::on_chain(&bytes, read_chain.then_some(&fragment)) } else { Vec::new() };
+        crate::verifyx::unread_where_missed(!missed.is_empty() || not_added.is_some(), &mut review, &mut records, &mut on_chain);
         let grant = match (&kit, &pairs) {
             (Some(k), Some(p)) if k.ok && zikaron_glue::grantfile::is_package(p) => {
                 let chain = ground.as_ref().ok().map(|g| g.chain);
@@ -164,6 +165,7 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str, file: &str)
             works: crate::verifyx::works_of(&bytes),
             mismatches,
             records,
+            on_chain,
             takes,
             not_added,
             missed,

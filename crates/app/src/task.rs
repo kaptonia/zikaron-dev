@@ -214,6 +214,10 @@ pub enum Done {
     ChainRead { chain: u64, verdicts: crate::own::Verdicts },
     ChainsRead(Vec<(u64, crate::own::Verdicts)>),
     ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas, turn: u64 },
+    BridgeTried(crate::bridge::Trial),
+    Bridged(crate::bridge::Sent),
+    Bridges { shown: crate::bridge::Shown, found: Option<String>, scanned: Vec<crate::bridge::Scanned> },
+    TestChain { checked: Vec<(crate::own::Verdicts, zikaron_seal::ground::Chain)> },
     FileDigests { path: String, turn: u64, got: Option<Result<(crate::anchorx::Source, Vec<String>), Fault>> },
     ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)>, turn: u64 },
     Submitted {

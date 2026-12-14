@@ -116,7 +116,7 @@ pub fn run(a: &Args) -> Answer {
     if unkept.is_empty() {
         return answer;
     }
-    let line = out::pick(format!("这台机器没留下这一趟读到的:{}", unkept.join(";")), format!("This machine kept none of: {}", unkept.join("; ")));
+    let line = out::pick(format!("本机未保存本次读取的内容:{}", unkept.join(";")), format!("This machine kept none of: {}", unkept.join("; ")));
     let told = match &answer.told {
         Some(t) => format!("{t}\n{line}"),
         None => line,
@@ -820,7 +820,7 @@ fn folder_batch(a: &Args, at: &str) -> Result<Folder, Answer> {
         let office = read.office.clone().unwrap_or_default();
         let detail = format!("key={sender} office={office}");
         return Err(crate::sealedsend::send_refused(counted.as_str(), &detail, false, out::pick(
-            "所给之钥发的锚不算这本账的(它不在这本账的世系里,或已交出席位),没有发;用这本账的现行钥".to_string(),
+            "所给密钥发送的上链记录不计入此账本(它不在此账本的世系中,或已交出账本),未发送;请使用此账本的现行钥".to_string(),
             "Anchors sent by the key given would not count for this ledger (it is outside the ledger's lineage, or has handed the seat on); nothing was sent. Use the ledger's key in office".to_string(),
         )));
     }
@@ -872,7 +872,7 @@ pub(crate) fn on_chain(names: &[String], tx: &str, block: u64) -> Answer {
 
 pub(crate) fn too_early(detail: &str) -> Answer {
     out::unanswered(Reason::TooEarly, vec![(Key::Detail, s(detail))]).telling(out::pick(
-        "链头时刻还没过这把钥上一笔锚的块时刻,这一次没有发;过一块再发".to_string(),
+        "链头时间尚未超过此密钥上一次上链的区块时间,本次未发送;请等下一个区块后重新发送".to_string(),
         "The chain has not yet passed the block time of this key's last anchor; nothing was sent. Send again after the next block".to_string(),
     ))
 }
@@ -926,7 +926,7 @@ pub(crate) fn would_break(entry_id: &str, names: &[String]) -> Answer {
     let a = rule_refused(Rule::WouldBreak, None, Some(entry_id), Some(names));
     if names.iter().any(|n| n == zikaron::tokens::FindingName::AuthorityMismatch.as_str()) {
         return a.telling(out::pick(
-            "这把钥已不持这本账的席位(账本已归新钥),没有写".to_string(),
+            "此密钥已不再持有此账本(账本已归新密钥),未写入".to_string(),
             "This key no longer holds this ledger's seat (the ledger is the new key's); nothing was written".to_string(),
         ));
     }
@@ -1801,7 +1801,7 @@ pub(crate) fn key_by(seek: Seek, address: &[u8; 20], home: Option<&crate::sealed
     zikaron_send::recipient::key_for_root(address, held, nets, &readonly, unread, zikaron_anchor::deploy::CODE_HASH, keys).map(|(k, _)| k).map_err(|(why, words)| addressed_refused(why, &words))
 }
 
-pub const KEY_NOT_RECIPIENT: (&str, &str) = ("给出的钥不是这份记录包的接收方", "The key given is not this record package's recipient");
+pub const KEY_NOT_RECIPIENT: (&str, &str) = ("所给密钥不是该记录包的接收方", "The key given is not this record package's recipient");
 
 pub(crate) fn addressed_refused(why: zikaron_seal::addressed::Why, evidence: &str) -> Answer {
     let members = vec![(Key::Token, s(why.code())), (Key::Detail, s(evidence))];
@@ -1897,6 +1897,13 @@ pub(crate) fn kit_verify(a: &Args) -> Answer {
     let p = opened.as_ref().map(|o| o.file.as_path()).unwrap_or(given);
     if opened.is_none() && !zikaron_glue::doorverbs::is_address(&at) && matches!(zikaron_glue::recordcheck::is_record_at(p), Ok(false)) {
         return out::denied(Reason::NotARecord, vec![(Key::Detail, s(&p.display().to_string()))]).telling(out::Said::NotARecord.text().to_string());
+    }
+    if opened.is_none() && !zikaron_glue::doorverbs::is_address(&at) && !zikaron_glue::container::is_container_at(p) && !p.join(zikaron_glue::names::MANIFEST).is_file() {
+        let answer = loose_entries(p, fragment.as_ref());
+        return match a.one("originals-to") {
+            Some(to) => originals_to(answer, p, std::path::Path::new(&to)),
+            None => answer,
+        };
     }
     let unpacked = if zikaron_glue::container::is_container_at(p) {
         match zikaron_glue::read::unpack(p) {
@@ -2011,6 +2018,75 @@ fn records_of(dir: &std::path::Path, fragment: Option<&Value>) -> Answer {
         .map(|r| zikaron_glue::door::Record { entry_id: r.id, content: r.content, original: r.original, chain: r.chain, deleted: r.deleted.map(|d| d.by) })
         .collect();
     records_answer(&kit_id, items.len() as u64, &rows, &[])
+}
+
+fn loose_entries(p: &std::path::Path, fragment: Option<&Value>) -> Answer {
+    use zikaron_glue::recordcheck::Unread;
+    let mut opener = crate::sealed::EntryOpener::new(now_secs());
+    let read = zikaron_glue::recordcheck::entries_at(p, &mut |f, raw| opener.open(f, raw));
+    if let Some(t) = &opener.locked {
+        return crate::sealed::refused(t);
+    }
+    let (items, bad) = match read {
+        Ok(x) => x,
+        Err((at, e)) => {
+            let t = zikaron_seal::Trouble::io(&e, &at.display().to_string());
+            return desk_refused(&crate::sealed::word(t.code), &t.tail).unwrap_or_else(|| crate::sealed::refused(&t));
+        }
+    };
+    if items.is_empty() && bad.is_empty() {
+        return desk_refused("NO_BYTES", &p.display().to_string()).unwrap_or_else(|| out::denied(Reason::Unreadable, vec![(Key::Detail, s(&p.display().to_string()))]));
+    }
+    let rejected: Vec<zikaron_glue::door::RejectedFile> = bad
+        .into_iter()
+        .map(|(f, why)| zikaron_glue::door::RejectedFile {
+            file: f.display().to_string(),
+            why: match why {
+                Unread::Token(t) => format!("{t:?}"),
+                Unread::Io(e) => e.kind().to_string(),
+                Unread::Sealed(t) => format!("{} \u{b7} {}", crate::sealed::word(t.code), t.tail),
+            },
+        })
+        .collect();
+    let first = fragment.and_then(|f| book::read(&items, f).ok()).map(|r| r.first);
+    let rows: Vec<zikaron_glue::door::EntryOn> = zikaron_glue::recordcheck::on_chain(&items, first.as_ref()).into_iter().map(|(entry_id, chain)| zikaron_glue::door::EntryOn { entry_id, chain }).collect();
+    entries_answer(items.len() as u64, &rejected, &rows, &[])
+}
+
+fn desk_refused(code: &str, tail: &str) -> Option<Answer> {
+    let (reason, token) = crate::codes_own::desk_reason(code)?;
+    let mut members = Vec::new();
+    if let Some(x) = token {
+        members.push((Key::Token, s(x)));
+    }
+    members.push((Key::Detail, s(tail)));
+    Some(out::denied(reason, members))
+}
+
+pub(crate) fn entries_answer(entries: u64, rejected: &[zikaron_glue::door::RejectedFile], rows: &[zikaron_glue::door::EntryOn], unanswered: &[String]) -> Answer {
+    use zikaron_glue::recordcheck::OnChain;
+    let turned: Vec<Value> = rejected.iter().map(|r| Value::Obj(vec![(Key::Path.as_str().to_string(), s(&r.file)), (Key::Why.as_str().to_string(), s(&r.why))])).collect();
+    let listed: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut ms = vec![(Key::EntryId.as_str().to_string(), s(&r.entry_id)), (Key::Anchored.as_str().to_string(), s(r.chain.word()))];
+            if let Some(first_at) = r.chain.first_at() {
+                ms.push((Key::FirstAt.as_str().to_string(), Value::Int(first_at)));
+            }
+            Value::Obj(ms)
+        })
+        .collect();
+    let mut members = vec![(Key::Entries, Value::Int(entries)), (Key::Rejected, Value::Arr(turned)), (Key::Records, Value::Arr(listed))];
+    if !unanswered.is_empty() {
+        members.push((Key::Unanswered, Value::Arr(unanswered.iter().map(|x| s(x)).collect())));
+    }
+    if !rejected.is_empty() || rows.iter().any(|r| r.chain == OnChain::NotAnchored) {
+        out::denied(Reason::Records, members).telling(out::Said::EntriesNotAll.text().to_string())
+    } else if rows.iter().all(|r| matches!(r.chain, OnChain::Anchored { .. })) {
+        out::affirmed(members)
+    } else {
+        out::partial(Reason::Records, members).telling(out::Said::EntriesNotAll.text().to_string())
+    }
 }
 
 pub(crate) fn kit_refused(verdict: &str, subject: Option<&str>) -> Answer {
